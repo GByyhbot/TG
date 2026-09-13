@@ -170,5 +170,5 @@ class ReleaseTests(unittest.TestCase):
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         names = {p.relative_to(module.ROOT).as_posix() for p in module.collect()}
-        self.assertTrue({'app/main.py', 'release.sh', 'migrate_sr.py'} <= names)
+        self.assertTrue({'app/main.py', 'release.sh', 'release.py'} <= names)
         self.assertFalse({'config.yaml', 'docker-compose.yml', '.env', '.env.admin'} & names)

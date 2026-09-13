@@ -30,7 +30,7 @@ def collect():
     for folder in ('app', 'tests'):
         files.extend(p for p in (ROOT / folder).rglob('*')
                      if p.is_file() and '__pycache__' not in p.parts and p.suffix != '.pyc' and p.name != 'build_info.json')
-    files.extend(ROOT / n for n in ('Dockerfile', 'requirements.txt', 'release.sh', 'release.py', 'migrate_sr.py'))
+    files.extend(ROOT / n for n in ('Dockerfile', 'requirements.txt', 'release.sh', 'release.py'))
     return sorted(files)
 
 

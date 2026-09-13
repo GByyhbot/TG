@@ -85,7 +85,7 @@ smoke
 # Keep the source checkout consistent with the image after successful validation.
 if [ "$STAGE" != "$PROJECT_DIR" ]; then
   cp -a "$STAGE/app/." "$PROJECT_DIR/app/"
-  cp "$STAGE/Dockerfile" "$STAGE/requirements.txt" "$STAGE/migrate_sr.py" "$PROJECT_DIR/"
+  cp "$STAGE/Dockerfile" "$STAGE/requirements.txt" "$PROJECT_DIR/"
 fi
 printf '%s\n' "$CANDIDATE" > "$STAGE/deployed-image.txt"
 trap - ERR
