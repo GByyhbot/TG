@@ -49,4 +49,5 @@ OCR 手动全库扫描遍历有效图片，自动扫描仅处理未扫描新图�
 - 校验了表单字段、保存与清理端点、返回提示和审核入口；生产操作提交使用浏览器拦截模拟，未执行真实清理。
 - AI 保持暂停，只有明确启用后才允许自动续跑。
 
-相关记录：[功能清单](FEATURES_AND_ROADMAP.md)、[优先级优化](PRIORITY_OPTIMIZATION.md)、[OCR 进度修复历史](JUNK_SCAN_FIX.md)。
+相关记录见[功能与路线](FEATURES_AND_ROADMAP.md)及[完善版交付记录](FINAL_IMPROVEMENTS_2026-09-12.md)。
+
