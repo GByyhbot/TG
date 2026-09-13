@@ -2,7 +2,7 @@
 
 本项目负责 Telegram 图片采集、分类入库，提供密码保护的运行控制台、图库画廊、随机图片 API、标签与 AI 分类。图库接口支持 API Key 或管理会话鉴权。
 
-文档入口见 [文档索引](docs/README.md)。系统边界、模块职责、数据流和发布方式见 [当前架构](docs/PROJECT_ARCHITECTURE_FULL_2026-09.md)，功能状态见 [功能清单与完善方案](docs/FEATURES_AND_ROADMAP.md)，当前交付状态见 [完善版交付记录](docs/FINAL_IMPROVEMENTS_2026-09-12.md)。
+系统边界和数据流见[架构说明](docs/ARCHITECTURE.md)，配置、AI、图库检测及发布操作见[运维手册](docs/OPERATIONS.md)。
 
 固定配置：
 
@@ -44,7 +44,7 @@
 
 管理台导航中的“图库检测”（`/admin/junk`）集中提供相似图检测、磁盘自动清理和文字广告检测。点击“审核候选 / 回收站 →”进入 `/admin/similar`。原运行概览中的检测与清理表单已迁入此页。
 
-详细操作、已保存配置的使用方式和回收站边界见 [图库检测使用说明](docs/LIBRARY_DETECTION_GUIDE.md)。
+详细操作和回收站边界见[运维手册](docs/OPERATIONS.md#图库检测)。
 
 ## 运行控制台
 
