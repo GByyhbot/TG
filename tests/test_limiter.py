@@ -1,0 +1,46 @@
+import unittest
+
+from app.limiter import DownloadLimiter
+
+
+class FakeClock:
+    def __init__(self):
+        self.now = 0.0
+        self.sleeps = []
+
+    def __call__(self):
+        return self.now
+
+    async def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
+class DownloadLimiterTests(unittest.IsolatedAsyncioTestCase):
+    async def test_minute_limit_waits_and_prunes_history(self):
+        clock = FakeClock()
+        limiter = DownloadLimiter(
+            {
+                'delay': {'enabled': False},
+                'limit': {'minute': 2},
+            },
+            clock=clock,
+            sleep=clock.sleep,
+        )
+
+        await limiter.wait()
+        await limiter.wait()
+        await limiter.wait()
+
+        self.assertEqual(clock.now, 60.0)
+        self.assertEqual(limiter.tracked_event_count, 1)
+
+    async def test_configured_delay_is_applied(self):
+        clock = FakeClock()
+        limiter = DownloadLimiter(
+            {'delay': {'enabled': True, 'min': 2, 'max': 2}},
+            clock=clock,
+            sleep=clock.sleep,
+        )
+        await limiter.wait()
+        self.assertEqual(clock.now, 2.0)

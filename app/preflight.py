@@ -1,0 +1,45 @@
+"""Validate migrations against online backups, never the live database."""
+import argparse
+from contextlib import closing
+from pathlib import Path
+import shutil
+import sqlite3
+import tempfile
+
+from .db import Database
+
+
+def snapshot(source, target):
+    with closing(sqlite3.connect(source.resolve().as_uri() + '?mode=ro', uri=True)) as src:
+        with closing(sqlite3.connect(target)) as dest:
+            src.backup(dest)
+
+
+def validate(data_dir, backup_dir):
+    source = Path(data_dir)
+    backup = Path(backup_dir)
+    backup.mkdir(parents=True, exist_ok=True)
+    for name in ('collector.db', 'similar-review.db'):
+        if (source / name).is_file():
+            snapshot(source / name, backup / name)
+    if not (backup / 'collector.db').is_file():
+        raise RuntimeError('缺少 collector.db，拒绝把空数据库当作已有部署发布')
+    with tempfile.TemporaryDirectory(prefix='tg-migration-check-') as temporary:
+        temp = Path(temporary)
+        for file in backup.glob('*.db'):
+            shutil.copy2(file, temp / file.name)
+        db = Database(temp / 'collector.db')
+        try:
+            if not db.integrity_check():
+                raise RuntimeError('迁移后数据库校验失败')
+        finally:
+            db.close()
+    return {'ok': True, 'backup': str(backup)}
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--data-dir', default='/snapshot')
+    parser.add_argument('--backup-dir', default='/backup')
+    args = parser.parse_args()
+    print(validate(args.data_dir, args.backup_dir))

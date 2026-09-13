@@ -1,0 +1,86 @@
+﻿proxy:
+  enabled: false
+  type: socks5
+  host: 127.0.0.1
+  port: 1080
+  username: ''
+  password: ''
+  rdns: true
+
+download:
+  history_enabled: true
+  history_limit: 1000
+  min_width: 500
+  min_height: 500
+  min_size_kb: 30
+  max_size_mb: 20
+  max_pixels: 24000000
+  phash_enabled: true
+  phash_distance: 5
+  keep_original_filename: false
+  retry_attempts: 3
+  retry_backoff_seconds: 3
+  retry_error_limit: 20
+  delay:
+    enabled: true
+    min: 2
+    max: 8
+  limit:
+    minute: 30
+    hour: 500
+    day: 5000
+
+runtime:
+  sequential_updates: true
+  entity_cache_limit: 256
+  connect_retry_seconds: 30
+
+maintenance:
+  enabled: true
+  interval_seconds: 86400
+  repair_missing: true
+  backup_enabled: true
+  backup_keep: 7
+
+admin:
+  enabled: true
+  host: 0.0.0.0
+  port: 8080
+
+webapi:
+  enabled: true
+  port: 8090
+botproxy:
+  enabled: true
+  port: 8091
+
+# TG ?????????? docker-compose.yml ???
+# TG_LOGIN_PROXY: socks5://192.168.31.96:7890
+
+channels:
+  - name: 示例分类
+    category: example
+    enabled: false
+    sources:
+      - '@example_channel'
+    # 以下规则可选；未填写的项目继承全局 download 配置
+    download:
+      min_width: 800
+      min_height: 800
+      history_limit: 300
+      phash_enabled: true
+
+notify:
+  enabled: false
+  target: '@example_notify_target'
+  error_cooldown_seconds: 300
+  report:
+    startup: true
+    daily: true
+    error: true
+    reconnect: true
+    hour: 23
+    minute: 59
+
+index:
+  interval: 1800

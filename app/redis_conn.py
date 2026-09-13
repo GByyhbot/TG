@@ -1,0 +1,117 @@
+# -*- coding: utf-8 -*-
+"""Redis 惰性连接（用于每日下载配额计数 / 速率保护面板）。
+
+- 连接失败不抛异常，返回 None，调用方自动降级为内存计数。
+- 环境变量 REDIS_URL 配置连接串；未配置时连接无密码的本地 Redis 服务。
+"""
+import os
+import threading
+from datetime import datetime
+
+_REDIS_URL = os.getenv(
+    "REDIS_URL",
+    "redis://redis:6379/0",
+)
+
+_client = None
+_lock = threading.Lock()
+
+
+def get_redis():
+    global _client
+    if _client is not None:
+        return _client
+    with _lock:
+        if _client is not None:
+            return _client
+        try:
+            import redis as _redis
+            _client = _redis.Redis.from_url(
+                _REDIS_URL,
+                socket_connect_timeout=2,
+                socket_timeout=2,
+                decode_responses=True,
+            )
+            _client.ping()
+        except Exception:
+            _client = None
+        return _client
+
+
+def redis_ok():
+    try:
+        return get_redis() is not None
+    except Exception:
+        return False
+
+
+def incr_daily_download(delta=1):
+    """每日下载计数（Redis，失败降级内存）。返回今日累计计数或 None。"""
+    import time
+    day = time.strftime("%Y-%m-%d")
+    key = f"tg:dl:{day}"
+    r = get_redis()
+    if r is not None:
+        try:
+            v = r.incrby(key, delta)
+            r.expire(key, 172800)
+            return int(v)
+        except Exception:
+            pass
+    # 内存降级
+    _mark_degraded()
+    return _memory_incr(day, delta)
+
+
+_degraded_at = ""
+_degraded_count = 0
+_degraded_lock = threading.Lock()
+
+
+def _mark_degraded():
+    """记录一次降级（Redis 不可用，回退内存计数）。"""
+    global _degraded_at, _degraded_count
+    with _degraded_lock:
+        _degraded_at = datetime.now().isoformat(timespec="seconds")
+        _degraded_count += 1
+
+
+_memory_counts = {}
+_memory_lock = threading.Lock()
+
+
+def _memory_incr(day, delta):
+    with _memory_lock:
+        _memory_counts[day] = _memory_counts.get(day, 0) + delta
+        # 只保留最近 2 天，避免内存膨胀
+        for k in list(_memory_counts):
+            if k != day and k < day:
+                _memory_counts.pop(k, None)
+        return _memory_counts.get(day)
+
+
+def today_download_count():
+    """查询今日累计下载数（优先 Redis，失败用内存）。"""
+    import time
+    day = time.strftime("%Y-%m-%d")
+    r = get_redis()
+    if r is not None:
+        try:
+            v = r.get(f"tg:dl:{day}")
+            return int(v or 0)
+        except Exception:
+            pass
+    _mark_degraded()
+    with _memory_lock:
+        return int(_memory_counts.get(day, 0))
+
+
+def status():
+    """Redis 健康与降级统计：{ok, degraded_count, last_degraded}。"""
+    ok = redis_ok()
+    with _degraded_lock:
+        return {
+            "ok": ok,
+            "degraded_count": _degraded_count,
+            "last_degraded": _degraded_at or "",
+        }

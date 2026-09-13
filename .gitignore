@@ -1,0 +1,17 @@
+.env
+.env.admin
+.env.deploy
+.botproxy_auth_token.txt
+config.yaml
+clip_model/
+__pycache__/
+*.py[cod]
+*.log
+data/collector.db*
+data/library/
+data/sessions/*
+!data/sessions/.gitkeep
+data/tmp/*
+!data/tmp/.gitkeep
+data/config-backups/
+data/db-backups/

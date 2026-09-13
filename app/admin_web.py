@@ -1,0 +1,1362 @@
+﻿"""将 AdminServer HTTP 请求处理迁移为 FastAPI 路由。
+
+工厂函数 `build_admin_router(server)` 返回一个
+`fastapi.APIRouter`，挂载到 web_app 后即可替换原
+`http.server` 独立端口。
+
+认证采用「美化登录页 + 签名 Cookie 会话」：
+  - 页面类端点未登录时返回自定义登录页（不再触发浏览器原生 Basic Auth 弹窗）；
+  - 提交凭证校验通过后种下 HttpOnly 签名 Cookie；
+  - 兼容旧的 Basic Auth header（供脚本/监控访问）。
+
+安全头：不依赖 starlette 的 middleware API（不同版本支持不一），
+在构造每个响应后统一附加，保证任何 FastAPI 版本都可用。
+"""
+
+from __future__ import annotations
+
+import asyncio
+
+import base64
+import hashlib
+import hmac
+import html
+import logging
+import time
+from urllib.parse import parse_qs, urlencode
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+
+from .admin import MAX_BODY_BYTES, parse_channel_form, render_page, render_api_page, render_categories_page, render_stats_page, render_tag_rules_page, render_export_page, render_ai_classify_page, render_ai_validation_section, render_junk_page
+
+from . import junk_detect as _junk
+from . import ai_classify as _ai
+from . import ai_validation as _ai_validation
+from . import ai_metrics as _ai_metrics
+from . import redis_conn as _redis
+
+log = logging.getLogger("admin_web")
+
+# ── 会话 Cookie ──────────────────────────────────────
+SESSION_COOKIE = "tg_admin_session"
+SESSION_TTL = 7 * 24 * 3600  # 7 天
+
+# ── 登录失败锁定 ──────────────────────────────────────
+_LOGIN_MAX_FAILS = 5        # 连续失败次数上限
+_LOGIN_LOCK_SECONDS = 900   # 锁定 15 分钟
+_LOGIN_FAILS = {}           # ip -> {"count": int, "until": float}
+
+SECURITY_HEADERS = {
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Content-Security-Policy": (
+        "default-src 'self'; style-src 'self' 'unsafe-inline'; "
+        "script-src 'self' 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'"
+    ),
+}
+
+
+class LoginRequired(Exception):
+    """页面未登录，应渲染登录页。"""
+
+
+def _secured(response):
+    """为响应附加安全头（最底层操作，任何版本可用）。"""
+    try:
+        for key, value in SECURITY_HEADERS.items():
+            response.headers[key] = value
+    except Exception:
+        pass  # 安全头是增强项，失败不影响功能
+    return response
+
+
+def _session_secret(server):
+    return hashlib.sha256(("tgadmin-session:" + server.password).encode("utf-8")).digest()
+
+
+def _make_session_token(server):
+    expiry = int(time.time()) + SESSION_TTL
+    payload = "%s.%d" % (server.username, expiry)
+    sig = hmac.new(_session_secret(server), payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return "%s.%s" % (payload, sig)
+
+
+def _verify_session_token(server, token):
+    try:
+        payload, sig = token.rsplit(".", 1)
+        expect = hmac.new(_session_secret(server), payload.encode("utf-8"), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig, expect):
+            return False
+        _user, expiry = payload.rsplit(".", 1)
+        return int(expiry) >= int(time.time())
+    except Exception:
+        return False
+
+
+# ── 美化登录页 ───────────────────────────────────────
+LOGIN_HTML = """<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>登录 · TG 图库控制台</title>
+<style>
+:root{--bg:#0b0d12;--panel:rgba(24,27,36,0.82);--line:rgba(255,255,255,0.09);--text:#f6f4ee;--muted:#9da3b2;--accent:#f1c453;--accent2:#ffd978;--err:#ff8585;--radius:22px}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;color:var(--text);background:radial-gradient(circle at 12% 10%,rgba(91,74,40,0.32),transparent 34rem),radial-gradient(circle at 88% 90%,rgba(45,78,148,0.24),transparent 34rem),var(--bg);font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif;display:flex;align-items:center;justify-content:center;padding:24px}
+.login-card{width:min(400px,100%);padding:40px 36px 32px;border:1px solid var(--line);border-radius:var(--radius);background:var(--panel);box-shadow:0 24px 80px rgba(0,0,0,0.3);backdrop-filter:blur(18px)}
+.brand{display:flex;align-items:center;gap:14px;margin-bottom:26px}
+.brand-mark{width:46px;height:46px;flex:none;display:grid;place-items:center;border-radius:14px;background:linear-gradient(145deg,var(--accent2),#ce952b);color:#17130a;font-weight:800;font-size:1.15rem}
+.brand h1{margin:0;font-size:1.35rem;font-weight:700;letter-spacing:-.01em}
+.brand p{margin:2px 0 0;color:var(--muted);font-size:.82rem}
+.field{margin-bottom:16px}
+.field label{display:block;font-size:.82rem;color:var(--muted);margin-bottom:7px}
+.field input{width:100%;padding:12px 14px;font-size:.95rem;color:var(--text);background:rgba(255,255,255,.05);border:1px solid var(--line);border-radius:12px;outline:none;transition:border-color .15s}
+.field input:focus{border-color:var(--accent)}
+.btn{width:100%;padding:12px;font-size:.98rem;font-weight:600;color:#17130a;background:linear-gradient(145deg,var(--accent2),#e6b13f);border:0;border-radius:12px;cursor:pointer;transition:filter .15s,transform .15s}
+.btn:hover{filter:brightness(1.06);transform:translateY(-1px)}
+.error{margin:14px 0 0;padding:10px 12px;font-size:.82rem;color:var(--err);background:rgba(255,133,133,.1);border:1px solid rgba(255,133,133,.25);border-radius:10px;display:none}
+.error.show{display:block}
+.foot{margin-top:22px;text-align:center;font-size:.8rem;color:var(--muted)}
+.foot a{color:var(--accent);text-decoration:none}
+</style>
+</head>
+<body>
+<div class="login-card">
+  <div class="brand"><div class="brand-mark">TG</div><div><h1>TG 图库控制台</h1><p>采集状态、分类规则与维护操作集中管理</p></div></div>
+  <form method="post" action="/admin/login" autocomplete="on">
+    <div class="field"><label for="username">用户名</label><input id="username" name="username" type="text" autocomplete="username" required autofocus></div>
+    <div class="field"><label for="password">密码</label><input id="password" name="password" type="password" autocomplete="current-password" required></div>
+    <button class="btn" type="submit">登 录</button>
+    <div class="error" id="error">__ERROR__</div>
+  </form>
+  <div class="foot"><a href="/">返回门户</a></div>
+</div>
+<script>
+(function(){
+  var e=document.getElementById('error');
+  if(e && e.textContent.trim() && e.textContent.trim()!=='__ERROR__'){e.classList.add('show');}
+})();
+</script>
+</body>
+</html>"""
+
+
+def build_admin_router(server):
+    """基于 AdminServer 实例创建 FastAPI APIRouter。
+
+    路由一览：
+      - GET  /healthz           (无需认证)
+      - GET  /api/status        (需登录)
+      - GET  /admin             (需登录，管理页面；未登录返回登录页)
+      - GET  /admin/login       (登录页)
+      - POST /admin/login       (登录提交)
+      - POST /admin/logout      (退出登录)
+      - POST /save /admin/save    (需登录 + CSRF)
+      - POST /action /admin/action(需登录 + CSRF)
+      - POST /restore /admin/restore(需登录 + CSRF)
+
+    旧路径 (/save, /action, /restore) 保留是为了兼容
+    admin.py 中 render_page 硬编码的 form action。
+    """
+    router = APIRouter()
+
+    # ── 鉴权 / CSRF 辅助函数 ──────────────────────
+    def _require_auth(request: Request) -> None:
+        address = request.client.host if request.client else "unknown"
+        if server._auth_blocked(address):
+            raise HTTPException(
+                status_code=429,
+                detail="登录失败次数过多，请 15 分钟后重试",
+                headers={"Retry-After": str(_LOGIN_LOCK_SECONDS)},
+            )
+        cookie = request.cookies.get(SESSION_COOKIE, "")
+        if cookie and _verify_session_token(server, cookie):
+            server._clear_auth_failures(address)
+            return
+        auth = request.headers.get("Authorization", "")
+        if server._authorized(auth):
+            server._clear_auth_failures(address)
+            return
+        server._record_auth_failure(address)
+        raise LoginRequired()
+
+    def _auth_or_login(request: Request):
+        """页面类端点：认证通过返回 None；否则返回登录页。"""
+        try:
+            _require_auth(request)
+            return None
+        except LoginRequired:
+            return _secured(HTMLResponse(content=LOGIN_HTML, status_code=200))
+
+    def _login_response_with_error(message: str) -> HTMLResponse:
+        safe = html.escape(message)
+        return _secured(
+            HTMLResponse(
+                content=LOGIN_HTML.replace("__ERROR__", safe),
+                status_code=200,
+            )
+        )
+
+    def _check_csrf(form: dict) -> None:
+        token = form.get("csrf", [""])[0]
+        if not hmac.compare_digest(token, server.csrf_token):
+            raise ValueError("页面已过期，请刷新后重试。")
+
+    def _render_error(request: Request, error_msg: str) -> HTMLResponse:
+        try:
+            channels = server._load_channels()
+        except Exception:
+            channels = []
+        html_text = render_page(
+            channels,
+            server.csrf_token,
+            error=error_msg,
+            status=server._status(),
+            backups=server._backup_names(),
+        )
+        return _secured(HTMLResponse(content=html_text, status_code=400))
+
+    def _error_redirect(path: str, error: Exception | str, fragment: str = ""):
+        """表单失败后回到原页面，并由页面自己的通知区显示错误。"""
+        separator = "&" if "?" in path else "?"
+        location = f"{path}{separator}{urlencode({'error': str(error)})}"
+        if fragment:
+            location += "#" + fragment.lstrip("#")
+        return _secured(RedirectResponse(url=location, status_code=303))
+
+    def _wants_validation_fragment(request: Request) -> bool:
+        return request.headers.get("X-TG-Fragment", "") == "ai-validation"
+
+    def _render_validation_fragment(label="", after=0, message="", error="", status_code=200):
+        data = _ai_validation.load(server.data_dir)
+        content = render_ai_validation_section(
+            server.csrf_token,
+            _ai_validation.summary(data),
+            _ai_validation.next_item(data, label, after),
+            label,
+            message=message,
+            error=error,
+        )
+        return _secured(HTMLResponse(content=content, status_code=status_code))
+
+    _ACCOUNT_CHANNELS_CACHE = {"at": 0.0, "items": None}
+
+    async def _collect_account_channels(client):
+        out, seen = [], set()
+        async for d in client.iter_dialogs(limit=500):
+            key = str(getattr(d, "id", ""))
+            if key in seen:
+                continue
+            seen.add(key)
+            ent = d.entity
+            title = (getattr(d, "name", "") or "").strip()
+            username = getattr(ent, "username", None)
+            typ = "channel"
+            if getattr(ent, "megagroup", False):
+                typ = "supergroup"
+            elif getattr(d, "is_group", False):
+                typ = "group"
+            elif getattr(d, "is_bot", False):
+                typ = "bot"
+            elif getattr(d, "is_user", False):
+                typ = "user"
+            members = getattr(ent, "participants_count", None)
+            try:
+                members = int(members) if members else None
+            except Exception:
+                members = None
+            ref = ("@" + username) if username else str(d.id)
+            out.append({
+                "id": d.id,
+                "username": username or None,
+                "title": title or str(d.id),
+                "type": typ,
+                "members": members,
+                "ref": ref,
+            })
+        out.sort(key=lambda x: (x["title"] or "").lower())
+        return out
+
+    @router.get("/admin/api/account-channels")
+    def admin_api_account_channels(request: Request):
+        try:
+            _require_auth(request)
+        except LoginRequired:
+            return JSONResponse({"error": "未登录"}, status_code=401)
+        now = time.time()
+        refresh = (request.query_params.get("refresh") or "") == "1"
+        cached = _ACCOUNT_CHANNELS_CACHE.get("items")
+        if not refresh and cached is not None and now - _ACCOUNT_CHANNELS_CACHE.get("at", 0) < 300:
+            return JSONResponse(cached)
+        items = []
+        client_cb = getattr(server, "client_callback", None)
+        client = client_cb() if client_cb else None
+        loop = getattr(server, "loop", None)
+        if client is not None and loop is not None:
+            try:
+                fut = asyncio.run_coroutine_threadsafe(_collect_account_channels(client), loop)
+                items = fut.result(timeout=30)
+            except Exception as exc:
+                log.warning("拉取账号频道/群列表失败：%s", exc)
+        if not items:
+            try:
+                db = server._db()
+                rows = db.channel_health(limit=500) if (db and hasattr(db, "channel_health")) else []
+                for row in rows:
+                    items.append({
+                        "id": None,
+                        "username": None,
+                        "title": row.get("channel") or row.get("channel_key") or "",
+                        "type": "channel",
+                        "members": None,
+                        "ref": row.get("channel_key") or "",
+                    })
+            except Exception as exc:
+                log.warning("降级读取图库频道列表失败：%s", exc)
+        _ACCOUNT_CHANNELS_CACHE.update(at=now, items=items)
+        return JSONResponse(items)
+
+    # ── 无需认证 ──────────────────────────────────
+    @router.get("/healthz")
+    async def healthz():
+        status = server._health()
+        healthy = bool(status.get("healthy"))
+        content = {
+            "status": "ok" if healthy else "error",
+            "telegram": bool(status.get("telegram_connected")),
+            "database": bool(status.get("database_ok")),
+            "library": bool(status.get("library_writable")),
+        }
+        return _secured(
+            JSONResponse(
+                content=content,
+                status_code=200 if healthy else 503,
+            )
+        )
+
+    # ── 登录 / 登出 ────────────────────────────────
+    @router.get("/admin/login")
+    async def admin_login_page(request: Request):
+        try:
+            _require_auth(request)
+        except LoginRequired:
+            return _secured(HTMLResponse(content=LOGIN_HTML, status_code=200))
+        except HTTPException as exc:
+            raise exc
+        return _secured(RedirectResponse(url="/admin", status_code=303))
+
+    @router.post("/admin/login")
+    async def admin_login_submit(request: Request):
+        # 登录失败锁定：连续失败超过阈值则临时锁定该 IP
+        ip = request.client.host if request.client else "unknown"
+        now = time.time()
+        rec = _LOGIN_FAILS.get(ip)
+        if rec and rec["count"] >= _LOGIN_MAX_FAILS and now < rec["until"]:
+            remain = max(1, int(rec["until"] - now) // 60 + 1)
+            return _secured(JSONResponse(
+                content={"error": f"登录尝试过于频繁，请 {remain} 分钟后再试。"},
+                status_code=429,
+            ))
+        # 不用 request.form()（需 python-multipart），改用手动解析 body，零依赖
+        body = await request.body()
+        form = parse_qs(body.decode("utf-8"), keep_blank_values=True) if body else {}
+        username = form.get("username", [""])[0]
+        password = form.get("password", [""])[0]
+        try:
+            header = "Basic " + base64.b64encode(
+                ("%s:%s" % (username, password)).encode("utf-8")
+            ).decode("ascii")
+        except Exception:
+            header = ""
+        if server._authorized(header):
+            _LOGIN_FAILS.pop(ip, None)
+            response = _secured(RedirectResponse(url="/admin", status_code=303))
+            response.set_cookie(
+                SESSION_COOKIE,
+                _make_session_token(server),
+                max_age=SESSION_TTL,
+                httponly=True,
+                samesite="lax",
+                path="/",
+            )
+            return response
+        fail = _LOGIN_FAILS.get(ip)
+        if fail is None or now >= fail["until"]:
+            _LOGIN_FAILS[ip] = {"count": 1, "until": now + _LOGIN_LOCK_SECONDS}
+        else:
+            fail["count"] += 1
+            if fail["count"] >= _LOGIN_MAX_FAILS:
+                fail["until"] = now + _LOGIN_LOCK_SECONDS
+        return _login_response_with_error("用户名或密码错误，请重试。")
+
+    @router.post("/admin/logout")
+    async def admin_logout():
+        response = _secured(RedirectResponse(url="/", status_code=303))
+        response.delete_cookie(SESSION_COOKIE, path="/")
+        return response
+
+    # ── 需认证路由 ────────────────────────────────
+    @router.get("/api/status")
+    async def api_status(request: Request):
+        try:
+            _require_auth(request)
+        except LoginRequired:
+            return _secured(JSONResponse(content={"error": "需要登录"}, status_code=401))
+        return _secured(JSONResponse(content=server._status()))
+
+    @router.get("/admin/categories")
+    async def admin_categories_page(request: Request):
+        login_resp = _auth_or_login(request)
+        if login_resp is not None:
+            return login_resp
+        try:
+            channels = server._load_channels()
+            query = parse_qs(str(request.url.query))
+            message = ""
+            error = ""
+            if query.get("saved") == ["1"]:
+                message = "配置已保存并应用。"
+            elif query.get("restored") == ["1"]:
+                message = "配置备份已恢复并应用。"
+            elif query.get("error"):
+                error = query.get("error")[0]
+            html_text = render_categories_page(
+                channels,
+                server.csrf_token,
+                message=message,
+                error=error,
+                status=server._status(),
+                backups=server._backup_names(),
+            )
+            return _secured(HTMLResponse(content=html_text))
+        except Exception as error:
+            log.exception("读取分类配置页失败")
+            return _render_error(request, str(error))
+
+    @router.get("/admin/stats")
+    async def admin_stats_page(request: Request):
+        login_resp = _auth_or_login(request)
+        if login_resp is not None:
+            return login_resp
+        try:
+            html_text = render_stats_page(
+                server.csrf_token,
+                status=server._status(),
+            )
+            return _secured(HTMLResponse(content=html_text))
+        except Exception as error:
+            log.exception("读取图库统计页失败")
+            return _render_error(request, str(error))
+
+    @router.get("/admin/export")
+    async def admin_export_page(request: Request):
+        login_resp = _auth_or_login(request)
+        if login_resp is not None:
+            return login_resp
+        try:
+            db = server._db()
+            cats = db.categories() if db else []
+            total = int(sum((c["count"] or 0) for c in cats))
+            html_text = render_export_page(
+                server.csrf_token,
+                cats,
+                total,
+            )
+            return _secured(HTMLResponse(content=html_text))
+        except Exception as error:
+            log.exception("读取数据导出页失败")
+            return _render_error(request, str(error))
+
+    @router.get("/admin/export/csv")
+    async def admin_export_csv(request: Request):
+        login_resp = _auth_or_login(request)
+        if login_resp is not None:
+            return login_resp
+        try:
+            db = server._db()
+            rows = db.export_rows() if db else []
+            import io
+            import csv as _csv
+            buf = io.StringIO()
+            writer = _csv.writer(buf)
+            writer.writerow(["id", "category", "channel_key", "channel_title", "file_path", "width", "height", "size_bytes", "sha256", "phash", "tags", "favorite", "message_id", "message_date", "created_at"])
+            for r in rows:
+                writer.writerow([
+                    r["id"], r["category"], r["channel_key"], r["channel_title"],
+                    r["file_path"], r["width"], r["height"], r["size_bytes"],
+                    r["sha256"], r["phash"], r["tags"], r["favorite"],
+                    r["message_id"], r["message_date"], r["created_at"],
+                ])
+            content = "\ufeff" + buf.getvalue()
+            return _secured(Response(
+                content=content,
+                media_type="text/csv; charset=utf-8",
+                headers={"Content-Disposition": 'attachment; filename="tg_gallery.csv"'},
+            ))
+        except Exception as error:
+            log.exception("导出 CSV 失败")
+            return _render_error(request, str(error))
+
+    @router.get("/admin/export/json")
+    async def admin_export_json(request: Request):
+        login_resp = _auth_or_login(request)
+        if login_resp is not None:
+            return login_resp
+        try:
+            db = server._db()
+            rows = db.export_rows() if db else []
+            data = [dict(r) for r in rows]
+            return _secured(JSONResponse(
+                content=data,
+                headers={"Content-Disposition": 'attachment; filename="tg_gallery.json"'},
+            ))
+        except Exception as error:
+            log.exception("导出 JSON 失败")
+            return _render_error(request, str(error))
+
+    @router.get("/admin/api")
+    async def admin_api_page(request: Request):
+        login_resp = _auth_or_login(request)
+        if login_resp is not None:
+            return login_resp
+        query = parse_qs(str(request.url.query))
+        message = ""
+        error = ""
+        if query.get("saved") == "1":
+            message = "API 秘钥已保存并生效。"
+        if query.get("error") == ["1"]:
+            error = "保存失败，请重试。"
+        elif query.get("error"):
+            error = query.get("error")[0]
+        html_text = render_api_page(
+            server.csrf_token,
+            message=message,
+            error=error,
+        )
+        return _secured(HTMLResponse(content=html_text, status_code=200))
+
+    @router.get("/admin")
+    async def admin_page(request: Request):
+        login_resp = _auth_or_login(request)
+        if login_resp is not None:
+            return login_resp
+        try:
+            channels = server._load_channels()
+            query = parse_qs(str(request.url.query))
+            message = ""
+            error = ""
+            if query.get("saved") == ["1"]:
+                message = "配置已保存并应用。"
+            elif query.get("restored") == ["1"]:
+                message = "配置备份已恢复并应用。"
+            elif query.get("error"):
+                error = query.get("error")[0]
+            action_msgs = {
+                "test_notify": "测试通知已发送。",
+                "daily_report": "日报已发送。",
+                "resolve_channels": "已开始重新解析频道。",
+                "retry_errors": "已开始重试最近失败任务。",
+                "run_maintenance": "已开始执行数据库维护。",
+                "rebuild_orphan_index": "已开始重建孤儿索引（后台执行）。",
+                "rebuild_dhash": "已开始重建 dHash 索引（后台执行）。",
+                "scan_similar": "已开始扫描相似图（后台执行）。",
+                "run_cleanup": "已开始立即清理磁盘（后台执行）。",
+            }
+            action = query.get("action", [""])[0]
+            if action in action_msgs:
+                message = action_msgs[action]
+            html_text = render_page(
+                channels,
+                server.csrf_token,
+                message=message,
+                error=error,
+                status=server._status(),
+                backups=server._backup_names(),
+                cleanup=server._load_cleanup(),
+            )
+            return _secured(HTMLResponse(content=html_text))
+        except Exception as error:
+            log.exception("读取管理页配置失败")
+            return _render_error(request, str(error))
+
+    # ── 共享 POST 处理函数 ────────────────────────
+    async def _handle_post(request: Request):
+        body = await request.body()
+        if not 0 < len(body) <= MAX_BODY_BYTES:
+            raise ValueError("请求内容为空或过大。")
+        return parse_qs(body.decode("utf-8"), keep_blank_values=True)
+
+    @router.post("/save")
+    @router.post("/admin/save")
+    async def admin_save(request: Request):
+        login_resp = _auth_or_login(request)
+        if login_resp is not None:
+            return login_resp
+        try:
+            form = await _handle_post(request)
+            _check_csrf(form)
+            channels = parse_channel_form(form)
+            server._save_channels(channels)
+            return _secured(RedirectResponse(url="/admin/categories?saved=1", status_code=303))
+        except Exception as error:
+            log.exception("管理页保存操作失败")
+            from urllib.parse import quote as _quote
+            return _secured(RedirectResponse(
+                url=f"/admin/categories?error={_quote(str(error))}",
+                status_code=303,
+            ))
+
+    @router.post("/action")
+    @router.post("/admin/action")
+    async def admin_action(request: Request):
+        login_resp = _auth_or_login(request)
+        if login_resp is not None:
+            return login_resp
+        try:
+            form = await _handle_post(request)
+            _check_csrf(form)
+            action = form.get("action", [""])[0]
+            server._action(action)
+            return _secured(RedirectResponse(url=f"/admin?action={action}", status_code=303))
+        except Exception as error:
+            log.exception("管理页操作失败")
+            from urllib.parse import quote as _quote
+            return _secured(RedirectResponse(url=f"/admin?error={_quote(str(error))}", status_code=303))
+
+    @router.post("/admin/tasks/cancel")
+    async def admin_task_cancel(request: Request):
+        login_resp = _auth_or_login(request)
+        if login_resp is not None:
+            return login_resp
+        try:
+            form = await _handle_post(request)
+            _check_csrf(form)
+            label = form.get("label", [""])[0]
+            if label and server._request_cancel(label):
+                return _secured(RedirectResponse(url="/admin?cancel=1", status_code=303))
+            raise ValueError("任务不存在或已完成，无法取消。")
+        except Exception as error:
+            log.exception("后台任务取消失败")
+            from urllib.parse import quote as _quote
+            return _secured(RedirectResponse(url=f"/admin?error={_quote(str(error))}", status_code=303))
+
+    @router.post("/restore")
+    @router.post("/admin/restore")
+    async def admin_restore(request: Request):
+        login_resp = _auth_or_login(request)
+        if login_resp is not None:
+            return login_resp
+        try:
+            form = await _handle_post(request)
+            _check_csrf(form)
+            backup = form.get("backup", [""])[0]
+            server._restore_backup(backup)
+            return _secured(RedirectResponse(url="/admin?restored=1", status_code=303))
+        except Exception as error:
+            log.exception("管理页恢复操作失败")
+            from urllib.parse import quote as _quote
+            return _secured(RedirectResponse(url=f"/admin?error={_quote(str(error))}", status_code=303))
+
+    @router.post("/api-key")
+    @router.post("/admin/api-key")
+    async def admin_api_key(request: Request):
+        login_resp = _auth_or_login(request)
+        if login_resp is not None:
+            return login_resp
+        try:
+            form = await _handle_post(request)
+            _check_csrf(form)
+            api_key = form.get("api_key", [""])[0]
+            server._save_public_api_key(api_key)
+            return _secured(RedirectResponse(url="/admin/api?saved=1", status_code=303))
+        except Exception as error:
+            log.exception("保存公开 API 秘钥失败")
+            from urllib.parse import quote as _quote
+            return _secured(RedirectResponse(url=f"/admin/api?error={_quote(str(error))}", status_code=303))
+
+
+    @router.get("/admin/tag-rules")
+    async def admin_tag_rules_page(request: Request):
+        login_resp = _auth_or_login(request)
+        if login_resp is not None:
+            return login_resp
+        query = parse_qs(str(request.url.query))
+        message = ""
+        error = ""
+        if query.get("saved") == ["1"]:
+            message = "规则已保存并生效（对新入库图片生效）。"
+        if query.get("deleted") == ["1"]:
+            message = "规则已删除。"
+        if query.get("applied") == ["1"]:
+            message = "已开始将规则应用到现有图库，可稍后在运行概览查看后台任务进度。"
+        if query.get("error") == ["1"]:
+            error = "操作失败，请检查输入后重试。"
+        elif query.get("error"):
+            error = query.get("error")[0]
+        html_text = render_tag_rules_page(
+            server.csrf_token,
+            server._load_tag_rules(),
+            message=message,
+            error=error,
+        )
+        return _secured(HTMLResponse(content=html_text))
+
+    @router.post("/admin/tag-rules/add")
+    async def admin_tag_rules_add(request: Request):
+        login_resp = _auth_or_login(request)
+        if login_resp is not None:
+            return login_resp
+        try:
+            form = await _handle_post(request)
+            _check_csrf(form)
+            rules = server._load_tag_rules()
+            rule = {k: (form.get(k, [""])[0]) for k in ("name", "category", "channel", "min_width", "max_width", "min_height", "max_height", "min_size_mb", "max_size_mb", "date_from", "date_to", "tags")}
+            rule["enabled"] = form.get("enabled", ["1"])[0] == "1"
+            if not (rule.get("tags") or "").strip():
+                return _secured(RedirectResponse(url="/admin/tag-rules?error=1", status_code=303))
+            rules.append(rule)
+            server._save_tag_rules(rules)
+            return _secured(RedirectResponse(url="/admin/tag-rules?saved=1", status_code=303))
+        except Exception as error:
+            log.exception("添加标签规则失败")
+            from urllib.parse import quote as _quote
+            return _secured(RedirectResponse(url=f"/admin/tag-rules?error={_quote(str(error))}", status_code=303))
+
+    @router.post("/admin/tag-rules/save")
+    async def admin_tag_rules_save(request: Request):
+        login_resp = _auth_or_login(request)
+        if login_resp is not None:
+            return login_resp
+        try:
+            form = await _handle_post(request)
+            _check_csrf(form)
+            rules = server._load_tag_rules()
+            try:
+                idx = int(form.get("index", [""])[0])
+            except (TypeError, ValueError):
+                return _secured(RedirectResponse(url="/admin/tag-rules?error=1", status_code=303))
+            if not 0 <= idx < len(rules):
+                return _secured(RedirectResponse(url="/admin/tag-rules?error=1", status_code=303))
+            rule = {k: (form.get(k, [""])[0]) for k in ("name", "category", "channel", "min_width", "max_width", "min_height", "max_height", "min_size_mb", "max_size_mb", "date_from", "date_to", "tags")}
+            rule["enabled"] = form.get("enabled", ["1"])[0] == "1"
+            rules[idx] = rule
+            server._save_tag_rules(rules)
+            return _secured(RedirectResponse(url="/admin/tag-rules?saved=1", status_code=303))
+        except Exception as error:
+            log.exception("保存标签规则失败")
+            from urllib.parse import quote as _quote
+            return _secured(RedirectResponse(url=f"/admin/tag-rules?error={_quote(str(error))}", status_code=303))
+
+    @router.post("/admin/tag-rules/delete")
+    async def admin_tag_rules_delete(request: Request):
+        login_resp = _auth_or_login(request)
+        if login_resp is not None:
+            return login_resp
+        try:
+            form = await _handle_post(request)
+            _check_csrf(form)
+            rules = server._load_tag_rules()
+            try:
+                idx = int(form.get("index", [""])[0])
+            except (TypeError, ValueError):
+                return _secured(RedirectResponse(url="/admin/tag-rules?error=1", status_code=303))
+            if 0 <= idx < len(rules):
+                rules.pop(idx)
+            server._save_tag_rules(rules)
+            return _secured(RedirectResponse(url="/admin/tag-rules?deleted=1", status_code=303))
+        except Exception as error:
+            log.exception("删除标签规则失败")
+            from urllib.parse import quote as _quote
+            return _secured(RedirectResponse(url=f"/admin/tag-rules?error={_quote(str(error))}", status_code=303))
+
+    @router.get("/admin/ai-classify")
+    async def admin_ai_classify(request: Request):
+        login_resp = _auth_or_login(request)
+        if login_resp is not None:
+            return login_resp
+        query = request.query_params
+        message = ""
+        error = ""
+        if query.get("saved") == "1":
+            message = "AI 分类配置已保存，对之后入库的新图立即生效。"
+        if query.get("deleted") == "1":
+            message = "标签已删除（已打该标签的图片不受影响）。"
+        if query.get("started") == "1":
+            message = "已开始全库 AI 分类，可稍后在运行概览查看后台任务进度。"
+        if query.get("thresholds") == "1":
+            message = "可靠阈值建议已应用；新入库图片将使用新阈值。"
+        if query.get("error") == "1":
+            error = "操作失败，请检查输入后重试。"
+        elif query.get("error"):
+            error = query.get("error")[0]
+        validation_data = _ai_validation.load(server.data_dir)
+        ai_cfg = server._load_ai_classify()
+        html_text = render_ai_classify_page(
+            server.csrf_token,
+            ai_cfg,
+            ai_result=(server._status() or {}).get("ai_classify") or {},
+            validation=_ai_validation.summary(validation_data, ai_cfg),
+            validation_item=_ai_validation.next_item(validation_data, query.get("label", ""), int(query.get("after", "0") or 0)),
+            validation_label=query.get("label", ""),
+            evaluation=dict(_ai_validation.EVAL_STATE),
+            metrics24=_ai_metrics.summary(server.data_dir),
+            redis_status=_redis.status(),
+            message=message,
+            error=error,
+        )
+        return _secured(HTMLResponse(content=html_text))
+
+    @router.post("/admin/ai-classify/test")
+    async def admin_ai_classify_test(request: Request):
+        login_resp = _auth_or_login(request)
+        if login_resp is not None:
+            return login_resp
+        try:
+            form = await _handle_post(request)
+            _check_csrf(form)
+            image_id = int((form.get("image_id") or ["0"])[0])
+            db = server.db_callback()
+            row = db.get_image_full(image_id) if db else None
+            if not row:
+                raise ValueError("图片 ID 不存在。")
+            from pathlib import Path
+            path = Path(server.data_dir) / "library" / str(row.get("file_path") or "")
+            if not path.is_file():
+                raise ValueError("图片文件不存在。")
+            cfg = server._load_ai_classify()
+            result = await asyncio.to_thread(_ai.clip_analyze, path, cfg)
+            result["image_id"] = image_id
+            data = _ai_validation.load(server.data_dir)
+            return _secured(HTMLResponse(content=render_ai_classify_page(
+                server.csrf_token, cfg, ai_result=(server._status() or {}).get("ai_classify") or {},
+                test_result=result, validation=_ai_validation.summary(data),
+                validation_item=_ai_validation.next_item(data), evaluation=dict(_ai_validation.EVAL_STATE),
+                metrics24=_ai_metrics.summary(server.data_dir),
+                redis_status=_redis.status(),
+            )))
+        except Exception as error:
+            log.exception("单图 AI 诊断失败")
+            from urllib.parse import quote as _quote
+            return _secured(RedirectResponse(url=f"/admin/ai-classify?error={_quote(str(error))}", status_code=303))
+
+    @router.get("/admin/ai-classify/validation/fragment")
+    async def admin_ai_validation_fragment(request: Request):
+        login_resp = _auth_or_login(request)
+        if login_resp is not None:
+            return login_resp
+        try:
+            label = request.query_params.get("label", "")
+            after = int(request.query_params.get("after", "0") or 0)
+            return _render_validation_fragment(label, after)
+        except Exception as error:
+            log.exception("刷新 AI 人工验证区失败")
+            return _render_validation_fragment(error=str(error), status_code=400)
+
+    @router.post("/admin/ai-classify/validation/generate")
+    async def admin_ai_validation_generate(request: Request):
+        login_resp = _auth_or_login(request)
+        if login_resp is not None:
+            return login_resp
+        try:
+            form = await _handle_post(request); _check_csrf(form)
+            label = (form.get("label") or [""])[0]
+            current = _ai_validation.summary(_ai_validation.load(server.data_dir))
+            if int(current.get("pending") or 0):
+                raise ValueError("请先完成当前待复核样本，再生成下一轮候选。")
+            generation = current.get("generation") or {}
+            if generation.get("running"):
+                raise ValueError("分层候选正在生成，请稍候。")
+            server._action("ai_validation_generate", label)
+            if _wants_validation_fragment(request):
+                return _render_validation_fragment(label, message="已开始在后台生成分层候选。")
+            return _secured(RedirectResponse(url="/admin/ai-classify?generating=1#ai-validation", status_code=303))
+        except Exception as error:
+            log.exception("生成 AI 验证候选失败")
+            if _wants_validation_fragment(request):
+                return _render_validation_fragment(error=str(error), status_code=400)
+            return _error_redirect("/admin/ai-classify", error, "ai-validation")
+
+    @router.post("/admin/ai-classify/review")
+    async def admin_ai_validation_review(request: Request):
+        login_resp = _auth_or_login(request)
+        if login_resp is not None:
+            return login_resp
+        try:
+            form = await _handle_post(request); _check_csrf(form)
+            label = (form.get("label") or [""])[0]
+            filter_label = (form.get("filter_label") or [label])[0]
+            image_id = int((form.get("image_id") or ["0"])[0])
+            expected = (form.get("expected") or ["0"])[0] == "1"
+            _ai_validation.review(server.data_dir, label, image_id, expected)
+            if _wants_validation_fragment(request):
+                return _render_validation_fragment(filter_label, image_id, message="复核结果已保存。")
+            from urllib.parse import quote
+            return _secured(RedirectResponse(url="/admin/ai-classify?label=" + quote(filter_label) + "#ai-validation", status_code=303))
+        except Exception as error:
+            log.exception("保存 AI 人工复核失败")
+            if _wants_validation_fragment(request):
+                return _render_validation_fragment(error=str(error), status_code=400)
+            return _error_redirect("/admin/ai-classify", error, "ai-validation")
+
+    @router.post("/admin/ai-classify/validation/reset")
+    async def admin_ai_validation_reset(request: Request):
+        login_resp = _auth_or_login(request)
+        if login_resp is not None:
+            return login_resp
+        try:
+            form = await _handle_post(request); _check_csrf(form)
+            server._action("ai_validation_reset")
+            if _wants_validation_fragment(request):
+                return _render_validation_fragment(message="验证集已重置，已从第一轮重新生成候选。")
+            return _secured(RedirectResponse(url="/admin/ai-classify?reset=1#ai-validation", status_code=303))
+        except Exception as error:
+            log.exception("重置验证集失败")
+            if _wants_validation_fragment(request):
+                return _render_validation_fragment(error=str(error), status_code=400)
+            return _error_redirect("/admin/ai-classify", error, "ai-validation")
+
+    @router.post("/admin/ai-classify/validation/evaluate")
+    async def admin_ai_validation_evaluate(request: Request):
+        login_resp = _auth_or_login(request)
+        if login_resp is not None:
+            return login_resp
+        try:
+            form = await _handle_post(request); _check_csrf(form)
+            _ai_validation.EVAL_STATE["force_rescore"] = bool((form.get("force") or [""])[0] == "1")
+            server._action("ai_validation_evaluate")
+            return _secured(RedirectResponse(url="/admin/ai-classify", status_code=303))
+        except Exception as error:
+            log.exception("启动 AI 验证评估失败")
+            from urllib.parse import quote as _quote
+            return _secured(RedirectResponse(url=f"/admin/ai-classify?error={_quote(str(error))}", status_code=303))
+
+    @router.post("/admin/ai-classify/validation/apply-thresholds")
+    async def admin_ai_validation_apply_thresholds(request: Request):
+        login_resp = _auth_or_login(request)
+        if login_resp is not None:
+            return login_resp
+        try:
+            form = await _handle_post(request); _check_csrf(form)
+            validation = _ai_validation.summary(_ai_validation.load(server.data_dir), server._load_ai_classify())
+            thresholds = {
+                str(row.get("label") or ""): float(row.get("suggested_threshold"))
+                for row in (validation.get("metrics") or [])
+                if row.get("recommendation") == "apply" and row.get("suggested_threshold") is not None
+            }
+            server._apply_ai_thresholds(thresholds)
+            return _secured(RedirectResponse(url="/admin/ai-classify?thresholds=1", status_code=303))
+        except Exception as error:
+            log.exception("应用 AI 阈值建议失败")
+            from urllib.parse import quote as _quote
+            return _secured(RedirectResponse(url=f"/admin/ai-classify?error={_quote(str(error))}", status_code=303))
+
+    @router.post("/admin/ai-classify/save")
+    async def admin_ai_classify_save(request: Request):
+        login_resp = _auth_or_login(request)
+        if login_resp is not None:
+            return login_resp
+        try:
+            form = await _handle_post(request)
+            _check_csrf(form)
+            server._save_ai_classify(form)
+            return _secured(RedirectResponse(url="/admin/ai-classify?saved=1#labels", status_code=303))
+        except Exception as error:
+            log.exception("保存 AI 分类配置失败")
+            from urllib.parse import quote as _quote
+            return _secured(RedirectResponse(url=f"/admin/ai-classify?error={_quote(str(error))}", status_code=303))
+
+    @router.post("/admin/ai-label/delete")
+    async def admin_ai_label_delete(request: Request):
+        login_resp = _auth_or_login(request)
+        if login_resp is not None:
+            return login_resp
+        try:
+            form = await _handle_post(request)
+            _check_csrf(form)
+            label = form.get("label", [""])[0]
+            server._delete_ai_label(label)
+            return _secured(RedirectResponse(url="/admin/ai-classify?deleted=1#labels", status_code=303))
+        except Exception as error:
+            log.exception("删除 AI 分类标签失败")
+            from urllib.parse import quote as _quote
+            return _secured(RedirectResponse(url=f"/admin/ai-classify?error={_quote(str(error))}", status_code=303))
+
+    @router.post("/admin/tag-rules/apply")
+    async def admin_tag_rules_apply(request: Request):
+        login_resp = _auth_or_login(request)
+        if login_resp is not None:
+            return login_resp
+        try:
+            form = await _handle_post(request)
+            _check_csrf(form)
+            server._action("apply_tag_rules")
+            return _secured(RedirectResponse(url="/admin/tag-rules?applied=1", status_code=303))
+        except Exception as error:
+            log.exception("应用标签规则失败")
+            from urllib.parse import quote as _quote
+            return _secured(RedirectResponse(url=f"/admin/tag-rules?error={_quote(str(error))}", status_code=303))
+
+    @router.post("/admin/cleanup")
+    async def admin_cleanup_save(request: Request):
+        login_resp = _auth_or_login(request)
+        if login_resp is not None:
+            return login_resp
+        try:
+            form = await _handle_post(request)
+            _check_csrf(form)
+            server._save_cleanup(form)
+            return _secured(RedirectResponse(url="/admin/junk?cleanup_saved=1#disk-cleanup", status_code=303))
+        except Exception as error:
+            log.exception("保存磁盘清理配置失败")
+            from urllib.parse import urlencode
+            return _secured(RedirectResponse(url="/admin/junk?" + urlencode({"cleanup_error": str(error)}) + "#disk-cleanup", status_code=303))
+
+    @router.post("/admin/cleanup/run")
+    async def admin_cleanup_run(request: Request):
+        login_resp = _auth_or_login(request)
+        if login_resp is not None:
+            return login_resp
+        try:
+            form = await _handle_post(request)
+            _check_csrf(form)
+            server._action("run_cleanup")
+            return _secured(RedirectResponse(url="/admin/junk?cleanup_started=1#disk-cleanup", status_code=303))
+        except Exception as error:
+            log.exception("立即清理失败")
+            from urllib.parse import urlencode
+            return _secured(RedirectResponse(url="/admin/junk?" + urlencode({"cleanup_error": str(error)}) + "#disk-cleanup", status_code=303))
+
+
+    # ── 图库检测（OCR 截屏/广告识别）────────────────
+    @router.get("/admin/junk")
+    async def admin_junk_page(request: Request):
+        login_resp = _auth_or_login(request)
+        if login_resp is not None:
+            return login_resp
+        try:
+            query = parse_qs(str(request.url.query))
+            message = ""
+            error = ""
+            if query.get("started") == ["1"]:
+                message = "已开始全库垃圾图扫描，页面会自动刷新显示进度。"
+            if query.get("deleted") == ["1"]:
+                message = "已将选中的垃圾图移入回收站，7 天内可恢复。"
+            if query.get("stopped") == ["1"]:
+                message = "已停止扫描。"
+            if query.get("error") == ["1"]:
+                error = "操作失败，请检查输入后重试。"
+            elif query.get("error"):
+                error = query["error"][0]
+            if query.get("cleanup_saved") == ["1"]:
+                message = "磁盘自动清理配置已保存。"
+            if query.get("cleanup_started") == ["1"]:
+                message = "已提交磁盘清理任务，在后台执行。"
+            if query.get("cleanup_error"):
+                error = query["cleanup_error"][0]
+            html_text = render_junk_page(
+                server.csrf_token,
+                cleanup=server._load_cleanup(),
+                status=server._status(),
+                scan_state=_junk.SCAN_STATE,
+                scan_data=_junk.load_scan(server.data_dir),
+                junk_log=_junk.junk_log_lines(server.data_dir),
+                deleted_count=_junk.junk_deleted_count(server.data_dir),
+                db_total=(server.db_callback().count_active_images() if server.db_callback else 0),
+                kept_count=_junk.scan_counts(server.data_dir)["kept"],
+                unscanned=(server.db_callback().unscanned_count() if server.db_callback else 0),
+                message=message,
+                error=error,
+            )
+            return _secured(HTMLResponse(content=html_text))
+        except Exception as exc:
+            log.exception("读取图库检测页失败")
+            return _render_error(request, str(exc))
+
+    @router.post("/admin/library/action")
+    async def admin_library_action(request: Request):
+        auth = _auth_or_login(request)
+        if auth is not None:
+            return auth
+        try:
+            form = await _handle_post(request)
+            _check_csrf(form)
+            action = form.get('action', [''])[0]
+            if action not in ('scan_similar', 'rebuild_dhash'):
+                raise ValueError('不支持的检测操作')
+            server._action(action)
+            return _secured(JSONResponse({'ok': True}))
+        except Exception as exc:
+            return _secured(JSONResponse({'ok': False, 'error': str(exc)},status_code=400))
+
+    @router.post("/admin/junk/scan")
+    async def admin_junk_scan(request: Request):
+        login_resp = _auth_or_login(request)
+        if login_resp is not None:
+            return login_resp
+        is_fetch = request.headers.get("x-requested-with") == "fetch"
+        try:
+            form = await _handle_post(request)
+            _check_csrf(form)
+            server._action("junk_scan")
+            if is_fetch:
+                return _secured(JSONResponse(content={"ok": True}))
+            return _secured(RedirectResponse(url="/admin/junk?started=1", status_code=303))
+        except Exception as exc:
+            log.exception("触发垃圾图扫描失败")
+            if is_fetch:
+                return _secured(JSONResponse(content={"ok": False, "error": str(exc)}))
+            return _error_redirect("/admin/junk", exc)
+
+    @router.post("/admin/junk/stop")
+    async def admin_junk_stop(request: Request):
+        login_resp = _auth_or_login(request)
+        if login_resp is not None:
+            return login_resp
+        is_fetch = request.headers.get("x-requested-with") == "fetch"
+        try:
+            form = await _handle_post(request)
+            _check_csrf(form)
+            server._action("junk_stop")
+            if is_fetch:
+                return _secured(JSONResponse(content={"ok": True}))
+            return _secured(RedirectResponse(url="/admin/junk?stopped=1", status_code=303))
+        except Exception as exc:
+            log.exception("停止垃圾图扫描失败")
+            if is_fetch:
+                return _secured(JSONResponse(content={"ok": False, "error": str(exc)}))
+            return _error_redirect("/admin/junk", exc)
+
+    @router.post("/admin/junk/delete")
+    async def admin_junk_delete(request: Request):
+        login_resp = _auth_or_login(request)
+        if login_resp is not None:
+            return login_resp
+        is_fetch = request.headers.get("x-requested-with") == "fetch"
+        try:
+            form = await _handle_post(request)
+            _check_csrf(form)
+            raw_ids = form.get("ids", [])
+            ids = []
+            for v in raw_ids:
+                for part in str(v).split(","):
+                    part = part.strip()
+                    if part.isdigit():
+                        ids.append(int(part))
+            ids = list(dict.fromkeys(ids))
+            if not ids:
+                raise ValueError("未选择任何图片。")
+            ok, failed = await asyncio.to_thread(
+                _junk.delete_junk_items,
+                server.db_callback() if server.db_callback else None,
+                None,
+                server.data_dir,
+                ids,
+                log=log,
+                notifier=None,
+            )
+            if failed:
+                raise RuntimeError("部分删除失败：%s" % str(failed[:5]))
+            if is_fetch:
+                return _secured(JSONResponse(content={"ok": True, "deleted": ids}))
+            return _secured(RedirectResponse(url="/admin/junk?deleted=1", status_code=303))
+        except Exception as exc:
+            log.exception("删除垃圾图失败")
+            if is_fetch:
+                return _secured(JSONResponse(content={"ok": False, "error": str(exc)}))
+            return _error_redirect("/admin/junk", exc)
+
+    @router.post("/admin/junk/complete")
+    async def admin_junk_complete(request: Request):
+        login_resp = _auth_or_login(request)
+        if login_resp is not None:
+            return login_resp
+        is_fetch = request.headers.get("x-requested-with") == "fetch"
+        try:
+            form = await _handle_post(request)
+            _check_csrf(form)
+            server._action("junk_complete")
+            if is_fetch:
+                return _secured(JSONResponse(content={"ok": True}))
+            return _secured(RedirectResponse(url="/admin/junk?completed=1", status_code=303))
+        except Exception as exc:
+            log.exception("归档垃圾图批次失败")
+            if is_fetch:
+                return _secured(JSONResponse(content={"ok": False, "error": str(exc)}))
+            return _error_redirect("/admin/junk", exc)
+
+    @router.get("/admin/similar.js")
+    async def admin_similar_script(request: Request):
+        from pathlib import Path
+        return _secured(Response((Path(__file__).parent / 'static' / 'similar.js').read_text(encoding='utf-8-sig'), media_type='application/javascript'))
+
+    @router.get("/admin/similar")
+    async def admin_similar(request: Request):
+        auth = _auth_or_login(request)
+        if auth is not None:
+            return auth
+        from pathlib import Path
+        return _secured(HTMLResponse((Path(__file__).parent / 'static' / 'similar.html').read_text(encoding='utf-8')))
+
+    @router.get("/admin/similar/list")
+    async def admin_similar_list(request: Request):
+        auth = _auth_or_login(request)
+        if auth is not None:
+            return auth
+        from . import similar_review as review
+        db = server.db_callback()
+        def listing():
+            result = {}
+            for kind in ('candidates', 'trash'):
+                items = review.list_items(server.data_dir, kind)
+                for item in items:
+                    for key in ('drop_id', 'keep_id', 'image_id'):
+                        if key in item:
+                            row = db.get_image_full(item[key])
+                            item[key + '_info'] = {k: row.get(k) for k in ('width','height','size_bytes','favorite','status')} if row else {}
+                result[kind] = items
+            return result
+        return _secured(JSONResponse(await asyncio.to_thread(listing)))
+
+    @router.get("/admin/similar/image/{image_id}")
+    async def admin_similar_image(request: Request, image_id: int):
+        auth = _auth_or_login(request)
+        if auth is not None:
+            return auth
+        from . import similar_review as review
+        from fastapi.responses import FileResponse
+        row = server.db_callback().get_image_full(image_id)
+        if not row:
+            raise HTTPException(404)
+        original, recycled = review.paths(_junk._RUNTIME['library_dir'],server.data_dir,image_id,row['file_path'])
+        path = recycled if row['status'] == 'trashed' else original
+        if not path.is_file():
+            raise HTTPException(404)
+        return _secured(FileResponse(path))
+
+    @router.post("/admin/similar/decide")
+    async def admin_similar_decide(request: Request):
+        auth = _auth_or_login(request)
+        if auth is not None:
+            return auth
+        try:
+            form = await _handle_post(request)
+            _check_csrf(form)
+            from . import similar_review as review
+            ids = list(dict.fromkeys(int(v) for v in form.get('ids', [])))
+            if not ids or len(ids) > 100:
+                raise ValueError('每次请选择 1 至 100 张图片')
+            done, errors = [], []
+            for image_id in ids:
+                try:
+                    await asyncio.to_thread(review.decide, server.db_callback(),
+                        _junk._RUNTIME['library_dir'], server.data_dir, image_id, form.get('action',[''])[0])
+                    done.append(image_id)
+                except Exception as exc:
+                    errors.append(f"#{image_id}: {exc}")
+            return _secured(JSONResponse(dict(ok=not errors, done=done, error='；'.join(errors))))
+        except Exception as exc:
+            return _secured(JSONResponse(dict(ok=False,error=str(exc)),status_code=400))
+
+    @router.get("/admin/csrf")
+    async def admin_csrf(request: Request):
+        """返回当前 csrf token（前端 AJAX 提交前动态获取，避免长驻页面/容器重启后 token 过期）。"""
+        login_resp = _auth_or_login(request)
+        if login_resp is not None:
+            return login_resp
+        return _secured(JSONResponse(content={"csrf": server.csrf_token}))
+
+    @router.get("/admin/junk/status")
+    async def admin_junk_status(request: Request):
+        login_resp = _auth_or_login(request)
+        if login_resp is not None:
+            return login_resp
+        return _secured(JSONResponse(content=dict(_junk.SCAN_STATE)))
+
+    @router.get("/admin/junk/list")
+    async def admin_junk_list(request: Request):
+        """疑似垃圾图列表 + 扫描状态 + 删除日志（供页面 AJAX 局部刷新）。"""
+        login_resp = _auth_or_login(request)
+        if login_resp is not None:
+            return login_resp
+        from urllib.parse import quote as _quote
+        scan_data = _junk.load_scan(server.data_dir)
+        items = []
+        _jdb = server.db_callback() if server.db_callback else None
+        _db_rows = []
+        if _jdb is not None:
+            try:
+                _db_rows = _jdb.junk_review_pending()
+            except Exception:
+                _db_rows = []
+        if _db_rows:
+            # 主库权威：待确认列表以 junk_review 表为准
+            for r in _db_rows:
+                rel = str(r["file_path"] or "")
+                items.append({
+                    "id": int(r["id"]),
+                    "rel": rel,
+                    "boxes": int(r["boxes"] or 0),
+                    "ratio": float(r["ratio"] or 0),
+                    "texts": [str(t) for t in (r["texts"] or "").split(",") if str(t)][:8],
+                    "thumb": "/images/" + _quote(rel, safe="/"),
+                })
+        else:
+            # 兼容回退：历史 JSON 记录
+            for it in (scan_data.get("items") or []):
+                if it.get("status") in ("deleted", "kept"):
+                    continue
+                rel = str(it.get("file_path") or "")
+                items.append({
+                    "id": int(it.get("id") or 0),
+                    "rel": rel,
+                    "boxes": int(it.get("boxes") or 0),
+                    "ratio": float(it.get("ratio") or 0),
+                    "texts": [str(t) for t in (it.get("texts") or [])[:8]],
+                    "thumb": "/images/" + _quote(rel, safe="/"),
+                })
+        st = _junk.progress_state(_junk.SCAN_STATE, scan_data)
+        total = int(st.get("total") or 0)
+        scanned = int(st.get("scanned") or 0)
+        # 图库当前实际总数（实时 DB 统计，避免扫描启动快照与删除后不一致）
+        db_total = 0
+        try:
+            _dbc = server.db_callback() if server.db_callback else None
+            if _dbc is not None:
+                db_total = int(_dbc.count_active_images() or 0)
+        except Exception:
+            pass
+        pct = min(100, (scanned * 100 // total) if total else 0)
+        junk_log = _junk.junk_log_lines(server.data_dir)
+        _counts = _junk.scan_counts(server.data_dir)
+        _unscanned = 0
+        try:
+            _dbc2 = server.db_callback() if server.db_callback else None
+            if _dbc2 is not None:
+                _unscanned = int(_dbc2.unscanned_count() or 0)
+        except Exception:
+            pass
+        return _secured(JSONResponse(content={
+            "items": items,
+            "pending_count": len(items),
+            "kept_count": _counts["kept"],
+            "deleted_count": _junk.junk_deleted_count(server.data_dir),
+            "unscanned": _unscanned,
+            "log": junk_log[:30],
+            "running": bool(st.get("running")),
+            "cancelled": bool(st.get("cancelled")),
+            "scanned": scanned,
+            "total": total,
+            "library_total": db_total,
+            "scan_total": total,
+            "pct": pct,
+            "found": int(st.get("found") or 0),
+            "started": st.get("started") or "",
+            "finished": st.get("finished") or "",
+            "error": st.get("error") or "",
+        }))
+
+    return router

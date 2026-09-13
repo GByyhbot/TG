@@ -1,0 +1,227 @@
+import os
+import re
+from pathlib import Path
+
+import socks
+import yaml
+
+CONFIG_PATH = Path(os.getenv("TG_CONFIG", "/app/config.yaml"))
+DATA_DIR = Path(os.getenv("TG_DATA_DIR", "/data"))
+LIBRARY_DIR = DATA_DIR / "library"
+TMP_DIR = DATA_DIR / "tmp"
+DB_PATH = DATA_DIR / "collector.db"
+SESSION_PATH = os.getenv(
+    "TG_SESSION",
+    str(DATA_DIR / "sessions" / "tgcollector"),
+)
+
+
+def load_config() -> dict:
+    with CONFIG_PATH.open("r", encoding="utf-8") as f:
+        cfg = yaml.safe_load(f) or {}
+
+    if not isinstance(cfg, dict):
+        raise RuntimeError('config.yaml 顶层必须是映射。')
+
+    cfg.setdefault("proxy", {})
+    cfg.setdefault("download", {})
+    cfg.setdefault("runtime", {})
+    cfg.setdefault("admin", {})
+    cfg.setdefault("notify", {})
+    cfg.setdefault("index", {})
+    cfg.setdefault("maintenance", {})
+    cfg.setdefault("botproxy", {})
+    cfg.setdefault("tag_rules", [])
+    cfg.setdefault("cleanup", {})
+    cfg.setdefault("ai_classify", {})
+    cfg.setdefault("model", {})
+    cfg.setdefault("gallery_tags", {})
+    cfg.setdefault("channels", [])
+
+    for section in (
+        'proxy',
+        'download',
+        'runtime',
+        'admin',
+        'notify',
+        'index',
+        'maintenance',
+        'botproxy',
+        'cleanup',
+        'ai_classify',
+    ):
+        if not isinstance(cfg[section], dict):
+            raise RuntimeError(f'config.yaml 的 {section} 必须是映射。')
+    if not isinstance(cfg['channels'], list):
+        raise RuntimeError('config.yaml 的 channels 必须是列表。')
+
+    numeric_settings = (
+        ('runtime', 'entity_cache_limit', 100, 100000),
+        ('runtime', 'connect_retry_seconds', 5, 3600),
+        ('notify', 'error_cooldown_seconds', 0, 86400),
+        ('index', 'interval', 60, 604800),
+        ('maintenance', 'interval_seconds', 3600, 2592000),
+        ('maintenance', 'backup_keep', 1, 100),
+        ('cleanup', 'interval_hours', 1, 720),
+        ('cleanup', 'keep_days', 1, 3650),
+        ('cleanup', 'min_size_mb', 0, 1048576),
+        ('cleanup', 'max_width', 0, 100000000),
+    )
+    for section, key, minimum, maximum in numeric_settings:
+        if key not in cfg[section]:
+            continue
+        value = cfg[section][key]
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not minimum <= value <= maximum
+        ):
+            raise RuntimeError(
+                f'config.yaml 的 {section}.{key} 必须在 {minimum} 到 {maximum} 之间。'
+            )
+
+    for index, channel in enumerate(cfg['channels'], start=1):
+        if not isinstance(channel, dict):
+            raise RuntimeError(f'channels 第 {index} 项必须是映射。')
+        if not channel.get('category') or not isinstance(channel.get('sources'), list):
+            raise RuntimeError(f'channels 第 {index} 项缺少 category 或 sources。')
+        channel_download = channel.get('download', {}) or {}
+        if not isinstance(channel_download, dict):
+            raise RuntimeError(f'channels 第 {index} 项的 download 必须是映射。')
+        numeric_rules = {
+            'min_width': (0, 100000),
+            'min_height': (0, 100000),
+            'min_size_kb': (0, 1048576),
+            'max_size_mb': (0, 10240),
+            'max_pixels': (0, 1000000000),
+            'phash_distance': (0, 64),
+            'dhash_distance': (0, 64),
+            'history_limit': (0, 1000000),
+        }
+        for key, (minimum, maximum) in numeric_rules.items():
+            if key not in channel_download:
+                continue
+            value = channel_download[key]
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not minimum <= value <= maximum
+            ):
+                raise RuntimeError(
+                    f'channels 第 {index} 项的 download.{key} 超出有效范围。'
+                )
+        if 'phash_enabled' in channel_download and not isinstance(
+            channel_download['phash_enabled'], bool
+        ):
+            raise RuntimeError(
+                f'channels 第 {index} 项的 download.phash_enabled 必须是布尔值。'
+            )
+    return cfg
+
+
+def get_credentials() -> tuple[int, str]:
+    api_id_raw = os.getenv("TG_API_ID", "").strip()
+    api_hash = os.getenv("TG_API_HASH", "").strip()
+
+    if not api_id_raw or not api_hash:
+        raise RuntimeError(
+            "缺少 TG_API_ID / TG_API_HASH，请检查项目目录中的 .env。"
+        )
+
+    try:
+        api_id = int(api_id_raw)
+    except ValueError as exc:
+        raise RuntimeError("TG_API_ID 必须是整数。") from exc
+
+    return api_id, api_hash
+
+
+def get_proxy(cfg: dict):
+    """
+    返回 Telethon 可直接使用的 PySocks 代理 tuple。
+
+    格式：
+      (proxy_type, host, port, rdns, username, password)
+
+    未启用代理时返回 None。
+    """
+    pcfg = cfg.get("proxy", {}) or {}
+
+    if not pcfg.get("enabled", False):
+        return None
+
+    proxy_type = str(pcfg.get("type", "socks5")).lower().strip()
+    host = str(pcfg.get("host", "")).strip()
+    port = int(pcfg.get("port", 0))
+    rdns = bool(pcfg.get("rdns", True))
+
+    username = str(pcfg.get("username", "") or "").strip() or None
+    password = str(pcfg.get("password", "") or "").strip() or None
+
+    if not host or not port:
+        raise RuntimeError("proxy.enabled=true，但 proxy.host 或 proxy.port 未配置。")
+
+    proxy_types = {
+        "socks5": socks.SOCKS5,
+        "socks4": socks.SOCKS4,
+        "http": socks.HTTP,
+    }
+
+    if proxy_type not in proxy_types:
+        raise RuntimeError(
+            f"不支持的代理类型：{proxy_type}。支持 socks5 / socks4 / http。"
+        )
+
+    return (
+        proxy_types[proxy_type],
+        host,
+        port,
+        rdns,
+        username,
+        password,
+    )
+
+
+def proxy_description(cfg: dict) -> str:
+    pcfg = cfg.get("proxy", {}) or {}
+    if not pcfg.get("enabled", False):
+        return "未启用"
+    return (
+        f"{pcfg.get('type', 'socks5')}://"
+        f"{pcfg.get('host', '')}:{pcfg.get('port', '')}"
+    )
+
+
+def normalize_source(source):
+    if isinstance(source, int):
+        return source
+
+    s = str(source).strip()
+    if not s:
+        return s
+
+    s = re.sub(r"^https?://t\.me/", "", s, flags=re.I)
+    s = s.split("?", 1)[0].strip("/")
+
+    if s.startswith("@"):
+        s = s[1:]
+
+    if re.fullmatch(r"-?\d+", s):
+        try:
+            return int(s)
+        except ValueError:
+            pass
+
+    return s
+
+
+def safe_slug(value: str) -> str:
+    value = str(value).strip()
+    value = re.sub(r"[^\w.-]+", "_", value, flags=re.UNICODE)
+    return value.strip("._") or "unknown"
+
+
+def ensure_dirs():
+    LIBRARY_DIR.mkdir(parents=True, exist_ok=True)
+    TMP_DIR.mkdir(parents=True, exist_ok=True)
+    Path(SESSION_PATH).parent.mkdir(parents=True, exist_ok=True)
