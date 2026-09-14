@@ -3068,9 +3068,7 @@ async def main():
         LIBRARY_DIR,
     )
 
-    # 管理控制台与 Web API 合并：只启动一个服务端口（门户同端口）。
-    # 原 start_admin_server 独立 HTTP 服务已废弃（admin 端口已从 docker-compose 移除），
-    # 控制台路由由 webapi 挂载到门户同一端口 /admin。
+    # 管理控制台由 FastAPI 挂载到门户同一端口 /admin。
     admin_server = None
     _admin_password = os.getenv("TG_ADMIN_PASSWORD", "")
     if CFG.get("admin", {}).get("enabled", False) and len(_admin_password) >= 12:
