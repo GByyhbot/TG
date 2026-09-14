@@ -144,6 +144,19 @@ class DatabaseTests(unittest.TestCase):
         rows = self.db.recent_errors(10)
         self.assertEqual([(r['channel_key'], r['message_id']) for r in rows], [('real-channel', 2)])
 
+    def test_cleanup_claim_can_be_recovered_or_completed(self):
+        self.db.insert_image('category', 'channel', 'title', 1, None,
+                             'one.jpg', 'sha-one', None, 1, 1, 1)
+        image_id = self.db.conn.execute('SELECT id FROM images').fetchone()['id']
+        self.assertTrue(self.db.claim_cleanup_image(image_id))
+        self.assertFalse(self.db.claim_cleanup_image(image_id))
+        self.assertEqual(self.db.cleanup_pending_rows()[0]['id'], image_id)
+        self.db.release_cleanup_image(image_id)
+        self.assertEqual(self.db.count_active_images(), 1)
+        self.assertTrue(self.db.claim_cleanup_image(image_id))
+        self.db.delete_image_record(image_id)
+        self.assertEqual(self.db.cleanup_pending_rows(), [])
+
     def test_recent_errors_can_filter_active_channels_before_limit(self):
         self.db.mark_processed('active-channel', 1, 'error', 'active failure')
         for message_id in range(2, 12):

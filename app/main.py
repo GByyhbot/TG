@@ -2780,6 +2780,13 @@ async def run_cleanup(force=False):
         deleted = 0
         freed = 0
         failed = 0
+        # Recover an interruption between the database claim and file deletion.
+        for pending in DB.cleanup_pending_rows():
+            pending_path = LIBRARY_DIR / pending["file_path"]
+            if pending_path.is_file():
+                DB.release_cleanup_image(pending["id"])
+            else:
+                DB.delete_image_record(pending["id"])
         cursor_id = 0
         while True:
             rows = DB.cleanup_candidates(older_than, min_size_bytes, max_width, limit=200, after_id=cursor_id)
@@ -2787,18 +2794,28 @@ async def run_cleanup(force=False):
                 break
             for row in rows:
                 cursor_id = row["id"]
+                if not DB.claim_cleanup_image(row["id"]):
+                    continue
+                fp = LIBRARY_DIR / row["file_path"]
                 try:
-                    fp = LIBRARY_DIR / row["file_path"]
                     size = 0
                     if fp.is_file():
                         size = fp.stat().st_size
                         fp.unlink(missing_ok=True)
                     DB.delete_image_record(row["id"])
-                    (DATA_DIR / "thumbs" / (row["file_path"] + ".webp")).unlink(missing_ok=True)
+                    try:
+                        (DATA_DIR / "thumbs" / (row["file_path"] + ".webp")).unlink(missing_ok=True)
+                    except OSError:
+                        log.warning("缩略图清理失败：%s", row["file_path"])
                     deleted += 1
                     freed += size
                 except Exception:
                     failed += 1
+                    try:
+                        if fp.is_file():
+                            DB.release_cleanup_image(row["id"])
+                    except OSError:
+                        pass
                     log.exception("清理图片失败 id=%s", row["id"])
             await asyncio.sleep(0.05)
         DB.checkpoint()

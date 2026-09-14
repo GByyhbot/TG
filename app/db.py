@@ -1018,6 +1018,28 @@ class Database:
                 (int(image_id),),
             )
 
+    def claim_cleanup_image(self, image_id):
+        """Move one active image into the recoverable cleanup state."""
+        with self._lock, self.conn:
+            result = self.conn.execute(
+                "UPDATE images SET status='cleanup_pending' WHERE id=? AND status='active'",
+                (int(image_id),),
+            )
+        return bool(result.rowcount)
+
+    def release_cleanup_image(self, image_id):
+        """Return a cleanup item to the gallery when its file was not removed."""
+        with self._lock, self.conn:
+            self.conn.execute(
+                "UPDATE images SET status='active' WHERE id=? AND status='cleanup_pending'",
+                (int(image_id),),
+            )
+
+    def cleanup_pending_rows(self):
+        return self.conn.execute(
+            "SELECT id,file_path FROM images WHERE status='cleanup_pending' ORDER BY id"
+        ).fetchall()
+
     def record_deleted_hash(self, sha256="", phash="", dhash=""):
         """删除图片时记录其哈希，使后续下载去重仍能命中（'删除后不再下载'）。"""
         sha256 = str(sha256 or "").strip()
