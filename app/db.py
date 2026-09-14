@@ -241,6 +241,20 @@ class Database:
                 error TEXT NOT NULL DEFAULT '', retry_at REAL NOT NULL DEFAULT 0,
                 updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
             CREATE INDEX IF NOT EXISTS idx_ai_retry ON image_ai_results(state,retry_at);
+            CREATE INDEX IF NOT EXISTS idx_ai_queue
+                ON image_ai_results(version,state,retry_at,image_id);
+            CREATE TABLE IF NOT EXISTS ai_queue_meta (
+                key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TRIGGER IF NOT EXISTS images_ai_enqueue
+            AFTER INSERT ON images BEGIN
+                INSERT OR IGNORE INTO image_ai_results
+                    (image_id,version,state,attempts,error,retry_at)
+                VALUES (
+                    NEW.id,
+                    COALESCE((SELECT value FROM ai_queue_meta WHERE key='version'), ''),
+                    'pending', 0, '', 0
+                );
+            END;
         """)
         self._backfill_tag_sources()
 
@@ -264,6 +278,36 @@ class Database:
                     if tag.strip()
                 ),
             )
+
+
+    def prepare_ai_queue(self, version):
+        """Seed or re-version durable AI jobs once per classifier version."""
+        version = str(version)
+        with self._lock, self.conn:
+            row = self.conn.execute(
+                "SELECT value FROM ai_queue_meta WHERE key='version'"
+            ).fetchone()
+            if row is not None and row["value"] == version:
+                return False
+            self.conn.execute("""
+                INSERT OR IGNORE INTO image_ai_results
+                    (image_id,version,state,attempts,error,retry_at)
+                SELECT id, ?, 'pending', 0, '', 0
+                FROM images WHERE status='active'
+            """, (version,))
+            self.conn.execute("""
+                UPDATE image_ai_results
+                SET version=?, state='pending', attempts=0, error='', retry_at=0,
+                    updated_at=CURRENT_TIMESTAMP
+                WHERE version!=? AND image_id IN (
+                    SELECT id FROM images WHERE status='active'
+                )
+            """, (version, version))
+            self.conn.execute("""
+                INSERT INTO ai_queue_meta(key,value) VALUES ('version',?)
+                ON CONFLICT(key) DO UPDATE SET value=excluded.value
+            """, (version,))
+            return True
 
 
     # =====================================================
@@ -1912,6 +1956,7 @@ class Database:
             protected.setdefault(r[0], set()).add(r[1])
         with self.conn:
             self.conn.execute("DELETE FROM image_ai_results")
+            self.conn.execute("DELETE FROM ai_queue_meta WHERE key='version'")
             self.conn.execute("DELETE FROM image_tag_sources WHERE source='ai'")
         if not labels and not protected:
             cursor = self.conn.execute("UPDATE images SET ai_scanned=0, tags='' WHERE status='active'")

@@ -114,6 +114,35 @@ class AIQueueTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.db.get_image_full(1)['tags'], 'manual')
         self.assertEqual(self.db.unclassified_count(), 1)
 
+    async def test_new_images_are_enqueued_without_rescanning_images(self):
+        version = ai_jobs.version_for(self.cfg)
+        self.assertTrue(self.db.prepare_ai_queue(version))
+        self.assertFalse(self.db.prepare_ai_queue(version))
+        self.db.save_image_and_mark_processed(
+            category='test', channel_key='c', channel_title='c', message_id=2,
+            message_date=None, file_path='b.jpg', sha256='b', phash=None,
+            dhash=None, width=100, height=100, size_bytes=100,
+        )
+        row = self.db.conn.execute(
+            'SELECT version,state FROM image_ai_results WHERE image_id=2'
+        ).fetchone()
+        self.assertEqual((row['version'], row['state']), (version, 'pending'))
+        pending = ai_jobs.pending_rows(self.db, version)
+        self.assertEqual([item['id'] for item in pending], [1, 2])
+
+    async def test_version_change_requeues_once(self):
+        first = ai_jobs.version_for(self.cfg)
+        changed = ai_jobs.version_for(dict(self.cfg, keywords=[{'x': 'y'}]))
+        self.db.prepare_ai_queue(first)
+        ai_jobs.record_result(self.db, 1, first, 'no_hit')
+        self.assertTrue(self.db.prepare_ai_queue(changed))
+        row = self.db.conn.execute(
+            'SELECT version,state,attempts FROM image_ai_results WHERE image_id=1'
+        ).fetchone()
+        self.assertEqual((row['version'], row['state'], row['attempts']),
+                         (changed, 'pending', 0))
+        self.assertFalse(self.db.prepare_ai_queue(changed))
+
 
 class PermissionTests(unittest.IsolatedAsyncioTestCase):
     def request(self, path='/', query='', cookie='', method='GET'):

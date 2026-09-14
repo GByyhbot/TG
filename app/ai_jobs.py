@@ -14,15 +14,20 @@ def version_for(cfg):
 
 
 def pending_rows(db, version, after=0, limit=64):
+    db.prepare_ai_queue(version)
     with db._lock:
         return [dict(r) for r in db.conn.execute("""
-            SELECT i.* FROM images i LEFT JOIN image_ai_results a ON a.image_id=i.id
-            WHERE i.status='active' AND i.id>? AND (
-                a.image_id IS NULL OR a.version!=? OR
-                (a.state IN ('failed','missing') AND a.retry_at<=?) OR
-                (i.ai_scanned=0 AND a.state IN ('succeeded','no_hit')))
-            ORDER BY i.id LIMIT ?
-        """, (after, version, time.time(), limit))]
+            SELECT i.* FROM image_ai_results a INDEXED BY idx_ai_queue
+            JOIN images i ON i.id=a.image_id
+            WHERE a.version=? AND a.state='pending' AND i.id>?
+              AND i.status='active'
+            UNION ALL
+            SELECT i.* FROM image_ai_results a INDEXED BY idx_ai_queue
+            JOIN images i ON i.id=a.image_id
+            WHERE a.version=? AND a.state IN ('failed','missing')
+              AND a.retry_at<=? AND i.id>? AND i.status='active'
+            ORDER BY id LIMIT ?
+        """, (version, after, version, time.time(), after, limit))]
 
 
 def record_result(db, image_id, version, state, tags=(), error=''):
