@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
@@ -212,6 +213,29 @@ CLIENT = TelegramClient(
 CHANNEL_BY_ID = {}
 
 PROCESS_LOCK = asyncio.Lock()
+PROCESS_INFLIGHT = set()
+PROCESS_SLOTS = asyncio.Semaphore(
+    max(1, int((CFG.get("download", {}) or {}).get("concurrency", 2) or 2))
+)
+
+
+@asynccontextmanager
+async def claim_process_slot(channel_key, message_id):
+    """Deduplicate one message while allowing bounded cross-channel processing."""
+    key = (str(channel_key), int(message_id))
+    async with PROCESS_LOCK:
+        claimed = key not in PROCESS_INFLIGHT
+        if claimed:
+            PROCESS_INFLIGHT.add(key)
+    if not claimed:
+        yield False
+        return
+    try:
+        async with PROCESS_SLOTS:
+            yield True
+    finally:
+        async with PROCESS_LOCK:
+            PROCESS_INFLIGHT.discard(key)
 HISTORY_LOCK = asyncio.Lock()
 MAINTENANCE_LOCK = asyncio.Lock()
 HEAVY_TASK_LOCK = asyncio.Lock()
@@ -522,7 +546,11 @@ async def process_message(
 
         return
 
-    async with PROCESS_LOCK:
+    async with claim_process_slot(channel_key, message.id) as claimed:
+
+        if not claimed:
+
+            return
 
         if DB.is_processed(
             channel_key,
