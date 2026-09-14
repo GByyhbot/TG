@@ -239,7 +239,6 @@ def scan_all_images(db, library_dir, data_dir, min_boxes=DEFAULT_MIN_BOXES,
     （kept / deleted）的图不再重复扫描。
     返回 (scanned, found)。
     """
-    import json
     db = db or _RUNTIME.get("db")
     library_dir = library_dir or _RUNTIME.get("library_dir")
     data_dir = data_dir or _RUNTIME.get("data_dir")

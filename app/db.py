@@ -433,7 +433,6 @@ class Database:
                 f'substr(phash, {index + 1}, 2)=?'
                 for index in range(0, 16, 2)
             ]
-            where = ' AND ('
             cursor = self.conn.execute(
                 'SELECT phash FROM images WHERE phash IS NOT NULL AND ('
                 + ' OR '.join(clauses)

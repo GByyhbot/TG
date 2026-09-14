@@ -541,7 +541,6 @@ def _save_evaluation(data_dir, metrics, score_updates):
 
 
 def _evaluate(db, library_dir, cfg, data_dir):
-    global EVAL_STATE
     data = load(data_dir)
     items = [x for x in data.get("items", []) if x.get("reviewed")]
     EVAL_STATE.update(running=True, done=0, total=len(items), error="", metrics=[],

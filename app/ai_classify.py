@@ -8,8 +8,6 @@
 """
 from __future__ import annotations
 
-import base64
-import io
 import logging
 import os
 import re
@@ -503,7 +501,6 @@ def _clip_load(cfg):
     m = cfg.get("model") or {}
     try:
         import numpy as np
-        import onnxruntime as ort
         mp = str(m.get("model_path") or "")
         lp = str(m.get("labels_emb") or "")
         if not mp or not lp or not os.path.exists(mp) or not os.path.exists(lp):
@@ -817,7 +814,6 @@ def rebuild_label_embeddings(cfg):
         gc.collect()
 
         import numpy as np
-        import onnxruntime as ort
         from tokenizers import Tokenizer
 
         label_prompts = get_label_prompts(cfg)

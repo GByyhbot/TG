@@ -8,8 +8,6 @@ import hmac
 
 import html
 
-import json
-
 import logging
 
 import os
@@ -771,13 +769,6 @@ def render_page(
 
     from .version import build_info
     release_version = html.escape(build_info()["release"])
-    _pub_key, _pub_enabled = _read_public_api_key()
-
-    _pub_badge = "on" if _pub_enabled else "off"
-
-    _pub_status = "已启用" if _pub_enabled else "未启用"
-
-    rows = _build_category_rows(channels, status)
     notice = ""
 
     if message:
@@ -1766,7 +1757,7 @@ def render_ai_classify_page(
         for x in hourly_rows
     ) or '<div class="muted">暂无运行数据</div>'
     redis_badge = (
-        f'<span class="redis-ok">Redis 正常</span>' if redis_status.get("ok") else 
+        '<span class="redis-ok">Redis 正常</span>' if redis_status.get("ok") else 
         f'<span class="redis-down">Redis 降级（{int(redis_status.get("degraded_count") or 0)} 次 · {_html.escape(str(redis_status.get("last_degraded") or "-"))}）</span>'
     )
     telemetry24 = (
@@ -2203,13 +2194,10 @@ def render_junk_page(
     running = bool(scan_state.get("running"))
     scanned = int(scan_state.get("scanned") or 0)
     total = int(scan_state.get("total") or 0)
-    found = int(scan_state.get("found") or 0)
     started = _html.escape(str(scan_state.get("started") or ""))
     finished = _html.escape(str(scan_state.get("finished") or ""))
     scan_err = _html.escape(str(scan_state.get("error") or ""))
     cancelled = bool(scan_state.get("cancelled"))
-    pct = (scanned * 100 // total) if total else 0
-
     items = (scan_data or {}).get("items") or []
     pending = [it for it in items if it.get("status") not in ("deleted", "kept")]
     # 已删除数取删除日志总行数（文件），与「删除日志」板块一致；进程重启后不再归零

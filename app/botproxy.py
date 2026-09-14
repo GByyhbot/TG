@@ -10,6 +10,7 @@ import asyncio
 import logging
 import os
 import re
+import threading
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -232,10 +233,8 @@ async def _forward(token: str, method: str, request: Request):
 def start_botproxy(
     host: str = "0.0.0.0",
     port: int = 8091,
-) -> "threading.Thread":
+) -> threading.Thread:
     """在独立守护线程中启动 Bot API 代理服务 uvircorn 服务器。"""
-    import threading
-
     import uvicorn
 
     config = uvicorn.Config(

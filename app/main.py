@@ -1,11 +1,8 @@
 ﻿import asyncio
-import hashlib
 import json
 import logging
-import mimetypes
 import os
 import shutil
-import sys
 import threading
 import time
 
@@ -42,7 +39,7 @@ from .limiter import DownloadLimiter
 from . import redis_conn
 from .notify import TelegramNotify, BotNotifier
 from .indexer import LibraryIndexer
-from .phash import difference_hash, hamming_distance, perceptual_hash, similar_hash_pairs
+from .phash import difference_hash, perceptual_hash, similar_hash_pairs
 from .media_utils import ext_from_message, image_meta, is_image_message, sha256_file
 from .runtime_utils import format_duration, format_size, current_memory_bytes, memory_limit_bytes
 
@@ -2066,8 +2063,6 @@ SIMILAR_SCAN_RESULT = {
 
 async def rebuild_dhash_all():
     """为库内缺失 dHash 的图片补算 dHash（差分哈希），增强去重。"""
-    from pathlib import Path as _Path
-
     def _rebuild():
         from PIL import Image
         updated = 0
@@ -2328,14 +2323,6 @@ async def generate_thumbnails(repair=False):
     THUMB_WORKERS = int(os.getenv("THUMB_WORKERS", "4"))
 
     thumb_root = Path(os.getenv("TG_DATA_DIR", "/data")) / "thumbs"
-    try:
-        total_expected = sum(
-            1 for f in LIBRARY_DIR.rglob("*")
-            if f.is_file() and f.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif")
-        )
-    except Exception:
-        total_expected = 0
-
     def progress(done, total, ok, fail):
         label = "缩略图生成"
         job = BACKGROUND_JOBS.get(label)
@@ -3107,7 +3094,7 @@ async def main():
         except Exception:
             log.exception("调度 session 更新失败")
 
-    webapi_thread = start_webapi(
+    start_webapi(
         host=str(CFG.get("admin", {}).get("host", "0.0.0.0")),
         port=int(CFG.get("webapi", {}).get("port", 8090)),
         on_session_updated=_on_session_updated,

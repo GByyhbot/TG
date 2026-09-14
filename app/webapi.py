@@ -6,9 +6,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager, suppress
 import base64
-import binascii
 import io
-import json
 import logging
 import os
 import random
@@ -20,17 +18,13 @@ import time
 import hashlib
 import hmac
 from pathlib import Path
-from typing import Optional
-from urllib.parse import quote, unquote, urljoin, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 import qrcode
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import (
-    FileResponse,
     HTMLResponse,
     JSONResponse,
-    PlainTextResponse,
     Response,
-    StreamingResponse,
     RedirectResponse,
 )
 try:
@@ -932,7 +926,6 @@ async def api_gallery(
 @web_app.post("/api/gallery/favorite")
 async def api_gallery_favorite(request: Request):
     """设置/取消收藏：{id, favorite}。需管理员登录。"""
-    key = request.query_params.get("key", "")
     _check_write_auth(request)
     body = await request.json()
     img_id = body.get("id")
@@ -955,7 +948,6 @@ async def api_gallery_favorite(request: Request):
 @web_app.post("/api/gallery/tags")
 async def api_gallery_tags(request: Request):
     """设置图片标签：{id, tags}，tags 为逗号分隔字符串。需管理员登录。"""
-    key = request.query_params.get("key", "")
     _check_write_auth(request)
     body = await request.json()
     img_id = body.get("id")
@@ -981,7 +973,6 @@ async def api_gallery_tags(request: Request):
 @web_app.post("/api/gallery/delete")
 async def api_gallery_delete(request: Request):
     """批量删除图片（移入回收站，7 天内可在管理端恢复）：{ids: [...]}。需管理员登录。"""
-    key = request.query_params.get("key", "")
     _check_write_auth(request)
     body = await request.json()
     ids = [int(x) for x in (body.get("ids") or []) if str(x).isdigit()]
@@ -1063,8 +1054,6 @@ async def api_gallery_meta(
     _check_auth(key, request)
     conn = _db_conn()
     try:
-        from .db import Database
-        db = Database.from_conn(conn)
         channels = conn.execute(
             """
             SELECT channel_key, channel_title, COUNT(*) AS cnt
