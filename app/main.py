@@ -114,6 +114,9 @@ API_ID, API_HASH = get_credentials()
 PROXY = get_proxy(CFG)
 
 RUNTIME_CFG = CFG.get("runtime", {}) or {}
+_CONFIG_STATE = {
+    "mtime_ns": CONFIG_PATH.stat().st_mtime_ns if CONFIG_PATH.is_file() else 0,
+}
 
 def _backup_duplicated_session() -> None:
     """AuthKeyDuplicated 时备份失效的 session 文件，避免下次启动继续用已作废的 auth key。"""
@@ -1132,10 +1135,39 @@ async def resolve_channels():
                     pass
 
 
-async def apply_channel_config(channels):
-    CFG["channels"] = channels
-    await resolve_channels()
-    start_background(download_history(), "配置补采")
+async def apply_runtime_config(channels=None):
+    """Atomically refresh the in-memory configuration after an admin save."""
+    fresh = load_config()
+    channels_changed = fresh.get("channels", []) != CFG.get("channels", [])
+    CFG.clear()
+    CFG.update(fresh)
+    RUNTIME_CFG.clear()
+    RUNTIME_CFG.update(CFG.get("runtime", {}) or {})
+    DOWNLOAD_LIMITER.reconfigure(CFG.get("download", {}) or {})
+    _AI_CACHE.update(ts=0.0, cfg=None)
+    _RULE_CACHE.update(ts=0.0, rules=[])
+    try:
+        _CONFIG_STATE["mtime_ns"] = CONFIG_PATH.stat().st_mtime_ns
+    except OSError:
+        pass
+    if channels is not None or channels_changed:
+        await resolve_channels()
+        start_background(download_history(), "配置补采")
+
+
+async def config_watch_task():
+    """Apply valid external config edits without replacing the last good snapshot."""
+    while True:
+        await asyncio.sleep(10)
+        try:
+            mtime_ns = CONFIG_PATH.stat().st_mtime_ns
+            if mtime_ns != _CONFIG_STATE["mtime_ns"]:
+                await apply_runtime_config()
+                log.info("运行配置已热更新")
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("配置热更新失败，继续使用上次有效配置")
 
 
 # =========================================================
@@ -2479,13 +2511,13 @@ def _dedupe_duplicates_sync():
 
 async def dedupe_task():
     """图库重复副本自动清理：每天 dedupe_hour:dedupe_minute 执行一次（可配置开关）。"""
-    maintenance_cfg = CFG.get("maintenance", {}) or {}
-    enabled = bool(maintenance_cfg.get("dedupe_enabled", True))
-    hour = int(maintenance_cfg.get("dedupe_hour", 3) or 3)
-    minute = int(maintenance_cfg.get("dedupe_minute", 30) or 30)
     last_date = None
-    log.info("图库自动去重任务启动：启用=%s，每日 %02d:%02d 执行", enabled, hour, minute)
+    log.info("图库自动去重任务启动，配置变化后自动调整")
     while True:
+        maintenance_cfg = CFG.get("maintenance", {}) or {}
+        enabled = bool(maintenance_cfg.get("dedupe_enabled", True))
+        hour = int(maintenance_cfg.get("dedupe_hour", 3) or 3)
+        minute = int(maintenance_cfg.get("dedupe_minute", 30) or 30)
         now = datetime.now()
         current_date = now.strftime("%Y-%m-%d")
         if (
@@ -2520,22 +2552,7 @@ async def dedupe_task():
 
 
 async def index_task():
-
-    interval = int(
-        CFG.get(
-            "index",
-            {}
-        ).get(
-            "interval",
-            1800
-        )
-    )
-
-
-    log.info(
-        "图库索引任务启动，每 %s 秒执行一次",
-        interval
-    )
+    log.info("图库索引任务启动，配置变化后自动调整")
 
 
     while True:
@@ -2552,6 +2569,7 @@ async def index_task():
                 "定时索引生成失败"
             )
 
+        interval = int((CFG.get("index", {}) or {}).get("interval", 1800))
         await asyncio.sleep(
             max(60, interval)
         )
@@ -2667,22 +2685,19 @@ async def run_database_maintenance(force=False):
 
 async def disk_alert_task():
     """磁盘水位监控：图库所在卷使用率超过阈值时向 TG 推送告警（含冷却去重）。"""
-    maintenance_cfg = CFG.get("maintenance", {}) or {}
-    threshold = max(
-        50.0,
-        min(
-            99.0,
-            float(maintenance_cfg.get("disk_alert_percent", 85) or 85),
-        ),
-    )
-    cooldown = max(
-        300,
-        int(maintenance_cfg.get("disk_alert_cooldown_seconds", 3600) or 3600),
-    )
     alerting = False
     last_alert = 0.0
-    log.info("磁盘水位监控启动：阈值 %.0f%%，告警冷却 %ss", threshold, cooldown)
+    log.info("磁盘水位监控启动，配置变化后自动调整")
     while True:
+        maintenance_cfg = CFG.get("maintenance", {}) or {}
+        threshold = max(
+            50.0,
+            min(99.0, float(maintenance_cfg.get("disk_alert_percent", 85) or 85)),
+        )
+        cooldown = max(
+            300,
+            int(maintenance_cfg.get("disk_alert_cooldown_seconds", 3600) or 3600),
+        )
         try:
             usage = shutil.disk_usage(LIBRARY_DIR)
             used_percent = (
@@ -2774,13 +2789,13 @@ async def run_cleanup(force=False):
 
 
 async def cleanup_task():
-    cfg = (CFG.get("cleanup", {}) or {})
-    if not cfg.get("enabled", False):
-        log.info("磁盘自动清理未启用")
-        return
-    interval = max(1, int(cfg.get("interval_hours", 24))) * 3600
-    log.info("磁盘自动清理启动：每 %d 小时执行一次", interval // 3600)
+    log.info("磁盘自动清理调度启动，配置变化后自动调整")
     while True:
+        cfg = CFG.get("cleanup", {}) or {}
+        if not cfg.get("enabled", False):
+            await asyncio.sleep(60)
+            continue
+        interval = max(1, int(cfg.get("interval_hours", 24))) * 3600
         try:
             async with HEAVY_TASK_LOCK:
                 await run_cleanup()
@@ -2792,18 +2807,16 @@ async def cleanup_task():
 
 
 async def database_maintenance_task():
-    maintenance_cfg = CFG.get("maintenance", {}) or {}
-
-    if not maintenance_cfg.get("enabled", True):
-        log.info("数据库维护已关闭")
-        return
-
-    interval = max(
-        3600,
-        int(maintenance_cfg.get("interval_seconds", 86400)),
-    )
-
+    log.info("数据库维护调度启动，配置变化后自动调整")
     while True:
+        maintenance_cfg = CFG.get("maintenance", {}) or {}
+        if not maintenance_cfg.get("enabled", True):
+            await asyncio.sleep(60)
+            continue
+        interval = max(
+            3600,
+            int(maintenance_cfg.get("interval_seconds", 86400)),
+        )
         try:
             async with HEAVY_TASK_LOCK:
                 await run_database_maintenance()
@@ -2817,41 +2830,16 @@ async def database_maintenance_task():
 
 
 async def daily_report_task():
-
-    report_cfg = (
-        CFG.get(
-            "notify",
-            {},
-        )
-        .get(
-            "report",
-            {},
-        )
-    )
-
-    hour = int(
-        report_cfg.get(
-            "hour",
-            23,
-        )
-    )
-
-    minute = int(
-        report_cfg.get(
-            "minute",
-            59,
-        )
-    )
-
     last_report_date = None
-
-    log.info(
-        "日报任务启动：每天 %02d:%02d",
-        hour,
-        minute,
-    )
+    log.info("日报任务启动，配置变化后自动调整")
 
     while True:
+
+        notify_cfg = CFG.get("notify", {}) or {}
+        report_cfg = notify_cfg.get("report", {}) or {}
+        enabled = bool(notify_cfg.get("enabled", False) and report_cfg.get("daily", False))
+        hour = int(report_cfg.get("hour", 23))
+        minute = int(report_cfg.get("minute", 59))
 
         now = datetime.now()
 
@@ -2862,6 +2850,8 @@ async def daily_report_task():
         )
 
         if (
+            enabled
+            and
             now.hour == hour
             and now.minute == minute
             and last_report_date
@@ -2895,44 +2885,24 @@ async def stall_monitor_task():
     notify.stall_cooldown_seconds 同类告警最小间隔（默认 6 小时）。
     """
 
-    notify_cfg = CFG.get("notify", {}) or {}
-
-    if not notify_cfg.get(
-        "stall_alert",
-        notify_cfg.get("enabled", False),
-    ):
-        log.info(
-            "采集停滞告警未启用（notify.stall_alert）"
-        )
-        return
-
-    hours = max(
-        1,
-        int(notify_cfg.get("stall_hours", 2) or 2),
-    )
-    check_interval = max(
-        600,
-        int(hours * 3600 // 2),
-    )
-    cooldown = max(
-        3600,
-        int(
-            notify_cfg.get(
-                "stall_cooldown_seconds",
-                6 * 3600,
-            )
-            or 6 * 3600
-        ),
-    )
     last_alert = 0.0
-
-    log.info(
-        "采集停滞监控启动：连续 %d 小时无入库告警，检查间隔 %ds",
-        hours,
-        check_interval,
-    )
+    log.info("采集停滞监控启动，配置变化后自动调整")
 
     while True:
+
+        notify_cfg = CFG.get("notify", {}) or {}
+        enabled = bool(notify_cfg.get("stall_alert", notify_cfg.get("enabled", False)))
+        hours = max(1, int(notify_cfg.get("stall_hours", 2) or 2))
+        check_interval = max(600, int(hours * 3600 // 2))
+        cooldown = max(
+            3600,
+            int(notify_cfg.get("stall_cooldown_seconds", 6 * 3600) or 6 * 3600),
+        )
+
+        if not enabled:
+            last_alert = 0.0
+            await asyncio.sleep(60)
+            continue
 
         try:
 
@@ -3064,7 +3034,7 @@ async def main():
             CONFIG_PATH,
             DATA_DIR,
             asyncio.get_running_loop(),
-            apply_channel_config,
+            apply_runtime_config,
             admin_status_snapshot,
             handle_admin_action,
             health_callback=admin_health_snapshot,
@@ -3244,6 +3214,10 @@ async def main():
 
     await resolve_channels()
 
+    config_task_runner = asyncio.create_task(
+        config_watch_task()
+    )
+
     # -----------------------------------------------------
     # 启动通知
     # -----------------------------------------------------
@@ -3306,34 +3280,9 @@ async def main():
     # 启动日报
     # -----------------------------------------------------
 
-    report_task = None
-
-    notify_cfg = CFG.get(
-        "notify",
-        {},
+    report_task = asyncio.create_task(
+        daily_report_task()
     )
-
-    report_cfg = notify_cfg.get(
-        "report",
-        {},
-    )
-
-    if (
-        notify_cfg.get(
-            "enabled",
-            False,
-        )
-        and report_cfg.get(
-            "daily",
-            False,
-        )
-    ):
-
-        report_task = (
-            asyncio.create_task(
-                daily_report_task()
-            )
-        )
 
     # -----------------------------------------------------
     # 保持运行
@@ -3387,14 +3336,17 @@ async def main():
             )
 
         background_tasks = [
+            config_task_runner,
             history_task,
             index_task_runner,
             connection_task_runner,
             maintenance_task_runner,
+            disk_alert_task_runner,
             dedupe_task_runner,
+            cleanup_task_runner,
+            stall_monitor_task_runner,
         ]
-        if report_task:
-            background_tasks.append(report_task)
+        background_tasks.append(report_task)
         for task in background_tasks:
             task.cancel()
         await asyncio.gather(

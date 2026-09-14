@@ -67,6 +67,12 @@ CREATE INDEX IF NOT EXISTS idx_images_phash_b7 ON images(substr(phash, 15, 2));
 CREATE INDEX IF NOT EXISTS idx_images_created_at
 ON images(created_at);
 
+CREATE INDEX IF NOT EXISTS idx_images_status_created
+ON images(status, created_at DESC, id DESC);
+
+CREATE INDEX IF NOT EXISTS idx_images_status_category_created
+ON images(status, category, created_at DESC, id DESC);
+
 
 CREATE TABLE IF NOT EXISTS processed (
     channel_key TEXT NOT NULL,
@@ -90,6 +96,12 @@ ON processed(status);
 
 CREATE INDEX IF NOT EXISTS idx_processed_created_at
 ON processed(created_at);
+
+CREATE INDEX IF NOT EXISTS idx_processed_status_created_at
+ON processed(status, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_tag_sources_tag_image
+ON image_tag_sources(tag, image_id);
 
 CREATE TABLE IF NOT EXISTS similar_dupes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -230,6 +242,28 @@ class Database:
                 updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
             CREATE INDEX IF NOT EXISTS idx_ai_retry ON image_ai_results(state,retry_at);
         """)
+        self._backfill_tag_sources()
+
+
+    def _backfill_tag_sources(self):
+        """Make the normalized tag table authoritative for legacy tagged rows."""
+        with self._lock, self.conn:
+            rows = self.conn.execute("""
+                SELECT id, tags FROM images i
+                WHERE TRIM(COALESCE(tags, ''))!=''
+                  AND NOT EXISTS (
+                    SELECT 1 FROM image_tag_sources s WHERE s.image_id=i.id
+                  )
+            """).fetchall()
+            self.conn.executemany(
+                "INSERT OR IGNORE INTO image_tag_sources(image_id,tag,source) VALUES (?,?, 'legacy')",
+                (
+                    (row["id"], tag.strip())
+                    for row in rows
+                    for tag in str(row["tags"] or "").split(",")
+                    if tag.strip()
+                ),
+            )
 
 
     # =====================================================
@@ -1561,19 +1595,20 @@ class Database:
         if favorite is not None and str(favorite) in ("1", "true", "yes"):
             where.append("favorite=1")
         if tag:
-            # 精确匹配标签段（tags 为逗号分隔），避免 '美' 误命中 '美女' 等子串；
-            # 多个标签（逗号分隔）取 OR（任一命中即入选），支持画廊多标签筛选
+            # 规范化来源表精确匹配；多个标签取 OR（任一命中即入选）。
             tag_items = [x.strip() for x in str(tag).split(",") if x.strip()]
             if tag_items:
-                parts = []
-                for t_item in tag_items:
-                    esc = (str(t_item).replace("\\", "\\\\")
-                           .replace("%", "\\%").replace("_", "\\_"))
-                    parts.append("(',' || tags || ',') LIKE ? ESCAPE '\\'")
-                    args.append("%," + esc + ",%")
-                where.append("(" + " OR ".join(parts) + ")")
+                marks = ",".join("?" for _ in tag_items)
+                where.append(
+                    "EXISTS (SELECT 1 FROM image_tag_sources its "
+                    "WHERE its.image_id=images.id AND its.tag IN (" + marks + "))"
+                )
+                args.extend(tag_items)
         if str(untagged) in ("1", "true", "yes"):
-            where.append("(tags IS NULL OR TRIM(tags)='')")
+            where.append(
+                "NOT EXISTS (SELECT 1 FROM image_tag_sources its "
+                "WHERE its.image_id=images.id)"
+            )
 
         where_sql = (" WHERE " + " AND ".join(where)) if where else ""
 

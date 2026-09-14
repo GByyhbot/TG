@@ -2790,6 +2790,10 @@ class AdminServer:
 
             os.fsync(file.fileno())
 
+    def _notify_config_changed(self):
+        """Refresh non-channel runtime consumers after a successful save."""
+        self._run_async(self.reload_callback, None)
+
     def _save_channels(self, channels):
 
         import yaml
@@ -2838,6 +2842,7 @@ class AdminServer:
             yaml.safe_load(serialized)
             self._backup_current_config()
             self._write_config(serialized)
+        self._notify_config_changed()
         return True
 
     def _restore_backup(self, name):
@@ -2941,6 +2946,7 @@ class AdminServer:
             yaml.safe_load(serialized)
             self._backup_current_config()
             self._write_config(serialized)
+        self._notify_config_changed()
         return config["cleanup"]
 
     def _save_tag_rules(self, rules):
@@ -2974,6 +2980,7 @@ class AdminServer:
             yaml.safe_load(serialized)
             self._backup_current_config()
             self._write_config(serialized)
+        self._notify_config_changed()
         return len(normalized)
 
     def _load_ai_classify(self):
@@ -3094,6 +3101,7 @@ class AdminServer:
             yaml.safe_load(serialized)
             self._backup_current_config()
             self._write_config(serialized)
+        self._notify_config_changed()
         return new_cfg
 
     def _apply_ai_thresholds(self, thresholds):
@@ -3130,6 +3138,7 @@ class AdminServer:
             yaml.safe_load(serialized)
             self._backup_current_config()
             self._write_config(serialized)
+        self._notify_config_changed()
         return normalized
 
     def _delete_ai_label(self, label):
@@ -3160,6 +3169,7 @@ class AdminServer:
             yaml.safe_load(serialized)
             self._backup_current_config()
             self._write_config(serialized)
+        self._notify_config_changed()
         return label
 
     def _run_async(self, callback, *args):

@@ -303,6 +303,19 @@ class AdminServerTests(unittest.TestCase):
         self.assertEqual(saved['model']['max_tags_per_image'], 8)
         self.assertEqual(saved['model']['text_context_length'], 52)
         self.assertEqual(saved['model']['exclusive_groups'], [['黑丝', '白丝']])
+        self.assertEqual(self.applied, [None])
+
+    def test_cleanup_save_refreshes_runtime_config(self):
+        saved = self._server()._save_cleanup({
+            'enabled': ['1'],
+            'interval_hours': ['12'],
+            'keep_days': ['60'],
+            'min_size_mb': ['1.5'],
+            'max_width': ['800'],
+        })
+        self.assertTrue(saved['enabled'])
+        self.assertEqual(saved['interval_hours'], 12)
+        self.assertEqual(self.applied, [None])
 
     def test_http_requires_auth_and_renders_page(self):
         with patch.dict(

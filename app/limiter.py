@@ -15,21 +15,30 @@ class DownloadLimiter:
     WINDOWS = (('minute', 60.0), ('hour', 3600.0), ('day', 86400.0))
 
     def __init__(self, cfg, *, clock=None, sleep=None, uniform=None):
-        cfg = cfg or {}
-        limits = cfg.get('limit', {}) or {}
-        self.delay = cfg.get('delay', {}) or {}
-        self.limits = {
-            name: max(0, int(limits.get(name, 0) or 0))
-            for name, _ in self.WINDOWS
-        }
-        self.events = {
-            name: deque() for name, _ in self.WINDOWS if self.limits[name]
-        }
+        self.delay = {}
+        self.limits = {}
+        self.events = {}
         self.clock = clock or time.monotonic
         self.sleep = sleep or asyncio.sleep
         self.uniform = uniform or random.uniform
         self.lock = asyncio.Lock()
         self.daily_recorded = 0
+        self.reconfigure(cfg)
+
+    def reconfigure(self, cfg):
+        """Apply new limits without discarding active window history."""
+        cfg = cfg or {}
+        limits = cfg.get('limit', {}) or {}
+        new_limits = {
+            name: max(0, int(limits.get(name, 0) or 0))
+            for name, _ in self.WINDOWS
+        }
+        self.delay = dict(cfg.get('delay', {}) or {})
+        self.events = {
+            name: self.events.get(name, deque())
+            for name, _ in self.WINDOWS if new_limits[name]
+        }
+        self.limits = new_limits
 
     def _prune(self, now):
         for name, window in self.WINDOWS:

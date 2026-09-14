@@ -159,3 +159,35 @@ class DatabaseTests(unittest.TestCase):
     def test_recent_errors_with_no_active_channels_returns_empty(self):
         self.db.mark_processed('removed-channel', 1, 'error', 'old failure')
         self.assertEqual(self.db.recent_errors(20, channel_keys=[]), [])
+
+    def test_gallery_tag_filter_uses_exact_normalized_tags(self):
+        self.db.insert_image('category', 'channel', 'title', 1, None,
+                             'one.jpg', 'sha-one', None, 1, 1, 1)
+        self.db.insert_image('category', 'channel', 'title', 2, None,
+                             'two.jpg', 'sha-two', None, 1, 1, 1)
+        rows = self.db.conn.execute('SELECT id FROM images ORDER BY id').fetchall()
+        self.db.set_tags(rows[0]['id'], 'jk', source='manual')
+        self.db.set_tags(rows[1]['id'], 'jklike', source='manual')
+
+        items, total = self.db.gallery_query(tag='jk')
+
+        self.assertEqual(total, 1)
+        self.assertEqual([item['id'] for item in items], [rows[0]['id']])
+
+    def test_database_open_backfills_legacy_tag_sources(self):
+        self.db.insert_image('category', 'channel', 'title', 1, None,
+                             'one.jpg', 'sha-one', None, 1, 1, 1)
+        image_id = self.db.conn.execute('SELECT id FROM images').fetchone()['id']
+        self.db.conn.execute("UPDATE images SET tags='旧标签,精选' WHERE id=?", (image_id,))
+        self.db.conn.commit()
+        path = self.db.path
+        self.db.close()
+
+        self.db = Database(path)
+
+        sources = self.db.conn.execute(
+            'SELECT tag,source FROM image_tag_sources WHERE image_id=? ORDER BY tag',
+            (image_id,),
+        ).fetchall()
+        self.assertEqual([(row['tag'], row['source']) for row in sources],
+                         [('旧标签', 'legacy'), ('精选', 'legacy')])

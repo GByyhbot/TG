@@ -44,3 +44,22 @@ class DownloadLimiterTests(unittest.IsolatedAsyncioTestCase):
         )
         await limiter.wait()
         self.assertEqual(clock.now, 2.0)
+
+    async def test_reconfigure_preserves_usage_and_applies_new_limit(self):
+        clock = FakeClock()
+        limiter = DownloadLimiter(
+            {'delay': {'enabled': False}, 'limit': {'minute': 2}},
+            clock=clock,
+            sleep=clock.sleep,
+        )
+        await limiter.wait()
+
+        limiter.reconfigure(
+            {'delay': {'enabled': False}, 'limit': {'minute': 1, 'hour': 10}}
+        )
+
+        self.assertEqual(limiter.window_usage()['minute']['count'], 1)
+        self.assertEqual(limiter.window_usage()['minute']['limit'], 1)
+        self.assertEqual(limiter.window_usage()['hour']['count'], 0)
+        await limiter.wait()
+        self.assertEqual(clock.now, 60.0)

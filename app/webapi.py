@@ -328,8 +328,12 @@ async def api_types(key: str = Query(""), tag: str = Query(""), request: Request
         conn = _db_conn()
         try:
             rows = conn.execute(
-                "SELECT DISTINCT category FROM images WHERE status='active' AND tags LIKE ? AND category!='' ORDER BY category",
-                ("%" + str(tag) + "%",),
+                """SELECT DISTINCT i.category
+                   FROM image_tag_sources s
+                   JOIN images i ON i.id=s.image_id
+                   WHERE i.status='active' AND s.tag=? AND i.category!=''
+                   ORDER BY i.category""",
+                (str(tag),),
             ).fetchall()
             categories = [r[0] for r in rows]
         finally:
@@ -517,22 +521,21 @@ async def api_image(
 # =========================================================
 
 def _random_by_tag(tag: str, category: str = "", exclude_set=None, count: int = 1):
-    """按 DB 标签（images.tags 含 tag）随机选取图片，返回 [(category, filename), ...]。
+    """按规范化标签来源随机选取图片，返回 [(category, filename), ...]。
     category 非空时限定分类；exclude_set 非空时排除分类（未指定 category 时生效）。"""
     exclude_set = exclude_set or set()
     conn = _db_conn()
     try:
-        esc = (str(tag).replace("\\", "\\\\")
-               .replace("%", "\\%").replace("_", "\\_"))
-        sql = ("SELECT file_path FROM images WHERE status='active' "
-               "AND (',' || tags || ',') LIKE ? ESCAPE '\\'")
-        params = ["%," + esc + ",%"]
+        sql = ("SELECT DISTINCT i.file_path FROM images i "
+               "JOIN image_tag_sources s ON s.image_id=i.id "
+               "WHERE i.status='active' AND s.tag=?")
+        params = [str(tag)]
         if category:
-            sql += " AND category=?"
+            sql += " AND i.category=?"
             params.append(category)
         elif exclude_set:
             ph = ",".join("?" for _ in exclude_set)
-            sql += " AND category NOT IN (" + ph + ")"
+            sql += " AND i.category NOT IN (" + ph + ")"
             params.extend(exclude_set)
         rows = conn.execute(sql, params).fetchall()
     finally:
