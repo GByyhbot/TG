@@ -7,8 +7,6 @@
       - .env.admin
     mem_limit: 1g
     cpus: 3
-    devices:
-      - /dev/dri:/dev/dri
     init: true
     read_only: true
     security_opt:
@@ -32,7 +30,6 @@
       TG_API_ID: ${TG_API_ID}
       TG_API_HASH: ${TG_API_HASH}
       TG_SESSION: /data/sessions/tgcollector
-      TG_LOGIN_PROXY: ${TG_LOGIN_PROXY:-socks5://192.168.31.96:7890}
       TG_AUTH_PHONE: ${TG_AUTH_PHONE:-}
       TG_AUTH_CODE: ${TG_AUTH_CODE:-}
       TG_AUTH_2FA: ${TG_AUTH_2FA:-}
@@ -44,13 +41,6 @@
       - ./data:/data
       - /vol2/1000/TG图库:/data/library
       - ./tgbot-token.txt:/data/tgbot-token.txt:ro
-      # Intel 核显 GPU 推理：OpenCL 驱动由宿主挂载，设备由上方 devices 提供
-      - /etc/OpenCL/vendors:/etc/OpenCL/vendors:ro
-      - /usr/lib/x86_64-linux-gnu/intel-opencl:/usr/lib/x86_64-linux-gnu/intel-opencl:ro
-      - /usr/lib/x86_64-linux-gnu/libigdgmm.so.12:/usr/lib/x86_64-linux-gnu/libigdgmm.so.12:ro
-      - /usr/lib/x86_64-linux-gnu/libigdgmm.so.12.10.0:/usr/lib/x86_64-linux-gnu/libigdgmm.so.12.10.0:ro
-      - /usr/lib/x86_64-linux-gnu/libigc.so.2.38.2+0:/usr/lib/x86_64-linux-gnu/libigc.so.2:ro
-      - /usr/lib/x86_64-linux-gnu/libigdfcl.so.2.38.2+0:/usr/lib/x86_64-linux-gnu/libigdfcl.so.2:ro
 
     networks:
       - default
