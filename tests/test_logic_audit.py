@@ -1,6 +1,7 @@
 import ast
 import asyncio
 import logging
+import gc
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,6 +13,34 @@ from app.phash import similar_hash_pairs
 
 
 class LogicAuditTests(unittest.TestCase):
+    def test_thumbnail_locks_are_shared_while_used_and_reclaimed_afterward(self):
+        from app import thumbs
+        key = str(self.root / 'lock-test.webp')
+        first = thumbs._gen_lock_for(key)
+        self.assertIs(first, thumbs._gen_lock_for(key))
+        del first
+        gc.collect()
+        self.assertNotIn(key, thumbs._gen_locks)
+
+    def test_thumbnail_scan_bounds_pending_work_and_preserves_counts(self):
+        from app import thumbs
+        for i in range(11):
+            (self.root / f'{i}.jpg').touch()
+        sizes = []
+        class Pool:
+            def __init__(self, **kwargs): pass
+            def __enter__(self): return self
+            def __exit__(self, *args): pass
+            def map(self, fn, items):
+                items = list(items)
+                sizes.append(len(items))
+                return map(fn, items)
+        with patch.object(thumbs, 'ThreadPoolExecutor', Pool), \
+             patch.object(thumbs, '_scan_worker', side_effect=lambda lib, dst, rel, edge, repair: (rel, True)):
+            result = thumbs.scan_for_thumbnails(self.root, self.root / 'thumbs', workers=2)
+        self.assertEqual(result, (11, 0, 11))
+        self.assertLessEqual(max(sizes), 4)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
@@ -105,9 +134,10 @@ class LogicAuditTests(unittest.TestCase):
         tree = ast.parse((Path(__file__).parents[1]/'app/main.py').read_text(encoding='utf-8-sig'))
         fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name=='start_background')
         async def scenario():
+            async def ready(label): pass
             env = dict(asyncio=asyncio, NAMED_TASKS={}, DYNAMIC_TASKS=set(), BACKGROUND_JOBS={}, CANCEL_HOOKS={},
                        HEAVY_TASK_LOCK=asyncio.Lock(), _persist_background_jobs=lambda: None,
-                       datetime=datetime, NOTIFIER=None, log=logging.getLogger('test'))
+                       datetime=datetime, NOTIFIER=None, log=logging.getLogger('test'), wait_for_background_resources=ready)
             exec(compile(ast.Module(body=[fn], type_ignores=[]), 'main.py', 'exec'), env)
             calls = []
             async def work():

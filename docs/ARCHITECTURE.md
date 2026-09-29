@@ -1,12 +1,12 @@
 # TG 图库采集器架构
 
-更新日期：2026-09-13。本文描述当前本地源码与服务器运行版本，不记录密码、Token 或其他凭据。
+核对日期：2026-09-29。本文描述当前实现，操作命令见[运维手册](OPERATIONS.md)，项目入口见 [README](../README.md)。不记录密码、Token 或其他凭据。
 
 ## 1. 系统目标
 
 系统从 Telegram 频道持续采集图片，经过限速、校验和去重后写入图库与 SQLite，再通过独立任务完成 AI 标签、OCR、缩略图和图库维护。门户、画廊、管理台及 API 由同一个 FastAPI 服务提供，管理业务对象不再启动第二套 HTTP 服务器。
 
-当前是单进程、单 Telegram 用户账号、SQLite 加文件系统的部署结构，适合现有 NAS 和图库规模。Redis 只承担共享下载配额计数，故障时自动降级，不影响主采集链路。
+当前是单进程、单 Telegram 用户账号、SQLite 加文件系统的部署结构，适合现有 NAS 和图库规模。Redis 承担共享下载配额计数，故障时自动降级；降级期间不保证跨服务配额统计一致。
 
 ## 2. 总体结构
 
@@ -18,7 +18,7 @@ flowchart LR
     FILTER --> DB[(collector.db)]
     DB --> QUEUE[AI 持久任务队列]
     FS --> QUEUE
-    QUEUE --> TAG[关键词 / Chinese-CLIP / 可选 VLM]
+    QUEUE --> TAG[关键词 / Chinese-CLIP / 可选 NudeNet]
     TAG --> DB
     DB --> WEB[FastAPI 门户、画廊、管理台、API]
     FS --> WEB
@@ -41,7 +41,7 @@ flowchart LR
 | SQLite | `app.db` | 图片、处理状态、标签来源、游标、审核、删除哈希和 AI 状态 |
 | Redis | `app.redis_conn` | 跨服务共享的下载配额计数，失败时降级到内存 |
 
-容器的 `8090` 端口提供统一 Web 服务，`8091` 提供 Bot 代理。宿主机端口由 `.env` 决定。容器以只读根文件系统运行，持久数据只写入 `/data` 和图库挂载。
+容器的 `8090` 端口提供统一 Web 服务，`8091` 提供 Bot 代理。宿主机端口由 `.env` 决定。容器以只读根文件系统运行，持久数据写入 `/data`、图库及可写的 `/app/config.yaml` 挂载；临时文件写入 `/tmp`。
 
 ## 4. 模块边界
 
@@ -56,7 +56,7 @@ flowchart LR
 
 ### 4.2 数据与图片处理
 
-- `db.py`：唯一业务数据库访问层，写操作使用事务和进程内锁。
+- `db.py`：主要业务数据库访问层，写操作使用事务和进程内锁；部分查询和 AI 队列 SQL 位于对应业务模块。
 - `migrations.py`：旧相似审核数据库到 `collector.db` 的幂等迁移。
 - `phash.py`：pHash、dHash 和近似匹配。
 - `thumbs.py`：WebP 缩略图生成与路径映射。
@@ -67,7 +67,7 @@ flowchart LR
 
 ### 4.3 AI 分类
 
-- `ai_classify.py`：关键词、Chinese-CLIP、可选 VLM、阈值和互斥标签规则。
+- `ai_classify.py`：关键词、Chinese-CLIP、阈值和互斥标签规则；文件中保留的 VLM 能力不属于当前 `ai_jobs.py` 自动分类执行路径。
 - `ai_jobs.py`：可重试的持久 AI 后处理队列。
 - `ai_validation.py`：人工样本、逐标签指标和阈值建议。
 - `ai_metrics.py`：任务耗时、失败、无命中和 VLM 用量汇总。
@@ -103,16 +103,21 @@ flowchart LR
 ```mermaid
 stateDiagram-v2
     [*] --> pending
-    pending --> running
-    running --> succeeded
-    running --> no_hit
-    running --> failed
-    running --> missing
-    failed --> pending: 到达重试时间
-    missing --> pending: 文件恢复且到达重试时间
-    succeeded --> pending: 配置或模型指纹变化
-    no_hit --> pending: 配置或模型指纹变化
+    pending --> succeeded: 推理成功且有标签
+    pending --> no_hit: 推理成功但无标签
+    pending --> failed: 推理失败
+    pending --> missing: 原图缺失或路径无效
+    failed --> succeeded: 到期重试成功
+    failed --> no_hit: 到期重试无标签
+    missing --> succeeded: 文件恢复后重试成功
+    missing --> no_hit: 文件恢复后重试无标签
+    succeeded --> pending: 分类版本变化
+    no_hit --> pending: 分类版本变化
+    failed --> pending: 分类版本变化
+    missing --> pending: 分类版本变化
 ```
+
+图中为持久状态；没有持久化的 `running` 状态。失败/缺失项到期后直接参加重试，不先写回 `pending`。推理期间记录保留原状态，重启可重新处理；后台任务面板另有运行状态。
 
 `image_ai_results` 同时作为持久 AI 队列，保存图片 ID、配置版本、状态、尝试次数、错误和下次重试时间。新图片由数据库触发器直接入队；分类配置或模型指纹变化时只执行一次版本重排，日常轮询通过队列索引读取待处理或到期重试项，不扫描图片全表。重任务锁只覆盖单张推理，不覆盖等待期或整批扫描。`image_tag_sources` 是标签筛选的规范化数据源，旧版仅有逗号标签的记录会在启动时补齐来源；人工和规则标签与 AI 标签按来源区分，重新分类不会删除同名人工标签。
 
@@ -162,7 +167,17 @@ stateDiagram-v2
 
 主进程维护配置监听、历史补采、索引、连接监控、数据库维护、磁盘告警、去重、清理、日报和停滞监控任务。管理后台保存或外部修改有效配置后，运行快照、下载限速、规则与 AI 缓存会自动刷新；频道变化会重新解析并补采。所有常驻任务都纳入关闭流程。OCR、CLIP、向量重建、缩略图批处理、相似扫描和数据库维护通过统一重任务锁限制资源争用；任务状态写入 `background-jobs.json`，支持去重提交、取消和重启后标记中断。
 
-当前服务器使用 CPU 推理。现有 N100 主机在 1 GiB 容器内存条件下无法稳定完成 GPU 编译，因此 Compose 不再直通 `/dev/dri` 或挂载宿主 OpenCL/Intel 动态库。
+当前 Compose 限制物理内存 512 MiB、CPU 配额 3 核；最近服务器的 RAM 加 swap 总上限为 1 GiB。Compose 未显式设置 swap，实际额度需用 Docker inspect 核对。512 MiB 禁用 swap 的隔离测试已通过真实 CLIP 单张推理，不代表所有并行任务或模型组合都能在该额度运行。
+
+当前服务器使用 CPU 推理。2026-09-28 在 1 GiB 隔离容器中测试：原始 CLIP、FP16 固定单张输入/单流/单编译线程，以及仅含 ReLU 的微型模型，均在 GPU 编译时报 `CL_OUT_OF_HOST_MEMORY`。微型模型也失败，因此不能归因于模型太大，当前宿主驱动与容器运行时组合未通过验证，具体根因尚未确定。Compose 不直通 `/dev/dri`，不挂载宿主 OpenCL/Intel 动态库；如要恢复 GPU，先验证微型模型，再测真实模型性能和输出一致性。
+
+CLIP 固定使用 CPUExecutionProvider，2 个计算线程并关闭线程空转；移除错误的 Azure GPU 回退逻辑和镜像 OpenCL 系统依赖。OpenVINO 仍用于 OCR 的 CPU 推理，限制为 2 个计算线程、1 个流。缩略图默认并发从 4 降为 2，减少同时解码大图的内存峰值，可通过 `THUMB_WORKERS` 调整。
+
+AI 队列保留：持久化新图片分类、失败重试及分类版本状态，避免已完成图片重复推理。空队列每 30 秒检查一次，不会持续执行模型。
+
+队列查询只读取图片 ID、路径和频道名。CLIP 的完整单图/批量推理与向量重建共用锁，避免推理期间缓存被替换。模型闲置 5 分钟后由队列调度器释放会话和标签向量引用；检查不等待正在执行的推理，下次分类自动重新加载。实际 RSS 回落受运行库内存回收影响，首次重新分类会增加模型加载时间。
+
+运行保护：分类任务检测到 AI 配置变化时停止旧配置的处理，推理返回后再次检查，避免提交过时标签。OCR 运行在独立子进程中，仅允许一个未完成推理；超时终止子进程并释放其内存，下次请求重新加载，被超时的图片不标记完成、留待重扫。CLIP 与 NudeNet 通过 `model_runtime.select` 单模型族互斥：切到 CLIP 时停止 OCR 子进程，切到 OCR 时释放 CLIP 与 NudeNet 会话，避免多模型同时驻留；闲置由调度器释放并执行 `malloc_trim`。缩略图路径锁随使用结束回收，线程池每批最多提交并发数的两倍任务，避免为整库积累 Future 对象。
 
 ## 8. 发布与回滚
 
@@ -180,7 +195,7 @@ stateDiagram-v2
 8. 冒烟检查门户、管理登录、画廊和健康接口。
 9. 失败自动恢复上一镜像。
 
-服务器只保留当前发布镜像和一个回滚镜像；一次性发布目录在验收后清理。
+脚本会保留带时间戳的发布/回滚镜像，并不自动只保留两个；本次发布目录在成功验收后清理。镜像回滚不恢复数据库、原图或配置。文档与 Compose 不在发布清单内，需单独同步。
 
 ## 9. 当前边界
 

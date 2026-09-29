@@ -749,6 +749,18 @@ def _render_categories_section(csrf_token, rows):
   </section>"""
 
 
+def render_navigation(active):
+    """Shared navigation for every administrative page."""
+    links = (('/admin', '运行概览'), ('/admin/categories', '分类配置'), ('/admin/tag-rules', '标签规则'), ('/admin/ai-classify', 'AI分类'), ('/admin/api', 'API管理'), ('/admin/stats', '图库统计'), ('/admin/export', '数据导出'), ('/admin/junk', '图库检测'), ('/gallery', '图库画廊'), ('/', '返回门户'))
+    items = []
+    for path, label in links:
+        current = path == active
+        css = "nav-link active" if current else "nav-link"
+        aria = ' aria-current="page"' if current else ""
+        items.append(f'<a class="{css}" href="{path}"{aria}>{label}</a>')
+    return '<nav class="hero-actions" aria-label="页面导航">' + "".join(items) + '<form method="post" action="/admin/logout" class="logout-form"><button type="submit" class="nav-link">退出登录</button></form><button type="button" class="theme-button" id="theme-toggle" aria-label="切换深浅主题"><span class="theme-icon" aria-hidden="true">🌙</span><span class="theme-label">切换主题</span></button></nav>'
+
+
 def render_page(
 
     channels,
@@ -803,7 +815,7 @@ def render_page(
 
   </script>
 
-  <link rel="stylesheet" href="/admin.css?v=20260912">
+  <link rel="stylesheet" href="/admin.css?v=20260920b">
 
 </head>
 
@@ -817,7 +829,7 @@ def render_page(
 
     <div class="brand"><div class="brand-mark" aria-hidden="true">TG</div><div><h1>TG 图库控制台</h1><p>采集状态、分类规则与维护操作集中管理 · {release_version}</p></div></div>
 
-    <nav class="hero-actions" aria-label="页面导航"><a class="nav-link active" href="/admin">运行概览</a><a class="nav-link" href="/admin/categories">分类配置</a><a class="nav-link" href="/admin/tag-rules">标签规则</a><a class="nav-link" href="/admin/ai-classify">AI分类</a><a class="nav-link" href="/admin/api">API管理</a><a class="nav-link" href="/admin/stats">图库统计</a><a class="nav-link" href="/admin/export">数据导出</a><a class="nav-link" href="/admin/junk">图库检测</a><a class="nav-link" href="/gallery">图库画廊</a><a class="nav-link" href="/">返回门户</a><form method="post" action="/admin/logout" class="logout-form"><button type="submit" class="nav-link">退出登录</button></form><button type="button" class="theme-button" id="theme-toggle" aria-label="切换深浅主题"><span class="theme-icon" aria-hidden="true">🌙</span><span class="theme-label">切换主题</span></button></nav>
+    {render_navigation('/admin')}
 
   </div>
 
@@ -841,7 +853,7 @@ def render_stats_page(
     status=None,
 ):
     """渲染「图库统计」独立页面：分类占比 / 入库趋势 / 频道排行（原生 SVG）。"""
-    return f"""<!doctype html>
+    return """<!doctype html>
 
 <html lang="zh-CN">
 
@@ -855,17 +867,17 @@ def render_stats_page(
 
   <script>
 
-    try {{
+    try {
 
       const savedTheme = localStorage.getItem('tg-theme');
 
       document.documentElement.dataset.theme = savedTheme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
 
-    }} catch (_) {{}}
+    } catch (_) {}
 
   </script>
 
-  <link rel="stylesheet" href="/admin.css?v=20260912">
+  <link rel="stylesheet" href="/admin.css?v=20260920b">
 
 </head>
 
@@ -879,7 +891,7 @@ def render_stats_page(
 
     <div class="brand"><div class="brand-mark" aria-hidden="true">TG</div><div><h1>TG 图库控制台</h1><p>图库数据统计分析</p></div></div>
 
-    <nav class="hero-actions" aria-label="页面导航"><a class="nav-link" href="/admin">运行概览</a><a class="nav-link" href="/admin/categories">分类配置</a><a class="nav-link" href="/admin/tag-rules">标签规则</a><a class="nav-link" href="/admin/ai-classify">AI分类</a><a class="nav-link" href="/admin/api">API管理</a><a class="nav-link active" href="/admin/stats">图库统计</a><a class="nav-link" href="/admin/export">数据导出</a><a class="nav-link" href="/admin/junk">图库检测</a><a class="nav-link" href="/gallery">图库画廊</a><a class="nav-link" href="/">返回门户</a><form method="post" action="/admin/logout" class="logout-form"><button type="submit" class="nav-link">退出登录</button></form><button type="button" class="theme-button" id="theme-toggle" aria-label="切换深浅主题"><span class="theme-icon" aria-hidden="true">🌙</span><span class="theme-label">切换主题</span></button></nav>
+    {render_navigation('/admin/stats')}
 
   </div>
 
@@ -951,85 +963,84 @@ def render_stats_page(
 
 <script>
 
-(function(){{
+(function(){
   var box = document.getElementById('chart-categories');
-  function esc(s){{ return String(s==null?'':s).replace(/[&<>"']/g,function(c){{return {{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[c];}}); }}
-  function fmtSize(b){{ b=Number(b||0); if(b>=1073741824)return (b/1073741824).toFixed(2)+' GB'; if(b>=1048576)return (b/1048576).toFixed(1)+' MB'; if(b>=1024)return (b/1024).toFixed(0)+' KB'; return b+' B'; }}
-  var colors=['#5067f2','#0a8f5b','#d33f49','#9a5b00','#8b5cf6','#0e7490','#ca8a04','#be185d','#15803d','#c2410c','#4f46e5','#059669'];
+  function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
+  function fmtSize(b){ b=Number(b||0); if(b>=1073741824)return (b/1073741824).toFixed(2)+' GB'; if(b>=1048576)return (b/1048576).toFixed(1)+' MB'; if(b>=1024)return (b/1024).toFixed(0)+' KB'; return b+' B'; }
 
-  function barChart(el, items, opts){{
-    opts=opts||{{}};
-    var max=Math.max.apply(null, items.map(function(x){{return x.value||0;}}))||1;
+  function barChart(el, items, opts){
+    opts=opts||{};
+    var max=Math.max.apply(null, items.map(function(x){return x.value||0;}))||1;
     var html='<div class="hbar-wrap">';
-    items.forEach(function(it,i){{
+    items.forEach(function(it,i){
       var pct=Math.round((it.value/max)*100);
-      html+='<div class="hbar-row"><span class="hbar-label" title="'+esc(it.name)+'">'+esc(it.name)+'</span><span class="hbar-track"><span class="hbar-fill" style="width:'+pct+'%;background:'+colors[i%colors.length]+'"></span></span><span class="hbar-val">'+it.value+(opts.suffix?opts.suffix:'')+'</span></div>';
-    }});
+      html+='<div class="hbar-row"><span class="hbar-label" title="'+esc(it.name)+'">'+esc(it.name)+'</span><span class="hbar-track"><span class="hbar-fill" style="width:'+pct+'%"></span></span><span class="hbar-val">'+it.value+(opts.suffix?opts.suffix:'')+'</span></div>';
+    });
     html+='</div>';
     el.innerHTML=html;
-  }}
+  }
 
-  function trendChart(el, items){{
-    if(!items||!items.length){{ el.innerHTML='<p class="chart-empty">暂无数据</p>'; return; }}
-    var max=Math.max.apply(null, items.map(function(x){{return x.count;}}))||1;
+  function trendChart(el, items){
+    if(!items||!items.length){ el.innerHTML='<p class="chart-empty">暂无数据</p>'; return; }
+    var max=Math.max.apply(null, items.map(function(x){return x.count;}))||1;
     var w=620, h=220, padL=34, padB=26, padT=14, padR=10;
     var iw=w-padL-padR, ih=h-padT-padB;
     var bw=iw/items.length;
     var pts=[];
     var bars='';
-    items.forEach(function(it,i){{
+    items.forEach(function(it,i){
       var x=padL+i*bw+bw*0.25, y=padT+ih-(it.count/max)*ih;
       var bw2=bw*0.5;
-      bars+='<rect x="'+x+'" y="'+y+'" width="'+bw2+'" height="'+(padT+ih-y)+'" rx="3" fill="'+colors[i%colors.length]+'" opacity="0.85"><title>'+esc(it.day)+'：'+it.count+' 张</title></rect>';
+      bars+='<rect x="'+x+'" y="'+y+'" width="'+bw2+'" height="'+(padT+ih-y)+'" rx="3" style="fill:var(--primary);opacity:.85"><title>'+esc(it.day)+'：'+it.count+' 张</title></rect>';
       pts.push([x+bw2/2, y]);
-    }});
+    });
     var grid='';
-    for(var g=0; g<=4; g++){{
+    for(var g=0; g<=4; g++){
       var gy=padT+ih-(ih*g/4);
       grid+='<line x1="'+padL+'" y1="'+gy+'" x2="'+(w-padR)+'" y2="'+gy+'" stroke="var(--line)" stroke-width="1"/>';
       grid+='<text x="'+(padL-6)+'" y="'+(gy+4)+'" text-anchor="end" class="axis-label">'+Math.round(max*g/4)+'</text>';
-    }}
-    var line='<polyline points="'+pts.map(function(p){{return p[0]+','+p[1];}}).join(' ')+'" fill="none" stroke="#5067f2" stroke-width="2"/>';
+    }
+    var line='<polyline points="'+pts.map(function(p){return p[0]+','+p[1];}).join(' ')+'" fill="none" style="stroke:var(--primary)" stroke-width="2"/>';
     var labels='';
     var step=Math.max(1, Math.round(items.length/8));
-    items.forEach(function(it,i){{
-      if(i%step===0||i===items.length-1){{
+    items.forEach(function(it,i){
+      if(i%step===0||i===items.length-1){
         var x=padL+i*bw+bw/2;
         labels+='<text x="'+x+'" y="'+(h-padB+14)+'" text-anchor="middle" class="axis-label">'+esc(it.day.slice(5))+'</text>';
-      }}
-    }});
+      }
+    });
     el.innerHTML='<svg viewBox="0 0 '+w+' '+h+'" style="width:100%;height:auto">'+grid+line+bars+labels+'</svg>';
-  }}
+  }
 
-  function load(){{
+  function load(){
     var days=document.getElementById('trend-days').value;
-    fetch('/api/stats/analytics?days='+days,{{headers:{{'Accept':'application/json'}}}})
-      .then(function(r){{ if(!r.ok)throw new Error(r.status); return r.json(); }})
-      .then(function(d){{
-        var total=d.categories.reduce(function(a,b){{return a+b.count;}},0);
+    fetch('/api/stats/analytics?days='+days,{headers:{'Accept':'application/json'}})
+      .then(function(r){ if(!r.ok)throw new Error(r.status); return r.json(); })
+      .then(function(d){
+        var total=d.categories.reduce(function(a,b){return a+b.count;},0);
         document.getElementById('stats-meta').textContent='共 '+total+' 张 · 分类 '+d.categories.length+' 个 · 频道 '+d.channels.length+' 个';
-        barChart(document.getElementById('chart-categories'), d.categories.map(function(c){{return {{name:c.name,value:c.count,suffix:''}};}}));
+        barChart(document.getElementById('chart-categories'), d.categories.map(function(c){return {name:c.name,value:c.count,suffix:''};}));
         trendChart(document.getElementById('chart-trend'), d.trend);
-        barChart(document.getElementById('chart-channels'), d.channels.map(function(c){{return {{name:c.name,value:c.count,suffix:''}};}}));
-        barChart(document.getElementById('chart-tags'), (d.tags||[]).slice(0,20).map(function(t){{return {{name:t.name,value:t.count,suffix:''}};}}));
+        barChart(document.getElementById('chart-channels'), d.channels.map(function(c){return {name:c.name,value:c.count,suffix:''};}));
+        barChart(document.getElementById('chart-tags'), (d.tags||[]).slice(0,20).map(function(t){return {name:t.name,value:t.count,suffix:''};}));
         var noTag = (d.tags||[]).length===0;
         if(noTag) document.getElementById('chart-tags').innerHTML='<p class="chart-empty">暂无标签数据（可先在 AI 分类或标签规则中打标）</p>';
-      }})
-      .catch(function(e){{
+      })
+      .catch(function(e){
         document.getElementById('stats-meta').textContent='加载失败';
         var els=document.querySelectorAll('.chart-box');
         for(var i=0;i<els.length;i++)els[i].innerHTML='<p class="chart-empty">数据加载失败，请检查登录状态</p>';
-      }});
-  }}
+      });
+  }
 
   document.getElementById('trend-days').addEventListener('change', load);
   load();
-}})();
+})();
 </script>
 
 </body>
 
-</html>"""
+</html>""".replace("{render_navigation('/admin/stats')}", render_navigation("/admin/stats"))
 
 
 def render_categories_page(
@@ -1071,7 +1082,7 @@ def render_categories_page(
 
   </script>
 
-  <link rel="stylesheet" href="/admin.css?v=20260912">
+  <link rel="stylesheet" href="/admin.css?v=20260920b">
 
 </head>
 
@@ -1085,7 +1096,7 @@ def render_categories_page(
 
     <div class="brand"><div class="brand-mark" aria-hidden="true">TG</div><div><h1>TG 图库控制台</h1><p>分类监控与规则配置</p></div></div>
 
-    <nav class="hero-actions" aria-label="页面导航"><a class="nav-link" href="/admin">运行概览</a><a class="nav-link active" href="/admin/categories">分类配置</a><a class="nav-link" href="/admin/tag-rules">标签规则</a><a class="nav-link" href="/admin/ai-classify">AI分类</a><a class="nav-link" href="/admin/api">API管理</a><a class="nav-link" href="/admin/stats">图库统计</a><a class="nav-link" href="/admin/export">数据导出</a><a class="nav-link" href="/admin/junk">图库检测</a><a class="nav-link" href="/gallery">图库画廊</a><a class="nav-link" href="/">返回门户</a><form method="post" action="/admin/logout" class="logout-form"><button type="submit" class="nav-link">退出登录</button></form><button type="button" class="theme-button" id="theme-toggle" aria-label="切换深浅主题"><span class="theme-icon" aria-hidden="true">🌙</span><span class="theme-label">切换主题</span></button></nav>
+    {render_navigation('/admin/categories')}
 
   </div>
 
@@ -1139,7 +1150,7 @@ def render_api_page(
 
   </script>
 
-  <link rel="stylesheet" href="/admin.css?v=20260912">
+  <link rel="stylesheet" href="/admin.css?v=20260920b">
 
 </head>
 
@@ -1153,7 +1164,7 @@ def render_api_page(
 
     <div class="brand"><div class="brand-mark" aria-hidden="true">TG</div><div><h1>TG 图库控制台</h1><p>API 接口与访问秘钥管理</p></div></div>
 
-    <nav class="hero-actions" aria-label="页面导航"><a class="nav-link" href="/admin">运行概览</a><a class="nav-link" href="/admin/categories">分类配置</a><a class="nav-link" href="/admin/tag-rules">标签规则</a><a class="nav-link" href="/admin/ai-classify">AI分类</a><a class="nav-link active" href="/admin/api">API管理</a><a class="nav-link" href="/admin/stats">图库统计</a><a class="nav-link" href="/admin/export">数据导出</a><a class="nav-link" href="/admin/junk">图库检测</a><a class="nav-link" href="/gallery">图库画廊</a><a class="nav-link" href="/">返回门户</a><form method="post" action="/admin/logout" class="logout-form"><button type="submit" class="nav-link">退出登录</button></form><button type="button" class="theme-button" id="theme-toggle" aria-label="切换深浅主题"><span class="theme-icon" aria-hidden="true">🌙</span><span class="theme-label">切换主题</span></button></nav>
+    {render_navigation('/admin/api')}
 
   </div>
 
@@ -1264,7 +1275,7 @@ def render_export_page(
 
   </script>
 
-  <link rel="stylesheet" href="/admin.css?v=20260912">
+  <link rel="stylesheet" href="/admin.css?v=20260920b">
 
 </head>
 
@@ -1278,7 +1289,7 @@ def render_export_page(
 
     <div class="brand"><div class="brand-mark" aria-hidden="true">TG</div><div><h1>TG 图库控制台</h1><p>图库元数据分类清单与导出</p></div></div>
 
-    <nav class="hero-actions" aria-label="页面导航"><a class="nav-link" href="/admin">运行概览</a><a class="nav-link" href="/admin/categories">分类配置</a><a class="nav-link" href="/admin/tag-rules">标签规则</a><a class="nav-link" href="/admin/ai-classify">AI分类</a><a class="nav-link" href="/admin/api">API管理</a><a class="nav-link" href="/admin/stats">图库统计</a><a class="nav-link active" href="/admin/export">数据导出</a><a class="nav-link" href="/admin/junk">图库检测</a><a class="nav-link" href="/gallery">图库画廊</a><a class="nav-link" href="/">返回门户</a><form method="post" action="/admin/logout" class="logout-form"><button type="submit" class="nav-link">退出登录</button></form><button type="button" class="theme-button" id="theme-toggle" aria-label="切换深浅主题"><span class="theme-icon" aria-hidden="true">🌙</span><span class="theme-label">切换主题</span></button></nav>
+    {render_navigation('/admin/export')}
 
   </div>
 
@@ -1397,7 +1408,7 @@ def render_tag_rules_page(
 
   </script>
 
-  <link rel="stylesheet" href="/admin.css?v=20260912">
+  <link rel="stylesheet" href="/admin.css?v=20260920b">
 
 </head>
 
@@ -1411,7 +1422,7 @@ def render_tag_rules_page(
 
     <div class="brand"><div class="brand-mark" aria-hidden="true">TG</div><div><h1>TG 图库控制台</h1><p>自动化标签规则</p></div></div>
 
-    <nav class="hero-actions" aria-label="页面导航"><a class="nav-link" href="/admin">运行概览</a><a class="nav-link" href="/admin/categories">分类配置</a><a class="nav-link active" href="/admin/tag-rules">标签规则</a><a class="nav-link" href="/admin/ai-classify">AI分类</a><a class="nav-link" href="/admin/api">API管理</a><a class="nav-link" href="/admin/stats">图库统计</a><a class="nav-link" href="/admin/export">数据导出</a><a class="nav-link" href="/admin/junk">图库检测</a><a class="nav-link" href="/gallery">图库画廊</a><a class="nav-link" href="/">返回门户</a><form method="post" action="/admin/logout" class="logout-form"><button type="submit" class="nav-link">退出登录</button></form><button type="button" class="theme-button" id="theme-toggle" aria-label="切换深浅主题"><span class="theme-icon" aria-hidden="true">🌙</span><span class="theme-label">切换主题</span></button></nav>
+    {render_navigation('/admin/tag-rules')}
 
   </div>
 
@@ -1636,6 +1647,24 @@ def render_ai_validation_section(
     </div>'''
 
 
+def render_ai_queue(queue):
+    import html
+    from datetime import datetime
+    if not queue:
+        return ''
+    state = '已暂停' if queue.get('paused') else ('等待资源' if queue.get('reason') else '已启用')
+    next_retry = queue.get('next_retry')
+    next_text = datetime.fromtimestamp(next_retry).strftime('%m-%d %H:%M:%S') if next_retry else '无计划重试'
+    counts = ' · '.join(f'{label} {int(queue.get(key) or 0)}' for key, label in (
+        ('pending', '待处理'), ('retry_waiting', '等待重试'), ('retry_due', '已到重试时间'),
+        ('missing', '原图缺失'), ('failed', '推理失败')))
+    detail = html.escape(str(queue.get('reason') or '新图自动入队，成功记录不重复推理'))
+    error = html.escape(str(queue.get('last_error') or '无'))
+    return (f'<div class="card"><h3>AI 队列：{state}</h3><p>{counts}</p>'
+            f'<p>{detail}<br>下次重试：{next_text}<br>最近失败原因：{error}</p>'
+            '<small>重试计数包含失败和缺失项；已暂停时不会执行到期任务。</small></div>')
+
+
 def render_ai_classify_page(
     csrf_token,
     cfg,
@@ -1695,6 +1724,7 @@ def render_ai_classify_page(
         )
 
     ai_result = ai_result or {}
+    queue_block = render_ai_queue(ai_result.get('queue'))
     res_running = bool(ai_result.get("running"))
     res_scanned = int(ai_result.get("scanned") or 0)
     res_total = int(ai_result.get("total") or 0)
@@ -1704,13 +1734,14 @@ def render_ai_classify_page(
     res_detail = _html.escape(raw_detail if raw_detail and raw_detail != "尚未运行" else "暂无运行中任务")
     res_time = _html.escape(raw_time or "-")
     if res_running:
-        res_detail = f"执行中：已分类 {res_scanned}/{res_total} 张（{res_pct}%）"
+        res_detail = (f"执行中：已分类 {res_scanned}/{res_total} 张（{res_pct}%）" if res_total
+                      else f"执行中：已处理 {res_scanned} 张")
     res_progress = ""
     if res_running and res_total:
         res_progress = (
-            f'<div style="height:8px;background:#e4e3dd;border-radius:4px;overflow:hidden;'
+            f'<div style="height:8px;background:var(--fill-track);border-radius:4px;overflow:hidden;'
             f'max-width:480px;margin-top:10px"><div style="height:100%;width:{res_pct}%;'
-            f'background:#9eacea;transition:width .3s"></div></div>'
+            f'background:var(--primary);transition:width .3s"></div></div>'
         )
     has_run = bool(ai_result.get("scanned")) or (raw_time not in ("", "-")) or (raw_detail not in ("", "尚未运行"))
     res_btn_disabled = " disabled" if res_running else ""
@@ -1902,7 +1933,7 @@ def render_ai_classify_page(
 
   </script>
 
-  <link rel="stylesheet" href="/admin.css?v=20260912">
+  <link rel="stylesheet" href="/admin.css?v=20260920b">
 
 </head>
 
@@ -1914,7 +1945,7 @@ def render_ai_classify_page(
 
       <div class="brand"><div class="brand-mark" aria-hidden="true">TG</div><div><h1>TG 图库控制台</h1><p>AI 自动分类</p></div></div>
 
-      <nav class="hero-actions" aria-label="页面导航"><a class="nav-link" href="/admin">运行概览</a><a class="nav-link" href="/admin/categories">分类配置</a><a class="nav-link" href="/admin/tag-rules">标签规则</a><a class="nav-link active" href="/admin/ai-classify">AI分类</a><a class="nav-link" href="/admin/api">API管理</a><a class="nav-link" href="/admin/stats">图库统计</a><a class="nav-link" href="/admin/export">数据导出</a><a class="nav-link" href="/admin/junk">图库检测</a><a class="nav-link" href="/gallery">图库画廊</a><a class="nav-link" href="/">返回门户</a><form method="post" action="/admin/logout" class="logout-form"><button type="submit" class="nav-link">退出登录</button></form><button type="button" class="theme-button" id="theme-toggle" aria-label="切换深浅主题"><span class="theme-icon" aria-hidden="true">🌙</span><span class="theme-label">切换主题</span></button></nav>
+      {render_navigation('/admin/ai-classify')}
 
     </div>
 
@@ -1940,6 +1971,7 @@ def render_ai_classify_page(
       <article><span>逐标签阈值</span><strong>{strict_count} 个</strong><small>缺失标签用 0.42 兜底</small></article>
     </div>
 
+    {queue_block}
     <div class="section-head task-output" style="margin-top:20px"><div><span class="eyebrow">TASK</span><h2>分类任务</h2><p>{res_detail}<br><small>时间：{res_time}<br>{telemetry}<br>{telemetry24}</small></p>{res_progress}{hourly_block}
       <form method="post" action="/admin/action?from=aiclassify" class="rule-actions" style="margin-top:14px;max-width:760px">
         <input type="hidden" name="csrf" value="{_html.escape(csrf_token, quote=True)}">
@@ -1963,12 +1995,12 @@ def render_ai_classify_page(
 
       <div class="field" style="flex:1 1 100%;margin-top:8px;padding-top:12px;border-top:1px solid var(--border-color)"><label><b>本地 CLIP 模型（可选，ONNX · CPU 运行 · 识别服装/风格）</b></label></div>
 
-      <div class="field check" style="flex:1 1 22%"><label class="check-label"><input type="checkbox" name="model_enabled" value="1" {model_on}> 启用本地 CLIP</label></div>
+      <div class="field check" style="flex:0 1 200px"><label class="check-label"><input type="checkbox" name="model_enabled" value="1" {model_on}> 启用本地 CLIP</label></div>
 
-      <div class="field" style="flex:1 1 46%"><label>模型文件（部署时固定）</label><input type="text" value="{model_path}" disabled placeholder="/data/model/cn_clip_visual.onnx"></div>
+      <div class="field" style="flex:1 1 260px;min-width:200px"><label>模型文件（部署时固定）</label><input type="text" value="{model_path}" disabled placeholder="/data/model/cn_clip_visual.onnx"></div>
 
 
-      <div class="field" style="flex:1 1 18%"><label>每张最多标签</label><input type="number" min="1" max="8" name="model_max_tags" value="{model_max_tags}"></div>
+      <div class="field" style="flex:0 1 150px"><label>每张最多标签</label><input type="number" min="1" max="8" name="model_max_tags" value="{model_max_tags}"></div>
 
       <div class="field" style="flex:1 1 100%;margin-top:8px;padding-top:12px;border-top:1px solid var(--border-color)"><label><b>标签管理（AI 输出标签，可增删改；点「保存配置」生效，新增 / 修改识别词后点「重建标签向量」）</b></label></div>
 
@@ -2189,7 +2221,7 @@ def render_junk_page(
     elif error:
         notice = f'<div class="notice error" role="alert"><span aria-hidden="true">!</span><div><b>操作失败</b><p>{_html.escape(error)}</p></div></div>'
 
-    from .junk_detect import progress_state
+    from .junk_detect import progress_state, REASON_LABELS
     scan_state = progress_state(scan_state or {}, scan_data or {})
     running = bool(scan_state.get("running"))
     scanned = int(scan_state.get("scanned") or 0)
@@ -2217,12 +2249,16 @@ def render_junk_page(
         ratio = float(it.get("ratio") or 0)
         texts = it.get("texts") or []
         text_pv = _html.escape(" | ".join(str(t) for t in texts[:8]))
+        reason_label = REASON_LABELS.get(str(it.get("reason") or ""), "")
+        reason_html = (
+            f' · <b>{_html.escape(reason_label)}</b>' if reason_label else ''
+        )
         url = _thumb(it)
         pending_html.append(
             f'<div class="junk-card">'
             f'<label class="junk-thumb"><input type="checkbox" name="ids" value="{rid}" class="junk-check"><img src="{url}" loading="lazy" alt="{rel}"></label>'
             f'<div class="junk-info"><code>{rel}</code>'
-            f'<div class="junk-meta">文字框 <b>{boxes}</b> · 面积占比 <b>{ratio:.1%}</b></div>'
+            f'<div class="junk-meta">文字框 <b>{boxes}</b> · 面积占比 <b>{ratio:.1%}</b>{reason_html}</div>'
             f'<div class="junk-text">{text_pv or "—"}</div>'
             f'</div></div>'
         )
@@ -2286,7 +2322,7 @@ def render_junk_page(
 
   </script>
 
-  <link rel="stylesheet" href="/admin.css?v=20260912">
+  <link rel="stylesheet" href="/admin.css?v=20260920b">
 
 </head>
 
@@ -2298,7 +2334,7 @@ def render_junk_page(
 
       <div class="brand"><div class="brand-mark" aria-hidden="true">TG</div><div><h1>TG 图库控制台</h1><p>文字广告检测、相似图审核与回收站</p></div></div>
 
-      <nav class="hero-actions" aria-label="页面导航"><a class="nav-link" href="/admin">运行概览</a><a class="nav-link" href="/admin/categories">分类配置</a><a class="nav-link" href="/admin/tag-rules">标签规则</a><a class="nav-link" href="/admin/ai-classify">AI分类</a><a class="nav-link" href="/admin/api">API管理</a><a class="nav-link" href="/admin/stats">图库统计</a><a class="nav-link" href="/admin/export">数据导出</a><a class="nav-link active" href="/admin/junk">图库检测</a><a class="nav-link" href="/gallery">图库画廊</a><a class="nav-link" href="/">返回门户</a><form method="post" action="/admin/logout" class="logout-form"><button type="submit" class="nav-link">退出登录</button></form><button type="button" class="theme-button" id="theme-toggle" aria-label="切换深浅主题"><span class="theme-icon" aria-hidden="true">🌙</span><span class="theme-label">切换主题</span></button></nav>
+      {render_navigation('/admin/junk')}
 
     </div>
 
@@ -2315,7 +2351,7 @@ def render_junk_page(
       <div class="detection-actions">
         <button type="button" class="btn primary" data-library-action="scan_similar">开始相似图扫描</button>
         <a class="btn secondary detection-review" href="/admin/similar">审核候选 / 回收站 <span aria-hidden="true">→</span></a>
-        <button type="button" class="btn secondary" data-library-action="rebuild_dhash">重建 dHash 索引</button>
+        <button type="button" class="btn secondary" data-library-action="rebuild_dhash">重建感知哈希索引</button>
       </div>
       <p class="scan-help">确认删除后进入回收站，7 天内可恢复。</p>
       {similarity_history}
@@ -2439,7 +2475,9 @@ def render_junk_page(
       code.textContent = it.rel;
       var meta = document.createElement('div');
       meta.className = 'junk-meta';
-      meta.textContent = '文字框 ' + it.boxes + ' · 面积占比 ' + (it.ratio * 100).toFixed(1) + '%';
+      var reasonMap = {{dense_text:'密集文字（疑似聊天截屏）',large_text_area:'大字面积（疑似文字广告）',flat_ui_text:'界面扁平+文字（疑似截图/广告）'}};
+      var reasonTxt = it.reason ? (reasonMap[it.reason] || '') : '';
+      meta.textContent = '文字框 ' + it.boxes + ' · 面积占比 ' + (it.ratio * 100).toFixed(1) + '%' + (reasonTxt ? ' · ' + reasonTxt : '');
       var tx = document.createElement('div');
       tx.className = 'junk-text';
       tx.textContent = (it.texts && it.texts.length) ? it.texts.join(' | ') : '—';

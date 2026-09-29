@@ -6,7 +6,7 @@ from pathlib import Path
   - 文字框数量 >= 8      → 聊天截屏（气泡 / 消息文本密集）
   - 文字面积占比 >= 0.08 → 文字广告（大字块占画面比例大）
 任一命中即判为垃圾图。正常照片（角落水印）通常 0~2 个框、占比 < 0.02。
-推理引擎：OpenVINO CPU（rapidocr 3.x EngineType.OPENVINO），比 onnxruntime 快 2-4 倍、占用更低。
+推理引擎：独立子进程中的 OpenVINO CPU；超时终止进程，下次调用重新加载。
 """
 import logging
 import os
@@ -23,13 +23,13 @@ def serialized_scan_write(fn):
             return fn(*args, **kwargs)
     return wrapped
 
-from concurrent.futures import ThreadPoolExecutor, TimeoutError as _FutTimeout
+from . import model_runtime
+from .ocr_runtime import CLIENT as _OCR_CLIENT, EngineUnavailable
+try:
+    from PIL import Image
+except ImportError:
+    Image = None
 
-_ENGINE = {"inst": None, "failed": False, "err": ""}
-
-# OCR 推理超时保护：异常大图/坏图可能卡死底层推理，超时后跳过该图继续扫描。
-# 正常单张 OpenVINO CPU OCR 约 1~3 秒；30 秒内未返回即视为卡死。
-_OCR_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="junk-ocr")
 OCR_TIMEOUT = 30
 
 # 运行时依赖（由 main.py 启动时注入）
@@ -57,104 +57,112 @@ SCAN_STATE = {
 DEFAULT_MIN_BOXES = 8
 DEFAULT_MIN_RATIO = 0.08
 
+# --- 界面截图 / 文字广告补召回（OCR 文字信号 + 像素扁平信号的保守组合）---
+# 仅当 OCR 仍识别到一定文字、且画面呈 UI 扁平时才判垃圾，纯视觉不单独判定，避免误杀无文字照片
+DEFAULT_UI_MIN_BOXES = 3        # 补召回至少需要的文字框数
+DEFAULT_UI_MIN_RATIO = 0.025    # 补召回至少需要的文字面积占比
+DEFAULT_FLAT_TOP_SHARE = 0.34   # 最高频量化色占比 ≥ 此值 => 大片纯色 UI 背景
+DEFAULT_FLAT_MAX_UNIQUE = 0.22  # 或量化色种类占比 ≤ 此值 => 色彩单一
+FLAT_GRID = 32                  # 扁平度分析缩略图边长
+FLAT_LEVELS = 8                 # 每通道量化级数（8 => 512 种量化色）
+
+REASON_LABELS = {
+    'dense_text': '密集文字（疑似聊天截屏）',
+    'large_text_area': '大字面积（疑似文字广告）',
+    'flat_ui_text': '界面扁平+文字（疑似截图/广告）',
+}
+
 
 def _load_engine():
-    """懒加载 RapidOCR（OpenVINO CPU）；失败后不再重试。"""
-    if _ENGINE["failed"]:
-        return None
-    if _ENGINE["inst"] is not None:
-        return _ENGINE["inst"]
-    try:
-        from rapidocr import RapidOCR, EngineType
-        _ENGINE["inst"] = RapidOCR(
-            params={
-                "Det.engine_type": EngineType.OPENVINO,
-                "Cls.engine_type": EngineType.OPENVINO,
-                "Rec.engine_type": EngineType.OPENVINO,
-            }
-        )
-        # 抑制 rapidocr 库对空检测结果反复打印 WARNING（无文字图片会刷屏）
-        try:
-            import logging as _logging
-            for _name in ("RapidOCR", "rapidocr"):
-                _logging.getLogger(_name).setLevel(_logging.ERROR)
-        except Exception:
-            pass
-        return _ENGINE["inst"]
-    except Exception as exc:  # pragma: no cover
-        _ENGINE["failed"] = True
-        _ENGINE["err"] = str(exc)
-        return None
+    return _OCR_CLIENT
 
 
 def engine_ready():
-    """检测 OCR 引擎是否可用（用于页面提示未安装）。"""
-    if _ENGINE["failed"]:
+    try:
+        with model_runtime.LOCK:
+            model_runtime.select('ocr')
+            return bool(_OCR_CLIENT.request(timeout=OCR_TIMEOUT))
+    except EngineUnavailable:
         return False
-    if _ENGINE["inst"] is not None:
-        return True
-    return _load_engine() is not None
 
 
 def detect_text(path, strict=False):
-    """OCR 检测图片文字框。
-
-    返回 (框数, 文字面积占比, 文本预览列表)。任意失败返回 (0, 0.0, [])。
-    """
-    engine = _load_engine()
-    if engine is None:
-        if strict:
-            raise RuntimeError("OCR 引擎不可用：" + str(_ENGINE.get("err") or "初始化失败"))
-        return 0, 0.0, []
+    """Detect in a killable worker; timeout leaves this image unscanned."""
     try:
-        import numpy as np
-        from PIL import Image
-        img = Image.open(path).convert("RGB")
-        w, h = img.size
-        if w <= 0 or h <= 0:
-            return 0, 0.0, []
-        # 大图先缩到长边 1600，加速 OCR 且不丢失文字框数量
-        if max(w, h) > 1600:
-            img.thumbnail((1600, 1600))
-            w, h = img.size
-        arr = np.asarray(img)
-        # 带超时保护：异常大图/坏图可能让底层推理卡死，超时则跳过该图继续
-        try:
-            _fut = _OCR_POOL.submit(engine, arr)
-            res = _fut.result(timeout=OCR_TIMEOUT)
-        except _FutTimeout:
-            _fut.cancel()
-            if strict:
-                raise RuntimeError("OCR 超时，请重试")
-            logging.getLogger("junk_detect").warning("垃圾图 OCR 超时跳过：%s", path)
-            return 0, 0.0, []
-        except Exception:
-            if strict:
-                raise
-            return 0, 0.0, []
-        if res is None or not res.txts:
-            return 0, 0.0, []
-        area = 0.0
-        texts = []
-        for box, text, score in zip(res.boxes, res.txts, res.scores):
-            pts = np.asarray(box, dtype=np.float32)
-            bw = float(pts[:, 0].max() - pts[:, 0].min())
-            bh = float(pts[:, 1].max() - pts[:, 1].min())
-            area += max(0.0, bw) * max(0.0, bh)
-            if text:
-                texts.append(str(text)[:20])
-        total_area = float(w * h) or 1.0
-        return len(res.boxes), area / total_area, texts
+        with model_runtime.LOCK:
+            model_runtime.select('ocr')
+            engine = _load_engine()
+            if engine is None:
+                raise EngineUnavailable('OCR 引擎不可用')
+            count, ratio, texts = engine.request(path, timeout=OCR_TIMEOUT)
+            return count, ratio, texts
     except Exception:
         if strict:
             raise
         return 0, 0.0, []
 
 
+def visual_flatness(path, grid=FLAT_GRID, levels=FLAT_LEVELS):
+    """纯像素的 UI 扁平度信号，返回 (top_share, unique_ratio)。
+
+    截图 / 广告 / 表情包常有大片纯色 UI 背景：最高频量化色占比高、量化色种类少；
+    真人照片色彩连续：最高频色占比低、量化色种类多。
+    无法解码时返回中性值 (0.0, 1.0)，即不偏向垃圾判定。
+    """
+    try:
+        with Image.open(path) as im:
+            im = im.convert('RGB')
+            im.thumbnail((grid, grid), Image.Resampling.BILINEAR)
+            data = im.tobytes()
+        step = max(1, 256 // max(2, int(levels)))
+        cap = int(levels) ** 3
+        counts = {}
+        total = 0
+        for i in range(0, len(data) - 2, 3):
+            key = (data[i] // step, data[i + 1] // step, data[i + 2] // step)
+            counts[key] = counts.get(key, 0) + 1
+            total += 1
+        if not total:
+            return 0.0, 1.0
+        top_share = max(counts.values()) / float(total)
+        unique_ratio = len(counts) / float(cap)
+        return round(top_share, 4), round(unique_ratio, 4)
+    except Exception:
+        return 0.0, 1.0
+
+
+def junk_decision(n_boxes, text_ratio, top_share, unique_ratio,
+                  min_boxes=DEFAULT_MIN_BOXES, min_ratio=DEFAULT_MIN_RATIO,
+                  ui_min_boxes=DEFAULT_UI_MIN_BOXES, ui_min_ratio=DEFAULT_UI_MIN_RATIO,
+                  flat_top_share=DEFAULT_FLAT_TOP_SHARE,
+                  flat_max_unique=DEFAULT_FLAT_MAX_UNIQUE):
+    """纯函数：依据 OCR 文字信号与像素扁平信号判定是否垃圾，返回 (is_junk, reason)。
+
+    - dense_text：文字框数达标（典型聊天截屏）；
+    - large_text_area：文字面积占比达标（典型大字广告）；
+    - flat_ui_text：OCR 仍有一定文字、且画面扁平（补召回框数/占比略低的截图与广告）。
+    视觉扁平信号必须与 OCR 文字信号同时出现，不单独判定，避免误杀无文字照片。
+    """
+    n = int(n_boxes or 0)
+    ratio = float(text_ratio or 0.0)
+    if n >= int(min_boxes):
+        return True, 'dense_text'
+    if ratio >= float(min_ratio):
+        return True, 'large_text_area'
+    is_flat = (float(top_share) >= float(flat_top_share)
+               or float(unique_ratio) <= float(flat_max_unique))
+    if n >= int(ui_min_boxes) and ratio >= float(ui_min_ratio) and is_flat:
+        return True, 'flat_ui_text'
+    return False, ''
+
+
 def is_junk(path, min_boxes=DEFAULT_MIN_BOXES, min_ratio=DEFAULT_MIN_RATIO):
-    """判定单张图片是否垃圾图。返回 (是否垃圾, 框数, 面积占比)。"""
+    """判定单张图片是否垃圾图。返回 (是否垃圾, 框数, 面积占比, 命中原因)。"""
     n, ratio, _ = detect_text(path)
-    return (n >= min_boxes or ratio >= min_ratio), n, ratio
+    top_share, unique_ratio = visual_flatness(path)
+    junk, reason = junk_decision(n, ratio, top_share, unique_ratio,
+                                 min_boxes=min_boxes, min_ratio=min_ratio)
+    return junk, n, ratio, reason
 
 
 # =========================================================
@@ -266,6 +274,7 @@ def scan_all_images(db, library_dir, data_dir, min_boxes=DEFAULT_MIN_BOXES,
         total = db.count_active_images() if full else db.unscanned_count()
         cursor_id = 0
         scanned = found = 0
+        ocr_fail_streak = 0
         SCAN_STATE.update(total=total, scanned=0, found=0, cursor_id=0, finished="")
         data.update(progress_version=2, mode="full" if full else "incremental")
         @serialized_scan_write
@@ -309,9 +318,27 @@ def scan_all_images(db, library_dir, data_dir, min_boxes=DEFAULT_MIN_BOXES,
                 if rel:
                     path = rel if os.path.isabs(rel) else os.path.join(str(library_dir), rel)
                     if os.path.exists(path):
-                        n, ratio, texts = detect_text(path, strict=True)
+                        try:
+                            n, ratio, texts = detect_text(path, strict=True)
+                        except EngineUnavailable:
+                            raise  # 引擎整体故障：中止整轮，交由外层记录 error，不标记
+                        except Exception as ocr_exc:
+                            # 单张超时/坏图：标记已扫描避免反复卡死同一张，继续后续图片
+                            marked_batch.append(row["id"])
+                            ocr_fail_streak += 1
+                            if log:
+                                log.warning("垃圾图 OCR 失败，跳过 id=%s：%s", row["id"], ocr_exc)
+                            if ocr_fail_streak >= 5:
+                                raise RuntimeError("OCR 连续失败 5 次，判定引擎异常并中止：%s" % ocr_exc)
+                            continue
+                        ocr_fail_streak = 0
                         marked_batch.append(row["id"])
-                        if n >= min_boxes or ratio >= min_ratio:
+                        top_share, unique_ratio = visual_flatness(path)
+                        is_junk_item, reason = junk_decision(
+                            n, ratio, top_share, unique_ratio,
+                            min_boxes=min_boxes, min_ratio=min_ratio,
+                        )
+                        if is_junk_item:
                             found += 1
                             SCAN_STATE["found"] = found
                             it = existing.get(row["id"])
@@ -320,16 +347,17 @@ def scan_all_images(db, library_dir, data_dir, min_boxes=DEFAULT_MIN_BOXES,
                                       "scanned_at": SCAN_STATE["started"]}
                                 existing[row["id"]] = it
                                 data["items"].append(it)
-                            # 不覆盖已删除/已保留的决策，只更新 OCR 数据
+                            # 不覆盖已删除/已保留的决策，只更新识别数据
                             if it.get("status") not in ("deleted", "kept"):
                                 it["boxes"] = n
                                 it["ratio"] = round(ratio, 4)
+                                it["reason"] = reason
                                 it["texts"] = texts[:12]
                                 it["scanned_at"] = SCAN_STATE["started"]
                             # 同步写入主库决策表（权威存储，JSON 仅作兼容）
                             db.upsert_junk_review(
                                 row["id"], rel, n, round(ratio, 4), texts[:12],
-                                SCAN_STATE["started"],
+                                SCAN_STATE["started"], reason,
                             )
                 if scanned % 24 == 0:
                     checkpoint()

@@ -2,6 +2,14 @@
 from pathlib import Path
 
 
+def background_block_reason(ingesting, used=None, limit=None):
+    if ingesting:
+        return '采集正在处理图片，后台任务稍后继续'
+    if used is not None and limit and used >= limit * .85:
+        return '容器内存达到上限的 85%，等待内存回落'
+    return ''
+
+
 def format_size(size_bytes):
     size = float(size_bytes or 0)
     for unit in ("B", "KB", "MB", "GB", "TB"):
@@ -33,6 +41,21 @@ def current_memory_bytes():
         except (OSError, ValueError):
             pass
     return None
+
+
+def working_memory_bytes():
+    """Exclude reclaimable inactive file cache, as Docker stats does on Linux."""
+    used = current_memory_bytes()
+    if used is None:
+        return None
+    for path, key in ((Path('/sys/fs/cgroup/memory.stat'), 'inactive_file'),
+                      (Path('/sys/fs/cgroup/memory/memory.stat'), 'total_inactive_file')):
+        try:
+            stats = dict(line.split() for line in path.read_text().splitlines())
+            return max(0, used - int(stats.get(key, 0)))
+        except (OSError, ValueError):
+            pass
+    return used
 
 
 def memory_limit_bytes():

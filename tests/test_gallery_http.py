@@ -58,6 +58,12 @@ class GalleryHTTPTests(unittest.TestCase):
                         with urllib.request.urlopen(url, timeout=3) as response:
                             return response.read(), response.headers
                     data, _ = get(base + '/api/gallery?key=reader')
+                    meta_raw, _ = get(base + '/api/gallery/meta?key=reader')
+                    meta = json.loads(meta_raw)
+                    self.assertEqual(meta['channels'][0]['key'], 'c')
+                    self.assertEqual(meta['channels'][0]['name'], 'c')
+                    self.assertEqual(meta['channels'][0]['count'], 1)
+                    self.assertTrue(meta['date_min'] and meta['date_max'])
                     item = json.loads(data)['items'][0]
                     self.assertIn('sig=', item['url'])
                     for url in (item['url'], item['thumbnail_url']):
@@ -96,4 +102,49 @@ class GalleryHTTPTests(unittest.TestCase):
                 if thread:
                     thread.join(5)
                 webapi.web_app.router.routes[:] = routes
+                webapi._PUBLIC_KEY_CACHE.clear()
+
+    def test_images_endpoint_paginates_current_page_only(self):
+        import uvicorn
+        from app import webapi
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            library = root / 'library'
+            (library / 'cat').mkdir(parents=True)
+            for name in ('a.jpg', 'b.jpg', 'c.jpg', 'd.jpg', 'e.jpg'):
+                Image.new('RGB', (16, 16), 'blue').save(library / 'cat' / name)
+            config = root / 'config.yaml'
+            config.write_text('public_api: {enabled: true, api_key: reader}')
+            Database(root / 'collector.db').close()
+            saved = list(webapi.web_app.router.routes)
+            server = thread = None
+            try:
+                with patch.dict(os.environ, TG_DATA_DIR=str(root), TG_CONFIG=str(config)), \
+                     patch.object(webapi, 'LIBRARY_DIR', library), \
+                     patch.object(webapi, 'THUMBS_DIR', root / 'thumbs'):
+                    sock = socket.socket(); sock.bind(('127.0.0.1', 0))
+                    base = f'http://127.0.0.1:{sock.getsockname()[1]}'
+                    server = uvicorn.Server(uvicorn.Config(webapi.web_app, log_level='error', lifespan='off'))
+                    thread = threading.Thread(target=server.run, kwargs={'sockets': [sock]}, daemon=True)
+                    thread.start()
+                    deadline = time.monotonic() + 5
+                    while not server.started:
+                        self.assertLess(time.monotonic(), deadline); time.sleep(.01)
+                    def getj(url):
+                        with urllib.request.urlopen(url, timeout=3) as response:
+                            return json.load(response)
+                    page1 = getj(base + '/api/images?key=reader&page=1&page_size=2')
+                    page3 = getj(base + '/api/images?key=reader&page=3&page_size=2')
+                    self.assertEqual(page1['total'], 5)
+                    self.assertEqual(page1['pages'], 3)
+                    self.assertEqual([i['filename'] for i in page1['items']], ['a.jpg', 'b.jpg'])
+                    self.assertEqual([i['filename'] for i in page3['items']], ['e.jpg'])
+                    self.assertTrue(all('sig=' in i['url'] for i in page1['items']))
+                    server.should_exit = True; thread.join(5)
+            finally:
+                if server:
+                    server.should_exit = True
+                if thread:
+                    thread.join(5)
+                webapi.web_app.router.routes[:] = saved
                 webapi._PUBLIC_KEY_CACHE.clear()

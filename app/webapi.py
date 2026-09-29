@@ -21,6 +21,8 @@ from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
 import qrcode
 from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel, Field, field_validator
 from fastapi.responses import (
     HTMLResponse,
     JSONResponse,
@@ -124,6 +126,43 @@ web_app = FastAPI(
     docs_url=None,
     redoc_url=None,
 )
+
+
+# 入参校验失败统一返回 400 + {detail: 字符串}，兼容前端 `d.detail` 文本契约
+# （FastAPI/Pydantic 默认 422 的 detail 是数组，直接抛给前端会显示成 [object Object]）
+@web_app.exception_handler(RequestValidationError)
+async def _on_validation_error(_request, exc):
+    errs = exc.errors()
+    first = errs[0] if errs else {}
+    loc = ".".join(str(x) for x in first.get("loc", []) if x not in ("body", "query", "path"))
+    msg = first.get("msg", "参数校验失败")
+    detail = f"{loc}: {msg}" if loc else msg
+    return JSONResponse(status_code=400, content={"detail": detail})
+
+
+# —— 图库写接口请求模型（单一权威，替代散落的 body.get 手动判空） ——
+class FavoriteIn(BaseModel):
+    id: int = Field(..., description="图片 id")
+    favorite: int = Field(1, ge=0, le=1)
+
+
+class TagsIn(BaseModel):
+    id: int = Field(..., description="图片 id")
+    tags: str = Field("", max_length=2000, description="逗号分隔的标签")
+    # 非 remove 即增量加入 manual 人工标签（保留 ai/rule/legacy 其他来源）；前端历史值 set 同样按添加处理
+    mode: str = Field("add", description="add=增量加入人工标签，remove=移除指定标签")
+
+
+class DeleteIn(BaseModel):
+    ids: list[int] = Field(default_factory=list)
+
+    @field_validator("ids")
+    @classmethod
+    def _dedup_and_cap(cls, value):
+        value = list(dict.fromkeys(value))  # 去重保序
+        if len(value) > 200:
+            raise ValueError("每次最多删除 200 张图片")
+        return value
 
 
 # 默认始终使用随镜像发布的静态文件，避免 /data/static 中的旧副本长期覆盖新 UI。
@@ -665,6 +704,28 @@ async def api_random(
     # 302 模式：只跳第一张
     return RedirectResponse(url=items[0]["url"], status_code=302)
 
+
+@web_app.get("/api/wallpaper")
+async def api_wallpaper(request: Request = None):
+    """免鉴权随机壁纸（登录页/门户背景）。IP 低限流，防滥用。"""
+    ip = request.client.host if request and request.client else "unknown"
+    if _rate_limit(ip, 30, 60):
+        raise HTTPException(status_code=429, detail="请求过于频繁，请稍后再试。")
+    try:
+        dirs = sorted(d for d in LIBRARY_DIR.iterdir() if d.is_dir() and not d.name.startswith("."))
+    except OSError:
+        dirs = []
+    pool = []
+    for d in dirs:
+        for fn in _image_files(d):
+            pool.append((d.name, fn))
+    if not pool:
+        raise HTTPException(status_code=404, detail="图库中没有图片")
+    cat, fn = random.choice(pool)
+    base_url = str(request.base_url).rstrip("/") if request else ""
+    url = _signed_media_url(f"{base_url}/images/{quote(cat, safe='')}/{quote(fn, safe='')}")
+    return RedirectResponse(url=url, status_code=302)
+
 @web_app.get("/api/list")
 async def api_list(
     type: str = Query(""),
@@ -738,31 +799,34 @@ async def api_images(
             )
         except OSError:
             folders = []
-    all_images = []
+    # 先只收集目录项(listdir 开销小)，仅对当前页做 stat 与签名：
+    # 避免图库上万张时每翻一页都对全库 stat + 生成签名 URL。
+    all_paths = []
     for folder_name in folders:
-        folder = LIBRARY_DIR / folder_name
-        for filename in _image_files(folder):
-            file_path = folder / filename
-            try:
-                file_size = file_path.stat().st_size
-            except OSError:
-                file_size = 0
-            encoded_cat = quote(folder_name, safe="")
-            encoded_file = quote(filename, safe="")
-            file_id = f"{encoded_cat}/{encoded_file}"
-            url = _signed_media_url(f"{base_url}/images/{file_id}")
-            all_images.append({
-                "file_id": file_id,
-                "category": folder_name,
-                "filename": filename,
-                "url": url,
-                "thumbnail_url": url,
-                "size": file_size,
-            })
-    total = len(all_images)
+        for filename in _image_files(LIBRARY_DIR / folder_name):
+            all_paths.append((folder_name, filename))
+    total = len(all_paths)
     pages = max(1, (total + page_size - 1) // page_size) if total else 0
     start_pos = (page - 1) * page_size
-    page_items = all_images[start_pos:start_pos + page_size]
+    page_items = []
+    for folder_name, filename in all_paths[start_pos:start_pos + page_size]:
+        file_path = LIBRARY_DIR / folder_name / filename
+        try:
+            file_size = file_path.stat().st_size
+        except OSError:
+            file_size = 0
+        encoded_cat = quote(folder_name, safe="")
+        encoded_file = quote(filename, safe="")
+        file_id = f"{encoded_cat}/{encoded_file}"
+        url = _signed_media_url(f"{base_url}/images/{file_id}")
+        page_items.append({
+            "file_id": file_id,
+            "category": folder_name,
+            "filename": filename,
+            "url": url,
+            "thumbnail_url": url,
+            "size": file_size,
+        })
     return JSONResponse({
         "items": page_items,
         "page": page,
@@ -924,14 +988,11 @@ async def api_gallery(
 
 
 @web_app.post("/api/gallery/favorite")
-async def api_gallery_favorite(request: Request):
+async def api_gallery_favorite(payload: FavoriteIn, request: Request):
     """设置/取消收藏：{id, favorite}。需管理员登录。"""
     _check_write_auth(request)
-    body = await request.json()
-    img_id = body.get("id")
-    fav = body.get("favorite", 1)
-    if img_id is None:
-        raise HTTPException(status_code=400, detail="缺少 id")
+    img_id = payload.id
+    fav = payload.favorite
     conn = _db_conn_rw()
     try:
         from .db import Database
@@ -939,20 +1000,17 @@ async def api_gallery_favorite(request: Request):
         row = db.get_image(img_id)
         if row is None:
             raise HTTPException(status_code=404, detail="图片不存在")
-        db.set_favorite(img_id, 1 if fav else 0)
-        return JSONResponse({"code": 200, "data": {"id": img_id, "favorite": 1 if fav else 0}})
+        db.set_favorite(img_id, fav)
+        return JSONResponse({"code": 200, "data": {"id": img_id, "favorite": fav}})
     finally:
         conn.close()
 
 
 @web_app.post("/api/gallery/tags")
-async def api_gallery_tags(request: Request):
+async def api_gallery_tags(payload: TagsIn, request: Request):
     """设置图片标签：{id, tags}，tags 为逗号分隔字符串。需管理员登录。"""
     _check_write_auth(request)
-    body = await request.json()
-    img_id = body.get("id")
-    if img_id is None:
-        raise HTTPException(status_code=400, detail="缺少 id")
+    img_id = payload.id
     conn = _db_conn_rw()
     try:
         from .db import Database
@@ -960,27 +1018,22 @@ async def api_gallery_tags(request: Request):
         row = db.get_image(img_id)
         if row is None:
             raise HTTPException(status_code=404, detail="图片不存在")
-        mode = str(body.get("mode") or "set").strip().lower()
-        if mode == "remove":
-            merged = db.remove_tags(img_id, body.get("tags", ""))
+        if payload.mode.strip().lower() == "remove":
+            merged = db.remove_tags(img_id, payload.tags)
             return JSONResponse({"code": 200, "data": {"id": img_id, "tags": ",".join(merged)}})
-        db.set_tags(img_id, body.get("tags", ""))
-        return JSONResponse({"code": 200, "data": {"id": img_id, "tags": (body.get("tags", "") or "")}})
+        merged_tags = db.set_tags(img_id, payload.tags)
+        return JSONResponse({"code": 200, "data": {"id": img_id, "tags": ",".join(merged_tags or [])}})
     finally:
         conn.close()
 
 
 @web_app.post("/api/gallery/delete")
-async def api_gallery_delete(request: Request):
+async def api_gallery_delete(payload: DeleteIn, request: Request):
     """批量删除图片（移入回收站，7 天内可在管理端恢复）：{ids: [...]}。需管理员登录。"""
     _check_write_auth(request)
-    body = await request.json()
-    ids = [int(x) for x in (body.get("ids") or []) if str(x).isdigit()]
-    ids = list(dict.fromkeys(ids))
+    ids = payload.ids
     if not ids:
         raise HTTPException(status_code=400, detail="缺少 ids")
-    if len(ids) > 200:
-        raise HTTPException(status_code=400, detail='每次最多删除 200 张图片')
     result = await asyncio.to_thread(_recycle_gallery_images, ids)
     return JSONResponse({'code': 200, 'data': result})
 
@@ -1054,31 +1107,16 @@ async def api_gallery_meta(
     _check_auth(key, request)
     conn = _db_conn()
     try:
-        channels = conn.execute(
-            """
-            SELECT channel_key, channel_title, COUNT(*) AS cnt
-            FROM images
-            WHERE (?='' OR category=?)
-            GROUP BY channel_key, channel_title
-            ORDER BY cnt DESC
-            """,
-            (str(category), str(category)),
-        ).fetchall()
-        date_row = conn.execute(
-            """
-            SELECT MIN(COALESCE(message_date, created_at)) AS dmin,
-                   MAX(COALESCE(message_date, created_at)) AS dmax
-            FROM images
-            WHERE (?='' OR category=?)
-            """,
-            (str(category), str(category)),
-        ).fetchone()
+        from .db import Database
+        _meta_db = Database.from_conn(conn)
+        channels = _meta_db.gallery_meta_channels(category)
+        date_row = _meta_db.gallery_meta_date_range(category)
     finally:
         conn.close()
 
     return JSONResponse({
         "channels": [
-            {"key": r["channel_key"], "name": r["channel_title"] or r["channel_key"], "count": int(r["cnt"])}
+            {"key": r["key"], "name": r["title"] or r["key"], "count": int(r["count"])}
             for r in channels
         ],
         "date_min": date_row["dmin"][:10] if date_row and date_row["dmin"] else "",

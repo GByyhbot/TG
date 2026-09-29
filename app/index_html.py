@@ -17,7 +17,7 @@ INDEX_HTML = """<!doctype html>
 <style>
 :root{
   --bg:#0b0d12; --panel:rgba(24,27,36,0.8); --panel-solid:#181b24; --line:rgba(255,255,255,0.09);
-  --text:#f6f4ee; --muted:#9da3b2; --accent:#f1c453; --accent-strong:#c8920a;
+  --text:#f6f4ee; --muted:#9da3b2; --accent:#f1c453; --accent-strong:#ffd978;
   --success:#3ddc84; --danger:#ff5a5a; --radius:20px;
 }
 [data-theme="light"]{
@@ -30,11 +30,11 @@ INDEX_HTML = """<!doctype html>
 html{scroll-behavior:smooth}
 body{margin:0;min-height:100vh;color:var(--text);background:
   radial-gradient(circle at 12% 8%,rgba(91,74,40,0.28),transparent 30rem),
-  radial-gradient(circle at 90% 92%,rgba(45,78,148,0.22),transparent 32rem),var(--bg);
+  radial-gradient(circle at 90% 92%,rgba(212,160,23,0.10),transparent 32rem),var(--bg);
   font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif;display:flex;flex-direction:column}
 [data-theme="light"] body{background:
   linear-gradient(135deg,rgba(212,160,23,.06),transparent 26rem),
-  linear-gradient(225deg,rgba(10,143,91,.05),transparent 26rem),var(--bg)}
+  linear-gradient(225deg,rgba(212,160,23,.04),transparent 26rem),var(--bg)}
 .topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;justify-content:space-between;
   gap:16px;padding:14px max(22px,calc((100% - 860px)/2));border-bottom:1px solid var(--line);
   background:color-mix(in srgb,var(--bg) 82%,transparent);backdrop-filter:blur(16px)}
@@ -112,20 +112,65 @@ body{margin:0;min-height:100vh;color:var(--text);background:
   .card{padding:18px 18px}
   .card-icon{width:46px;height:46px}
 }
+
+/* ===== 2026-09-15 侧边栏布局（MP v3 风格） ===== */
+.app{display:flex;min-height:100vh;width:100%}
+.sidebar{position:sticky;top:0;height:100vh;width:232px;flex:none;display:flex;flex-direction:column;padding:20px 14px 16px;gap:20px;background:linear-gradient(180deg,#10131b,#131a28 70%,#0e1119);border-right:1px solid var(--line)}
+[data-theme="light"] .sidebar{background:linear-gradient(180deg,#f5f5f7,#eef0f4 70%,#e8eaef)}
+.side-brand{display:flex;align-items:center;gap:12px;padding:0 6px}
+.side-brand b{display:block;font-size:15px;color:var(--text)}
+.side-brand small{display:block;color:var(--muted);font-size:11px;margin-top:2px}
+.side-nav{display:flex;flex-direction:column;gap:2px;flex:1}
+.side-group{font-size:.7rem;color:var(--muted);letter-spacing:.08em;padding:12px 10px 5px;text-transform:uppercase}
+.side-link{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:10px;color:var(--muted);text-decoration:none;font-size:.88rem;font-weight:550;transition:background .12s,color .12s}
+.side-link:hover{background:rgba(255,255,255,.08);color:var(--text)}
+[data-theme="light"] .side-link:hover{background:rgba(0,0,0,.05);color:var(--text)}
+.side-foot{padding:0 6px}
+.side-foot .theme-toggle{width:100%;height:38px;font-size:.86rem;border-radius:10px}
+.content{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;padding:34px 24px 30px}
+.content .hero-title{margin-top:6px}
+.content .hero-title h1{font-size:1.5rem}
+.status-bar{width:min(860px,calc(100% - 0px))}
+@media(max-width:860px){
+  .app{flex-direction:column}
+  .sidebar{position:sticky;top:0;width:100%;height:auto;flex-direction:row;align-items:center;padding:10px 14px;gap:10px;border-right:0;border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:none}
+  .sidebar::-webkit-scrollbar{display:none}
+  .side-brand{flex:none;white-space:nowrap;min-width:max-content}
+  .side-brand b,.side-brand small{white-space:nowrap}
+  .side-nav{flex-direction:row;gap:6px;flex:none}
+  .side-group{display:none}
+  .side-link{padding:7px 11px;font-size:.8rem;white-space:nowrap;border:1px solid var(--line);border-radius:9px;background:rgba(255,255,255,.03)}
+  [data-theme="light"] .side-link{background:rgba(0,0,0,.02)}
+  .side-foot{flex:none}
+  .side-foot .theme-toggle{width:auto;padding:0 14px;white-space:nowrap}
+  .content{padding:22px 14px 24px}
+}
+
 </style>
 </head>
 <body>
-<header class="topbar">
-  <div class="brand">
-    <div class="brand-mark" aria-hidden="true">TG</div>
-    <div><b>TG 工具箱</b><small>图库采集 · 账号登录 · 运行管理</small></div>
-  </div>
-  <div class="top-actions">
+<div class="app">
+<aside class="sidebar">
+  <div class="side-brand"><div class="brand-mark" aria-hidden="true">TG</div><div><b>TG 工具箱</b><small>图库采集中心</small></div></div>
+  <nav class="side-nav" aria-label="主导航">
+    <div class="side-group">图库</div>
+    <a class="side-link" href="/gallery">🖼 图库画廊</a>
+    <a class="side-link" href="/gallery?fav=1">★ 我的收藏</a>
+    <a class="side-link" href="/gallery?untagged=1">🏷 未标注</a>
+    <div class="side-group">统计</div>
+    <a class="side-link" href="/admin/stats">📊 图库统计</a>
+    <div class="side-group">账号</div>
+    <a class="side-link" href="/tg/login">🔑 TG 账号登录</a>
+    <div class="side-group">管理</div>
+    <a class="side-link" href="/admin">⚙ 管理控制台</a>
+    <a class="side-link" href="/admin/ai-classify">🤖 AI 分类</a>
+    <a class="side-link" href="/admin/export">📦 数据导出</a>
+  </nav>
+  <div class="side-foot">
     <button id="themeToggle" class="theme-toggle" type="button" aria-label="切换主题" title="切换深浅主题"><span class="theme-icon">🌙</span></button>
   </div>
-</header>
-
-<main class="shell">
+</aside>
+<main class="content">
   <div class="hero-title">
     <h1>TG 图片采集中心</h1>
     <p>统一入口 — 浏览图库 · 登录采集账号 · 管理运行状态</p>
@@ -158,11 +203,11 @@ body{margin:0;min-height:100vh;color:var(--text);background:
       <span class="card-arrow">↗</span>
     </a>
   </div>
+  <div class="status-bar">
+    <p class="status-line" id="status-web">正在检测服务状态…</p>
+    <p class="status-line" id="status-session" style="display:none"></p>
+  </div>
 </main>
-
-<div class="status-bar">
-  <p class="status-line" id="status-web">正在检测服务状态…</p>
-  <p class="status-line" id="status-session" style="display:none"></p>
 </div>
 
 <script>

@@ -73,12 +73,41 @@ class JunkScanTests(unittest.TestCase):
         self.assertEqual(ocr.call_count,2)
         self.assertEqual(junk.SCAN_STATE['total'],2)
 
-    def test_ocr_failure_is_not_marked_success(self):
-        with patch.object(junk,'detect_text',side_effect=RuntimeError('engine failed')):
+    def test_engine_unavailable_aborts_without_marking(self):
+        # 引擎整体不可用(EngineUnavailable)：中止整轮，不标记任何图、不报完成，便于恢复后重试
+        with patch.object(junk,'detect_text',side_effect=junk.EngineUnavailable('no engine')):
             junk.scan_all_images(self.db,self.root,self.root)
         self.assertEqual(self.db.unscanned_count(),3)
-        self.assertIn('engine failed',junk.SCAN_STATE['error'])
+        self.assertTrue(junk.SCAN_STATE['error'])
         self.assertFalse(junk.SCAN_STATE['finished'])
+
+    def test_one_bad_image_does_not_abort_scan(self):
+        # 单张坏图/超时：标记并跳过，其余继续，全库不中断、无全局错误
+        calls = {'n': 0}
+        def detect(path, strict=False):
+            calls['n'] += 1
+            if calls['n'] == 1:
+                raise RuntimeError('bad image')
+            return (0, 0, [])
+        with patch.object(junk,'engine_ready',return_value=True), \
+             patch.object(junk,'detect_text',side_effect=detect):
+            scanned, found = junk.scan_all_images(self.db,self.root,self.root,full=True)
+        self.assertEqual(scanned, 3)
+        self.assertEqual(found, 0)
+        self.assertFalse(junk.SCAN_STATE['error'])
+        self.assertTrue(junk.SCAN_STATE['finished'])
+        self.assertEqual(self.db.unscanned_count(), 0)
+
+    def test_consecutive_failures_circuit_break(self):
+        # 引擎中途持续失效：连续 5 张异常即熔断，不空转整个图库
+        for number in (4,5,6):
+            self.db.insert_image('test','channel','test',number,None,f'{number}.jpg',str(number),None,1,1,1)
+            (self.root/f'{number}.jpg').write_bytes(b'x')
+        with patch.object(junk,'engine_ready',return_value=True), \
+             patch.object(junk,'detect_text',side_effect=RuntimeError('engine dying')):
+            junk.scan_all_images(self.db,self.root,self.root,full=True)
+        self.assertTrue(junk.SCAN_STATE['error'])
+        self.assertLess(junk.SCAN_STATE['scanned'], 6)
 
     def test_save_failure_cannot_mark_images_scanned(self):
         with patch.object(junk,'save_scan',return_value=False):

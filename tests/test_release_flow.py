@@ -25,6 +25,8 @@ if name=='curl':
  if os.environ.get('FAKE_FAILURE')=='smoke' and not (r/'failed').exists():
   (r/'failed').touch();sys.exit(22)
  sys.exit(0)
+if a[0]=='compose' and '--format' in a:
+ print(json.dumps({'services':{'tgcollector':{'mem_limit':536870912}}}));sys.exit(0)
 if a and a[0]=='run' and 'app.preflight' in a:
  for item in a:
   if item.endswith('/database-backup:/backup:rw'):

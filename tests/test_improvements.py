@@ -14,20 +14,46 @@ from app.migrations import migrate_review, REVIEW_SCHEMA
 from app import ai_jobs
 
 
+def _script(path, script):
+    """执行 SQL 脚本并确保连接关闭（Windows 下句柄必须释放）。"""
+    con = sqlite3.connect(path)
+    try:
+        con.executescript(script)
+    finally:
+        con.close()
+
+
+def _exec(path, sql, args=()):
+    """执行单条 SQL 并提交、关闭连接。"""
+    con = sqlite3.connect(path)
+    try:
+        con.execute(sql, args)
+        con.commit()
+    finally:
+        con.close()
+
+
+def _fetch(path, sql, args=()):
+    """查询并立即关闭连接。"""
+    con = sqlite3.connect(path)
+    try:
+        return con.execute(sql, args).fetchall()
+    finally:
+        con.close()
+
+
 class MigrationTests(unittest.TestCase):
     def test_nonempty_destination_merges_missing_rows_and_preserves_source(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             old, new = root / 'similar-review.db', root / 'collector.db'
             for file, number in [(old, 1), (new, 2)]:
-                with sqlite3.connect(file) as con:
-                    con.executescript(REVIEW_SCHEMA)
-                    con.execute("INSERT INTO trash VALUES (?,?,'active','trashed',10)", (number, str(number)))
+                _script(file, REVIEW_SCHEMA)
+                _exec(file, "INSERT INTO trash VALUES (?,?,'active','trashed',10)", (number, str(number)))
             self.assertEqual(migrate_review(new)['migrated'], 1)
             self.assertTrue(old.exists())
-            with sqlite3.connect(new) as con:
-                self.assertEqual(con.execute('SELECT count(*) FROM trash').fetchone()[0], 2)
-                con.execute("UPDATE trash SET state='restored' WHERE image_id=1")
+            self.assertEqual(_fetch(new, 'SELECT count(*) FROM trash')[0][0], 2)
+            _exec(new, "UPDATE trash SET state='restored' WHERE image_id=1")
             self.assertTrue(migrate_review(new)['skipped'])
 
     def test_conflict_rolls_back_partial_merge(self):
@@ -35,20 +61,78 @@ class MigrationTests(unittest.TestCase):
             root = Path(temp)
             old, new = root / 'similar-review.db', root / 'collector.db'
             for file in (old, new):
-                with sqlite3.connect(file) as con:
-                    con.executescript(REVIEW_SCHEMA)
-            with sqlite3.connect(old) as con:
-                con.executemany("INSERT INTO trash VALUES (?,?,'active','trashed',10)", [(1, 'a'), (2, 'b')])
-            with sqlite3.connect(new) as con:
-                con.execute("INSERT INTO trash VALUES (2,'b','active','restored',10)")
+                _script(file, REVIEW_SCHEMA)
+            for image_id, fp in [(1, 'a'), (2, 'b')]:
+                _exec(old, "INSERT INTO trash VALUES (?,?,'active','trashed',10)", (image_id, fp))
+            _exec(new, "INSERT INTO trash VALUES (2,'b','active','restored',10)")
             with self.assertRaisesRegex(RuntimeError, '冲突'):
                 migrate_review(new)
-            with sqlite3.connect(new) as con:
-                self.assertEqual(con.execute('SELECT image_id,state FROM trash').fetchall(), [(2, 'restored')])
-                self.assertEqual(con.execute('SELECT count(*) FROM schema_migrations').fetchone()[0], 0)
+            self.assertEqual(_fetch(new, 'SELECT image_id,state FROM trash'), [(2, 'restored')])
+            self.assertEqual(_fetch(new, 'SELECT count(*) FROM schema_migrations')[0][0], 0)
 
 
 class AIQueueTests(unittest.IsolatedAsyncioTestCase):
+    async def test_summary_separates_retry_wait_and_missing_and_paused(self):
+        version = ai_jobs.version_for(self.cfg)
+        self.db.prepare_ai_queue(version)
+        ai_jobs.record_result(self.db, 1, version, 'missing', error='missing file')
+        retry = self.db.conn.execute('SELECT retry_at FROM image_ai_results').fetchone()[0]
+        summary = ai_jobs.queue_summary(self.db, paused=True, now=retry-1)
+        self.assertEqual((summary['missing'],summary['retry_waiting'],summary['retry_due']), (1,1,0))
+        self.assertEqual(summary['next_retry'], retry)
+        self.assertTrue(summary['paused'])
+        self.assertEqual(summary['last_error'], 'missing file')
+        self.assertEqual(ai_jobs.queue_summary(self.db, now=retry+1)['retry_due'], 1)
+
+    async def test_summary_counts_mixed_states_and_splits_due_vs_waiting(self):
+        version = ai_jobs.version_for(self.cfg)
+        self.db.prepare_ai_queue(version)
+        for n in range(2, 6):
+            self.db.save_image_and_mark_processed(category='test', channel_key='c', channel_title='c',
+                message_id=n, message_date=None, file_path=f'{n}.jpg', sha256=f'h{n}', phash=None, dhash=None,
+                width=100, height=100, size_bytes=100, tags='', tag_sources={})
+            (self.root / f'{n}.jpg').write_bytes(b'x')
+        self.db.prepare_ai_queue(version)
+        ai_jobs.record_result(self.db, 1, version, 'succeeded', tags=['t'])
+        ai_jobs.record_result(self.db, 2, version, 'no_hit')
+        ai_jobs.record_result(self.db, 3, version, 'failed', error='clip error')
+        ai_jobs.record_result(self.db, 4, version, 'missing', error='file gone')
+        ai_jobs.record_result(self.db, 5, version, 'failed', error='oom')
+        now = time.time()
+        future, past = now + 600, now - 60
+        with self.db.conn:
+            self.db.conn.execute('UPDATE image_ai_results SET retry_at=? WHERE image_id=3', (future,))
+            self.db.conn.execute('UPDATE image_ai_results SET retry_at=? WHERE image_id=4', (past,))
+            self.db.conn.execute('UPDATE image_ai_results SET retry_at=? WHERE image_id=5', (past,))
+        summary = ai_jobs.queue_summary(self.db, now=now)
+        self.assertEqual((summary['pending'], summary['succeeded'], summary['no_hit']), (0, 1, 1))
+        self.assertEqual((summary['failed'], summary['missing']), (2, 1))
+        self.assertEqual((summary['retry_due'], summary['retry_waiting']), (2, 1))
+        self.assertEqual(summary['next_retry'], future)
+
+    async def test_resource_wait_can_pause_without_classifying(self):
+        stopped = []
+        async def wait(): stopped.append(True)
+        with patch.object(ai_jobs.ai, 'local_classify') as classify:
+            result = await ai_jobs.classify_pending(self.db,self.root,self.cfg,asyncio.Lock(),
+                lambda:bool(stopped),wait_ready=wait)
+        self.assertEqual(result['state'], 'paused')
+        classify.assert_not_called()
+        self.assertEqual(self.db.unclassified_count(), 1)
+
+    async def test_cancel_during_inference_does_not_commit_stale_labels(self):
+        stopped = []
+        def infer(*args, **kwargs):
+            stopped.append(True)
+            return ['test']
+        with patch.object(ai_jobs.ai, 'local_classify', side_effect=infer):
+            result = await ai_jobs.classify_pending(
+                self.db, self.root, self.cfg, asyncio.Lock(), lambda: bool(stopped))
+        self.assertEqual(result['state'], 'paused')
+        self.assertEqual(self.db.get_image_full(1)['tags'], 'manual')
+        self.assertEqual(self.db.unclassified_count(), 1)
+        self.assertEqual(len(ai_jobs.pending_rows(self.db, ai_jobs.version_for(self.cfg))), 1)
+
     async def asyncSetUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)

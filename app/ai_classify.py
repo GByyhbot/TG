@@ -252,15 +252,35 @@ def _normalize_tags(tags, allowed=None):
     return out
 
 _CLIP = {"sess": None, "labels": None, "names": None, "spans": None, "negative": "", "failed": False, "signature": None}
-_CLIP_LOCK = threading.RLock()
+from . import model_runtime
+_CLIP_LOCK = model_runtime.LOCK
+_CLIP_LAST_USED = 0.0
 
 
 def _serialized_clip(function):
     @wraps(function)
     def call(*args, **kwargs):
+        global _CLIP_LAST_USED
         with _CLIP_LOCK:
-            return function(*args, **kwargs)
+            model_runtime.select('clip')
+            try:
+                return function(*args, **kwargs)
+            finally:
+                _CLIP_LAST_USED = time.monotonic()
     return call
+
+
+def release_idle_model(idle_seconds=300):
+    """Release unused model references without waiting for an active inference."""
+    if not _CLIP_LOCK.acquire(blocking=False):
+        return False
+    try:
+        if _CLIP['sess'] is None or time.monotonic() - _CLIP_LAST_USED < idle_seconds:
+            return False
+        _CLIP.update(sess=None, labels=None, names=None, spans=None, negative='', failed=False)
+        return True
+    finally:
+        _CLIP_LOCK.release()
 
 
 def _preprocess_image(path):
@@ -375,17 +395,8 @@ def _create_onnx_session(path, device="auto"):
     options.enable_cpu_mem_arena = False
     options.enable_mem_pattern = False
     options.add_session_config_entry("session.intra_op.allow_spinning", "0")
-    if device != "cpu":
-        # auto/gpu：优先 Intel 核显（AzureExecutionProvider 走 OpenVINO GPU），失败自动回退 CPU
-        try:
-            return ort.InferenceSession(
-                path, sess_options=options,
-                providers=[("AzureExecutionProvider", {"device_type": "GPU"}), "CPUExecutionProvider"],
-            )
-        except Exception as exc:
-            log.warning("CLIP 尝试 GPU（AzureExecutionProvider）失败，回退 CPU：%s", exc)
-    # 容器 cpus=3：intra_op 用 3 线程（CPU 单 batch forward 对线程数敏感）
-    options.intra_op_num_threads = 3
+    # 保留 device 参数兼容旧配置；当前部署仅支持 CPU。
+    options.add_session_config_entry("session.inter_op.allow_spinning", "0")
     return ort.InferenceSession(path, sess_options=options, providers=["CPUExecutionProvider"])
 
 
@@ -525,7 +536,7 @@ def _clip_load(cfg):
         _CLIP["spans"] = list(spans)
         _CLIP["negative"] = negative
         log.info("CLIP 本地模型已加载：%s（%d 标签 / %d 条描述，device=%s）",
-                 mp, len(names), total, str(m.get("device") or "auto"))
+                 mp, len(names), total, "cpu")
         return sess
     except Exception as e:
         _CLIP["failed"] = True
@@ -572,6 +583,7 @@ def _apply_nude_boost(label_scores, names, cfg, path):
             label_scores[i] = max(float(label_scores[i]), float(boost[name]))
 
 
+@_serialized_clip
 def clip_analyze(path, cfg):
     """运行一次 CLIP，并返回标签、完整分数、延迟、低置信度和错误状态。
 
@@ -658,6 +670,7 @@ def clip_analyze(path, cfg):
                 "uncertain": False, "error": str(exc)}
 
 
+@_serialized_clip
 def clip_analyze_batch(paths, cfg, batch_size=8):
     """批量 CLIP 推理：一次 forward 多张图（含局部裁剪时每张多个 crop 一并 forward），
     返回 {index: 与 clip_analyze 同构的结果}。
@@ -810,6 +823,8 @@ def rebuild_label_embeddings(cfg):
         # 先卸载视觉模型会话并回收内存：1GiB 容器内若视觉（345MB）与
         # 文本编码器（408MB）同时常驻有 OOM 风险；分类下次调用时会自动重载。
         _CLIP.update(sess=None, labels=None, names=None, spans=None, negative="", failed=False)
+        from .nude_detect import release_model
+        release_model()
         import gc
         gc.collect()
 

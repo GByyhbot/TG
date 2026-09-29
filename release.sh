@@ -45,16 +45,21 @@ if [ -n "$ROLLBACK" ]; then
 fi
 # Back up the RUNNING image before building, not the latest tag after building.
 OLD_IMAGE=$(docker inspect -f '{{.Image}}' tgcollector)
+MEMORY=$(compose config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["tgcollector"].get("mem_limit") or 536870912)')
 docker tag "$OLD_IMAGE" "tg-tgcollector:prev-$TS"
 docker build --label "tg.release=$TS" -t "$CANDIDATE" "$STAGE"
 # Candidate environment, no live credentials, data or Telegram sessions.
-docker run --rm --network none --read-only --tmpfs /tmp \
+docker run --rm --network none --read-only --memory "$MEMORY" --memory-swap "$MEMORY" --cpus 2 --tmpfs /tmp:size=64m \
   -e TG_DATA_DIR=/tmp/tg-test -e TG_CONFIG=/tmp/no-config.yaml \
   -v "$STAGE/tests:/app/tests:ro" -v "$STAGE/release.py:/app/release.py:ro" -v "$STAGE/release.sh:/app/release.sh:ro" "$CANDIDATE" python -m unittest discover -s tests -q
 # Validate the real config read-only with the new image before changing the service.
 docker run --rm --network none --read-only --tmpfs /tmp \
   -v "$PROJECT_DIR/config.yaml:/tmp/config.yaml:ro" "$CANDIDATE" \
   python -c 'import yaml; c=yaml.safe_load(open("/tmp/config.yaml")); assert isinstance(c,dict) and c'
+# Real models, read-only config/model mounts, no sessions or application database.
+docker run --rm --network none --read-only --memory "$MEMORY" --memory-swap "$MEMORY" --cpus 2 --tmpfs /tmp:size=64m \
+  -v "$PROJECT_DIR/config.yaml:/tmp/config.yaml:ro" -v "$PROJECT_DIR/data/model:/data/model:ro" \
+  "$CANDIDATE" python -m app.model_check
 # Online backups are durable; migrations execute only on disposable copies.
 mkdir -p "$STAGE/database-backup"
 docker run --rm --network none --read-only --tmpfs /tmp \
@@ -90,6 +95,7 @@ fi
 printf '%s\n' "$CANDIDATE" > "$STAGE/deployed-image.txt"
 trap - ERR
 echo "Release complete: $CANDIDATE; rollback: tg-tgcollector:prev-$TS"
+python3 "$STAGE/app/release_images.py" --apply || echo 'Image retention failed; inspect old tags manually' >&2
 if [ "$STAGE" != "$PROJECT_DIR" ]; then
   cd "$PROJECT_DIR"
   rm -rf -- "$STAGE"

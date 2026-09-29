@@ -1,96 +1,140 @@
 # 运维与配置手册
 
-本文只记录当前版本的配置、日常操作和验证边界。系统模块及数据流见[架构说明](ARCHITECTURE.md)。
+核对日期：2026-09-29。项目入口见 [README](../README.md)，实现逻辑见[架构说明](ARCHITECTURE.md)。服务器命令默认在 `/vol1/1000/TG` 执行；`release.py` 在本地项目目录执行。
 
 ## 配置边界
 
-- `.env`：Telegram API、端口及登录代理等部署环境变量。
-- `.env.admin`：管理账号及 Redis 连接，仅保存在部署主机。
-- `config.yaml`：频道、过滤、AI、通知和维护参数，管理后台保存或外部原子替换后热更新；无效修改会被拒绝并继续使用上一份有效配置。
-- `config.example.yaml`、`.env.example`、`.env.admin.example`：可提交的安全模板。
+| 文件 | 用途 | 更新方式 |
+| --- | --- | --- |
+| `.env` | Telegram API、宿主端口及 Compose 变量 | 修改后重建容器 |
+| `.env.admin` | 管理凭据及其他容器环境变量 | 修改后重建容器 |
+| `config.yaml` | 频道、过滤、分类、通知和维护配置 | 管理后台保存或配置监听热更新 |
+| `docker-compose.yml` | 资源限制、挂载、网络和端口 | 校验后重建容器 |
+| `.env.deploy` | 本地发布 SSH 参数 | 仅由本地发布工具读取，不上传 |
 
-实际配置、密码、Telegram Session、数据库、图库和模型文件均不进入 Git。发布包也不会覆盖服务器的 `config.yaml`、`.env`、`.env.admin` 或 `docker-compose.yml`。
+模板为 `.env.example`、`.env.admin.example`、`config.example.yaml`。不要用模板覆盖已有安装。`config.yaml` 外部修改约每 10 秒检查一次；无效配置不会替换采集器当前运行快照。模板中的 `admin.port` 是旧配置遗留，当前管理台与 Web API 共用端口，不需要额外开放管理端口。
+
+发布不会覆盖 `.env`、`.env.admin`、`config.yaml` 或 Compose；文档也不随发布包同步。部署配置或文档变更需单独同步并核对，不能仅运行发布命令就认为已生效。
 
 ## 频道与采集
 
-在管理后台修改分类和频道来源，或从模板创建配置：
+管理后台设置分类名称、存储目录、启停和频道来源。每个分类的 `download` 可覆盖全局宽高、大小、像素数、感知哈希距离和历史补采量。`category` 对应图库目录；更改配置不是迁移已有图片。
+
+保存有效配置后刷新运行参数；频道变化会重新解析并触发补采。历史游标用于补齐消息，失败记录可重试；重试查询限定于当前启用且成功解析的来源。采集完成不等待 AI。
+
+代理地址以实际 `config.yaml` 为准，不把某台服务器的地址作为所有安装的默认值。`download.limit` 的分钟、小时、日限额设为 `0` 表示关闭对应限制；其他尺寸和像素过滤仍生效。
+
+## AI 分类与持久队列
+
+自动分类主链路是关键词规则与可选 Chinese-CLIP；NudeNet 可为 CLIP 标签提供检测分数。OCR 属于独立的文字广告检测，不是每条 AI 队列记录的必经步骤。
+
+配置层级如下（参数都在 `ai_classify` 内）：
+
+| 路径 | 用途 |
+| --- | --- |
+| `enabled` | 分类总开关；后台启停状态也需允许运行 |
+| `labels`、`keywords` | 标签提示词和关键词规则 |
+| `model.enabled` | 是否启用本地 CLIP |
+| `model.model_path`、`model.labels_emb` | 视觉模型和标签向量路径 |
+| `model.threshold`、`model.strict_thresholds` | 默认及逐标签阈值 |
+| `model.crop_fusion` | 整图与局部裁剪融合 |
+| `model.auto_tag_high_confidence_only`、`model.high_conf_margin` | 自动标签的置信要求 |
+| `model.exclusive_groups`、`model.max_tags_per_image` | 互斥标签与标签数上限 |
+| `model.negative_prompt`、`model.negative_scale` | 可选负面提示及扣分系数 |
+| `nudenet` | 检测模型、开关、置信阈值与标签映射 |
+
+同一标签的多条提示词用 `|` 分隔。修改标签或提示词后重建标签向量；向量行数为全部提示词数，启用负面提示时还包含额外一行。不要把模型文件和标签向量独立替换成不匹配的版本。阈值调整优先使用后台验证集评估。
+
+队列保存在 `collector.db` 的 `image_ai_results`，不是需要单独部署的消息服务，也不依赖 Redis。它负责：
+
+- 新图片分类、成功和无命中记录，避免同版本重复推理。
+- 失败或原图缺失重试，等待时间从 60 秒递增，上限 3600 秒。
+- 配置或模型版本变化后重新入队，并保留人工与规则标签。
+
+调度器每 30 秒检查一次。连续推理失败 5 次会结束本轮，保留到期重试。配置变化会停止旧配置任务，结果提交前再次检查。普通“暂停”保留队列；“重置分类”会重新建立分类状态，应区分使用。
+
+## 资源限制与模型
+
+当前 Compose 使用 `mem_limit: 512m`、`cpus: 3`、只读根文件系统和 64 MiB `/tmp`。物理内存限制不等于 RAM 加 swap 的总限制：当前服务器 `MemorySwap` 为 1073741824 字节，额外允许 512 MiB swap。若需禁止 swap，需显式设置 `memswap_limit: 512m` 并重新验证，本项目当前未设置该项。
+
+CLIP 使用 2 个计算线程，禁用线程空转及内存 arena；闲置 300 秒后释放会话和标签向量引用，下次使用重新加载。OCR 使用 2 个计算线程、1 个推理流，只允许一个未完成任务。缩略图默认 2 个工作线程，每批最多提交工作线程数两倍的任务，路径锁使用结束后回收。`THUMB_WORKERS` 是容器环境变量；仅写入未被 Compose 传入的 `.env` 项不会生效。
 
 ```bash
-cp config.example.yaml config.yaml
+# 查看实际生效额度、健康、OOM 与重启次数
+docker inspect -f 'memory={{.HostConfig.Memory}} memory_swap={{.HostConfig.MemorySwap}} health={{.State.Health.Status}} oom={{.State.OOMKilled}} restarts={{.RestartCount}}' tgcollector
+docker stats --no-stream tgcollector
+
+# 修改 Compose 后，使设置生效
+docker compose config -q
+docker compose up -d --no-build --force-recreate tgcollector
 ```
 
-每个分类可独立设置最小宽高、文件大小、最大像素数、pHash、相似距离及历史补采量；留空时继承全局 `download` 设置。保存配置后系统会备份旧版本、重新解析频道并为新来源补采。
+历史验证：512 MiB、禁用 swap 的隔离容器中真实 CLIP 单张推理成功；另一次 1 GiB 隔离测试中 CLIP 释放前后 RSS 约为 380.1 → 51.6 MiB。这些是特定测试条件的结果，不是生产峰值保证。生产同时缓存模型、解码大图或重建向量时仍需观察内存与 swap。
 
-失败消息会自动重试。重试查询只包含当前启用且成功解析的频道，已删除频道的历史错误不会占用补采名额。
+GPU 当前停用。原始 CLIP、FP16 单流方案和微型 ReLU 模型均在当前宿主驱动/容器组合中报 GPU 编译错误，不能简单归因为模型过大。未挂载 `/dev/dri` 或宿主 OpenCL 库；保留 OpenVINO 是为了 OCR CPU 推理。
 
-## AI 分类
+## 图库检测与删除
 
-当前分类链路由关键词规则、Chinese-CLIP、NudeNet 和 OCR 组成。新图片先完成文件与数据库入库，再进入持久 AI 队列，因此模型异常不会阻塞 Telegram 采集。
+`/admin/junk` 集中提供相似图、文字广告检测和磁盘清理；`/admin/similar` 提供候选审核和回收站操作。
 
-主要配置位于 `ai_classify`：
-
-- `enabled`：AI 总开关。
-- `labels`：标签及提示词；同一标签的多条提示词使用 `|` 分隔。
-- `strict_thresholds`：逐标签阈值。
-- `crop_fusion`：融合整图及局部裁剪结果。
-- `auto_tag_high_confidence_only`、`high_conf_margin`：只自动写入高置信标签。
-- `exclusive_groups`：互斥标签组。
-- `nudenet`：部位检测开关与阈值。
-
-修改标签或提示词后，应在管理后台重建标签向量。向量行数必须等于所有标签提示词的总数。阈值调整应先使用验证集评估，临界、歧义或未识别图片保留给人工标注。
-
-## 图库检测
-
-管理后台的“图库检测”页面集中提供三类任务：
-
-1. **相似图检测**：生成候选组，人工决定保留、回收或跳过。
-2. **文字广告检测**：使用 OCR 标记疑似广告图，确认后移入回收站。
-3. **磁盘自动清理**：按保存的容量、水位和保留条件执行清理。
-
-普通审核删除会进入 7 天回收站，可在管理后台恢复。磁盘自动清理用于直接释放空间，不保证可以恢复。执行全库扫描或批量删除前应先确认数据库备份有效。
-
-## 常用命令
-
-```bash
-# 构建并启动
-docker compose up -d --build
-
-# 首次 Telegram 授权
-docker compose run --rm tgcollector python -m app.auth
-
-# 查看日志
-docker logs -f tgcollector
-
-# 查看健康状态
-curl http://127.0.0.1:58231/healthz
-
-# 停止
-docker compose down
-```
-
-统一门户位于 `/`，管理后台位于 `/admin`，图库位于 `/gallery`。完整状态接口 `/api/status` 需要管理会话；`/healthz` 只返回非敏感健康状态。
+- 相似图与文字广告候选需要人工审核；不要把低置信候选当成确定重复或垃圾。
+- 普通审核回收保留 7 天恢复窗口；原图与审核状态需一起保留。
+- 磁盘自动清理用于释放空间，直接清理不保证可恢复。
+- OCR 超时会中止扫描，不将该图片标记为已完成；底层推理实际结束前拒绝新推理。持续卡住时查看日志并重启服务后重试。
 
 ## 数据与备份
 
-- 主数据库：`data/collector.db`
-- 数据库备份：`data/db-backups/`
-- 配置备份：`data/config-backups/`
-- Telegram Session：`data/sessions/`
-- 临时下载：`data/tmp/`
-- 容器图库：`/data/library`
+| 位置 | 内容 |
+| --- | --- |
+| `data/collector.db` | 主数据库，运行时使用 WAL |
+| `data/db-backups/` | SQLite 在线备份 |
+| `data/config-backups/` | 配置保存前备份 |
+| `data/sessions/` | Telegram 登录会话 |
+| `data/model/` | 模型和标签向量 |
+| `data/thumbs/`、`data/tmp/` | 缩略图、下载临时文件 |
+| `data/recycle-bin/` | 可恢复原图 |
+| `/vol2/1000/TG图库/` | 原图库，独立于项目目录 |
 
-每日维护会执行 SQLite `quick_check`、WAL checkpoint、查询优化、在线备份及索引一致性检查。数据库有记录但文件已丢失的普通频道图片会重新进入补采；历史孤儿索引会直接清理，不进入 Telegram 重试。
+默认维护间隔 86400 秒，执行完整性检查、checkpoint、优化和在线备份，备份保留数由 `maintenance.backup_keep` 控制，模板为 7。配置备份与数据库备份不能替代原图、模型和会话备份。
+
+恢复数据库前停止容器，保留当前数据库及 WAL/SHM 文件，再选择经过完整性检查的在线备份恢复。不要运行中只复制 `collector.db` 当作一致性备份；不要让旧 WAL 与恢复后的数据库混用。数据库恢复不会自动回滚原图删除或配置变化。
 
 ## 发布与回滚
 
-使用本地 `release.py` 发布。流程会上传受控清单、构建隔离候选镜像、执行完整测试、校验实际配置、在数据库副本上预检迁移、备份运行镜像、切换并执行健康及页面冒烟检查。任何切换后失败都会恢复上一镜像。
+在本地准备 Python、Paramiko 及已有 SSH 发布配置。`release.py` 读取被忽略的 `.env.deploy`，使用 `TG_DEPLOY_HOST`、`TG_DEPLOY_USER`、`TG_DEPLOY_PASSWORD`、`TG_DEPLOY_ROOT`；不要把密码写入命令行或文档。
 
-当前验证基线：生产 Python 3.12 候选镜像共 126 项测试通过。减少的 5 项仅覆盖已删除的旧独立管理 HTTP 服务，FastAPI 管理端、登录、鉴权、健康检查和操作接口仍保留回归及发布冒烟测试。运行配置包含 9 个分类、23 个频道来源、11 个 AI 标签和 33 条提示词；标签向量为 33×512。
+```bash
+python -m unittest discover -s tests -q
+python release.py
 
-## 维护原则
+# 恢复最近保留的回滚镜像
+python release.py --rollback
 
-- 不在源码、文档或提交中写入密码和令牌。
-- 不用发布包覆盖服务器运行配置。
-- 不直接编辑数据库表，优先使用管理后台或正式迁移函数。
-- 不把测试源码、测试日志和发布暂存目录留在生产容器。
-- 功能变化后更新 README、架构或本手册中的对应一处，避免重复记录流水账。
+# 或指定已存在的镜像标签
+python release.py --rollback tg-tgcollector:prev-实际时间戳
+```
+
+发布上传 `app/`、测试与构建脚本，构建候选镜像后运行完整测试、配置解析及数据库副本迁移预检，然后备份当前镜像、切换服务、检查健康与页面。切换后验证失败会尝试恢复原镜像；数据库与原图不会随镜像回滚恢复。以命令退出状态和最终健康结果为准。
+
+验收成功后同步服务器源码并删除本次发布暂存目录。脚本会生成带时间戳的发布和回滚镜像，**不自动保证只保留两个镜像**；清理旧镜像前先确认正在运行的镜像及需要保留的回滚版本。失败暂存目录可能保留用于排障。
+
+最近完整候选镜像验收：2026-09-28，Python 3.12，180 项测试通过；本地 Python 环境曾有 3 项跳过，生产候选测试无跳过。单独修改文档不需要重建生产镜像。
+
+## 常见排障
+
+| 现象 | 优先检查 |
+| --- | --- |
+| 页面能打开但不采集 | Telegram 授权、代理、频道启停/解析、限额及最近错误 |
+| AI 队列不动 | 总开关、后台暂停状态、模型和向量是否匹配、重试时间 |
+| AI 设置显示旧内容 | 后台保存是否成功、实际配置挂载、运行快照是否热更新 |
+| OCR 停止或繁忙 | 超时任务是否仍运行、错误日志；不要反复提交全库任务 |
+| 内存接近上限/重启 | `docker stats`、OOM 标记、模型组合、大图尺寸和 swap |
+| 删除后图片再次出现 | 删除哈希记录、还原行为、是否恢复过旧数据库 |
+| 发布后配置没变化 | 发布刻意保留服务器 Compose 和业务配置，需单独同步 |
+
+```bash
+docker logs --tail 200 tgcollector
+curl -fsS http://127.0.0.1:58231/healthz
+```
+
+健康接口正常只表示检查项通过，不证明 Telegram 所有频道和每个 AI 模型都可用。分享日志前去除凭据、会话和私人内容。

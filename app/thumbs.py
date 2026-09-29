@@ -11,6 +11,7 @@ import logging
 import os
 import threading
 import tempfile
+import weakref
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -21,7 +22,7 @@ THUMB_MAX_EDGE = 480
 THUMB_QUALITY = 78
 
 # 按目标路径细粒度锁：不同路径可并行生成，同路径串行避免重复劳动
-_gen_locks = {}
+_gen_locks = weakref.WeakValueDictionary()
 _gen_locks_guard = threading.Lock()
 
 
@@ -151,8 +152,11 @@ def scan_for_thumbnails(library_root, thumb_root, max_edge=THUMB_MAX_EDGE, progr
     rels = [f.relative_to(lib).as_posix() for f in files]
     if workers > 1:
         with ThreadPoolExecutor(max_workers=workers) as ex:
-            for r in ex.map(lambda rel: _scan_worker(lib, thumbs, rel, max_edge, repair), rels):
-                on_result(r)
+            # Python 3.12 map eagerly submits its input; bound queued futures.
+            for offset in range(0, len(rels), workers * 2):
+                for r in ex.map(lambda rel: _scan_worker(lib, thumbs, rel, max_edge, repair),
+                                rels[offset:offset + workers * 2]):
+                    on_result(r)
     else:
         for rel in rels:
             on_result(_scan_worker(lib, thumbs, rel, max_edge, repair))

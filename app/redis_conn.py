@@ -6,6 +6,7 @@
 """
 import os
 import threading
+import time
 from datetime import datetime
 
 _REDIS_URL = os.getenv(
@@ -14,27 +15,42 @@ _REDIS_URL = os.getenv(
 )
 
 _client = None
+_last_failed = 0.0
 _lock = threading.Lock()
+_FAIL_COOLDOWN = 30.0
+
+
+def _handle_failure():
+    """连接或命令失败：丢弃客户端并进入冷却，避免每次调用都阻塞到超时。"""
+    global _client, _last_failed
+    with _lock:
+        _client = None
+        _last_failed = time.monotonic()
 
 
 def get_redis():
-    global _client
+    global _client, _last_failed
     if _client is not None:
         return _client
     with _lock:
         if _client is not None:
             return _client
+        if _last_failed and (time.monotonic() - _last_failed) < _FAIL_COOLDOWN:
+            return None
         try:
             import redis as _redis
-            _client = _redis.Redis.from_url(
+            client = _redis.Redis.from_url(
                 _REDIS_URL,
                 socket_connect_timeout=2,
                 socket_timeout=2,
                 decode_responses=True,
             )
-            _client.ping()
+            client.ping()
+            _client = client
+            _last_failed = 0.0
         except Exception:
             _client = None
+            _last_failed = time.monotonic()
         return _client
 
 
@@ -57,7 +73,7 @@ def incr_daily_download(delta=1):
             r.expire(key, 172800)
             return int(v)
         except Exception:
-            pass
+            _handle_failure()
     # 内存降级
     _mark_degraded()
     return _memory_incr(day, delta)
@@ -100,7 +116,7 @@ def today_download_count():
             v = r.get(f"tg:dl:{day}")
             return int(v or 0)
         except Exception:
-            pass
+            _handle_failure()
     _mark_degraded()
     with _memory_lock:
         return int(_memory_counts.get(day, 0))

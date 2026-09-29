@@ -204,3 +204,28 @@ class DatabaseTests(unittest.TestCase):
         ).fetchall()
         self.assertEqual([(row['tag'], row['source']) for row in sources],
                          [('旧标签', 'legacy'), ('精选', 'legacy')])
+
+    def test_manual_add_does_not_erase_ai_or_rule_tags(self):
+        self.db.insert_image('category', 'channel', 'title', 1, None,
+                             'one.jpg', 'sha-one', None, 1, 1, 1)
+        image_id = self.db.conn.execute('SELECT id FROM images').fetchone()['id']
+        self.db.set_tags(image_id, '黑丝', source='ai')
+        self.db.set_tags(image_id, '精选', source='rule')
+        merged = self.db.set_tags(image_id, '人工', source='manual')
+        self.assertEqual(set(merged), {'黑丝', '精选', '人工'})
+        self.assertEqual(set(self.db.get_image_full(image_id)['tags'].split(',')),
+                         {'黑丝', '精选', '人工'})
+        # 再次手动设置只替换 manual 来源，不影响 ai/rule
+        self.db.set_tags(image_id, '人工2', source='manual')
+        self.assertEqual(set(self.db.get_image_full(image_id)['tags'].split(',')),
+                         {'黑丝', '精选', '人工2'})
+
+    def test_manual_first_write_backfills_cached_tags_as_legacy(self):
+        # 老图 tags 缓存有标签、来源表为空：manual 首次写入应把缓存兜底为 legacy 而非抹掉
+        self.db.insert_image('category', 'channel', 'title', 2, None,
+                             'two.jpg', 'sha-two', None, 1, 1, 1)
+        image_id = self.db.conn.execute("SELECT id FROM images WHERE file_path='two.jpg'").fetchone()['id']
+        self.db.conn.execute("UPDATE images SET tags='历史标签' WHERE id=?", (image_id,))
+        self.db.conn.commit()
+        merged = self.db.set_tags(image_id, '新标签', source='manual')
+        self.assertEqual(set(merged), {'历史标签', '新标签'})

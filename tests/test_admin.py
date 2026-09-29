@@ -15,6 +15,24 @@ except ImportError:
 
 
 class AdminFormTests(unittest.TestCase):
+    def test_ai_queue_escapes_error_and_shows_pause_and_retry(self):
+        from app.admin import render_ai_queue
+        page = render_ai_queue({'paused': True, 'pending':3, 'missing':2,
+                                'retry_waiting':2, 'last_error':'<script>alert(1)</script>'})
+        self.assertIn('已暂停', page)
+        self.assertIn('待处理 3', page)
+        self.assertIn('原图缺失 2', page)
+        self.assertNotIn('<script>', page)
+        self.assertIn('&lt;script&gt;', page)
+
+    def test_stats_navigation_is_rendered(self):
+        from app.admin import render_stats_page
+        page = render_stats_page('token')
+        self.assertNotIn('{render_navigation', page)
+        self.assertIn('href="/admin/stats" aria-current="page"', page)
+        self.assertEqual(page.count('aria-current="page"'), 1)
+        self.assertIn("fetch('/api/stats/analytics?days='", page)
+
     def test_parses_enabled_category_and_deduplicates_sources(self):
         channels = parse_channel_form(
             {

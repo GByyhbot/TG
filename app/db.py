@@ -257,6 +257,7 @@ class Database:
             END;
         """)
         self._backfill_tag_sources()
+        self.ensure_junk_review()
 
 
     def _backfill_tag_sources(self):
@@ -489,23 +490,62 @@ class Database:
                     yield row['dhash']
 
     def hashes_match(self, phash, dhash, phash_threshold, dhash_threshold):
-        """Both hashes must match the SAME stored image, including tombstones."""
+        """Both hashes must match the SAME stored image, including tombstones.
+
+        入库实时去重：两个阈值都 <=7 时按 dHash 的 8 个 8-bit band 在 SQL 层召回
+        候选（鸽巢原理：dHash 距离 <=7 时必有一个 band 完全相同，不会漏判），
+        再对少量候选做 pHash/dHash 双哈希确认，避免每张新图全表 Python 逐行比对；
+        任一阈值 >7 时 band 召回可能漏，回退全表扫描（宽松策略优先召回）。
+        """
         from .phash import hamming_distance
-        if not phash or not dhash:
+        phash = str(phash or '').strip().lower()
+        dhash = str(dhash or '').strip().lower()
+        if len(phash) != 16 or len(dhash) != 16:
             return False
-        cursor = self.conn.execute(
-            "SELECT phash,dhash FROM images UNION ALL SELECT phash,dhash FROM deleted_hashes"
-        )
         try:
-            for row in cursor:
+            int(phash, 16)
+            int(dhash, 16)
+        except ValueError:
+            return False
+        pt = max(0, int(phash_threshold))
+        dt = max(0, int(dhash_threshold))
+
+        def _hit(rows):
+            for row in rows:
+                rp, rd = row['phash'], row['dhash']
+                if not rp or not rd:
+                    continue
                 try:
-                    if (row['phash'] and row['dhash']
-                            and hamming_distance(phash, row['phash']) <= phash_threshold
-                            and hamming_distance(dhash, row['dhash']) <= dhash_threshold):
+                    if (hamming_distance(phash, rp) <= pt
+                            and hamming_distance(dhash, rd) <= dt):
                         return True
                 except (ValueError, TypeError):
                     continue
             return False
+
+        if pt <= 7 and dt <= 7:
+            bands = [dhash[i:i + 2] for i in range(0, 16, 2)]
+            clauses = ' OR '.join(
+                'substr(dhash, %d, 2)=?' % pos for pos in range(1, 16, 2))
+            sql = (
+                'SELECT phash, dhash FROM images '
+                'WHERE dhash IS NOT NULL AND dhash != \'\' AND (' + clauses + ') '
+                'UNION ALL '
+                'SELECT phash, dhash FROM deleted_hashes '
+                'WHERE dhash IS NOT NULL AND dhash != \'\' AND (' + clauses + ')'
+            )
+            cursor = self.conn.execute(sql, bands + bands)
+            try:
+                return _hit(cursor)
+            finally:
+                cursor.close()
+
+        cursor = self.conn.execute(
+            "SELECT phash,dhash FROM images UNION ALL "
+            "SELECT phash,dhash FROM deleted_hashes"
+        )
+        try:
+            return _hit(cursor)
         finally:
             cursor.close()
 
@@ -744,6 +784,7 @@ class Database:
                     file_path TEXT NOT NULL,
                     boxes INTEGER NOT NULL DEFAULT 0,
                     ratio REAL NOT NULL DEFAULT 0,
+                    reason TEXT NOT NULL DEFAULT '',
                     texts TEXT NOT NULL DEFAULT '',
                     status TEXT NOT NULL DEFAULT 'pending',
                     scanned_at TEXT,
@@ -752,20 +793,27 @@ class Database:
                 )
                 """
             )
+            jr_cols = {r[1] for r in self.conn.execute(
+                "PRAGMA table_info(junk_review)").fetchall()}
+            if "reason" not in jr_cols:
+                self.conn.execute(
+                    "ALTER TABLE junk_review ADD COLUMN reason TEXT NOT NULL DEFAULT ''")
 
-    def upsert_junk_review(self, image_id, file_path, boxes, ratio, texts, scanned_at):
+    def upsert_junk_review(self, image_id, file_path, boxes, ratio, texts, scanned_at, reason=""):
         """命中垃圾的图片写入/刷新决策记录；已 kept/deleted 的决策不覆盖。"""
         with self.conn:
             self.conn.execute(
                 """
-                INSERT INTO junk_review(id, file_path, boxes, ratio, texts, status, scanned_at)
-                VALUES (?,?,?,?,?,'pending',?)
+                INSERT INTO junk_review(id, file_path, boxes, ratio, reason, texts, status, scanned_at)
+                VALUES (?,?,?,?,?,?,'pending',?)
                 ON CONFLICT(id) DO UPDATE SET
                     boxes=excluded.boxes, ratio=excluded.ratio,
+                    reason=excluded.reason,
                     texts=excluded.texts, scanned_at=excluded.scanned_at
                 WHERE status NOT IN ('kept','deleted')
                 """,
                 (int(image_id), str(file_path), int(boxes), float(ratio),
+                 str(reason or ""),
                  ",".join(str(t) for t in (texts or [])[:12]), str(scanned_at)),
             )
 
@@ -822,11 +870,11 @@ class Database:
                 self.conn.execute(
                     """
                     INSERT OR IGNORE INTO junk_review
-                        (id, file_path, boxes, ratio, texts, status, scanned_at, kept_at, deleted_at)
-                    VALUES (?,?,?,?,?,?,?,?,?)
+                        (id, file_path, boxes, ratio, reason, texts, status, scanned_at, kept_at, deleted_at)
+                    VALUES (?,?,?,?,?,?,?,?,?,?)
                     """,
                     (image_id, str(it.get("file_path") or ""), int(it.get("boxes") or 0),
-                     float(it.get("ratio") or 0),
+                     float(it.get("ratio") or 0), str(it.get("reason") or ""),
                      ",".join(str(t) for t in (it.get("texts") or [])[:12]),
                      status, str(it.get("scanned_at") or ""),
                      str(it.get("kept_at") or ""), str(it.get("deleted_at") or "")),
@@ -1004,17 +1052,35 @@ class Database:
         ).fetchall()
 
     def delete_image_record(self, image_id):
-        """Atomically retain fingerprints when intentionally deleting a row."""
+        """物理删除一张图：保留指纹到 deleted_hashes，并级联清理依赖行，
+        避免 AI 结果 / 标签来源 / 垃圾审核 / 回收站候选残留孤儿数据污染统计。"""
+        image_id = int(image_id)
         with self.conn:
             self.conn.execute(
                 "INSERT INTO deleted_hashes (sha256,phash,dhash) "
                 "SELECT sha256,phash,dhash FROM images WHERE id=? AND NOT EXISTS ("
                 "SELECT 1 FROM deleted_hashes d WHERE d.sha256=images.sha256)",
-                (int(image_id),),
+                (image_id,),
+            )
+            self.conn.execute(
+                "DELETE FROM image_ai_results WHERE image_id=?", (image_id,))
+            self.conn.execute(
+                "DELETE FROM image_tag_sources WHERE image_id=?", (image_id,))
+            self.conn.execute(
+                "DELETE FROM junk_review WHERE id=?", (image_id,))
+            self.conn.execute(
+                "DELETE FROM trash WHERE image_id=?", (image_id,))
+            self.conn.execute(
+                "DELETE FROM candidates WHERE drop_id=? OR keep_id=?",
+                (image_id, image_id),
+            )
+            self.conn.execute(
+                "DELETE FROM similar_dupes WHERE image_id=? OR kept_id=?",
+                (image_id, image_id),
             )
             self.conn.execute(
                 "DELETE FROM images WHERE id=?",
-                (int(image_id),),
+                (image_id,),
             )
 
     def claim_cleanup_image(self, image_id):
@@ -1111,6 +1177,7 @@ class Database:
                     0
                 ) AS bytes
             FROM images
+            WHERE status = 'active'
             GROUP BY category
             ORDER BY count DESC
             """
@@ -1123,7 +1190,7 @@ class Database:
             "SELECT id, category, channel_key, channel_title, file_path, "
             "width, height, size_bytes, sha256, phash, tags, favorite, "
             "message_id, message_date, created_at "
-            "FROM images ORDER BY id"
+            "FROM images WHERE status = 'active' ORDER BY id"
         )
         if limit:
             sql += " LIMIT ?"
@@ -1141,6 +1208,7 @@ class Database:
                 file_path,
                 created_at
             FROM images
+            WHERE status = 'active'
             ORDER BY id DESC
             LIMIT 1
             """
@@ -1163,6 +1231,7 @@ class Database:
                         0
                     ) AS bytes
                 FROM images
+                WHERE status = 'active'
                 """
             ).fetchone()
         )
@@ -1243,6 +1312,32 @@ class Database:
         }
 
 
+    def gallery_meta_channels(self, category=""):
+        """画廊元数据：可用来源频道列表（按计数降序）。主库唯一权威。"""
+        rows = self.conn.execute(
+            """
+            SELECT channel_key, channel_title, COUNT(*) AS cnt
+            FROM images
+            WHERE (?='' OR category=?) AND status='active'
+            GROUP BY channel_key, channel_title
+            ORDER BY cnt DESC
+            """,
+            (str(category), str(category)),
+        ).fetchall()
+        return [{"key": r["channel_key"], "title": r["channel_title"], "count": r["cnt"]} for r in rows]
+
+    def gallery_meta_date_range(self, category=""):
+        """画廊筛选可选日期区间（最早/最晚），仅统计现存 active 图片。"""
+        return self.conn.execute(
+            """
+            SELECT MIN(COALESCE(message_date, created_at)) AS dmin,
+                   MAX(COALESCE(message_date, created_at)) AS dmax
+            FROM images
+            WHERE (?='' OR category=?) AND status='active'
+            """,
+            (str(category), str(category)),
+        ).fetchone()
+
     # =====================================================
     # 今日新增图片数量
     #
@@ -1258,7 +1353,8 @@ class Database:
                 COUNT(*) AS count
             FROM images
 
-            WHERE date(
+            WHERE status = 'active'
+            AND date(
                 datetime(
                     created_at,
                     '+8 hours'
@@ -1298,7 +1394,8 @@ class Database:
 
             FROM images
 
-            WHERE date(
+            WHERE status = 'active'
+            AND date(
                 datetime(
                     created_at,
                     '+8 hours'
@@ -1487,7 +1584,8 @@ class Database:
 
             FROM images
 
-            WHERE date(
+            WHERE status = 'active'
+            AND date(
                 datetime(
                     created_at,
                     '+8 hours'
@@ -1528,7 +1626,8 @@ class Database:
 
             FROM images
 
-            WHERE date(
+            WHERE status = 'active'
+            AND date(
                 datetime(
                     created_at,
                     '+8 hours'
@@ -1728,7 +1827,7 @@ class Database:
 
         group_by: 'channel' | 'date'。返回分组列表，每项含 key/name/count/cover_file。
         """
-        where = []
+        where = ["status='active'"]
         args = []
         if category:
             where.append("category=?")
@@ -1796,6 +1895,7 @@ class Database:
                    (SELECT updated_at FROM channel_cursors cc
                     WHERE cc.channel_key = images.channel_key) AS last_scan
             FROM images
+            WHERE status='active'
             GROUP BY channel_key, channel_title
             ORDER BY last_at DESC
             LIMIT ?
@@ -1874,6 +1974,33 @@ class Database:
             finally:
                 c.close()
 
+    def bulk_set_hashes(self, items):
+        """批量补写 pHash/dHash；空值用 COALESCE 保留原值，不覆盖已有哈希。
+
+        用独立连接写入，避免与采集主连接的并发事务冲突。
+        items: iterable of (image_id, phash, dhash)，phash/dhash 为空串/None 表示缺省。
+        """
+        rows = []
+        for item in items:
+            image_id, phash_value, dhash_value = item[0], item[1], item[2]
+            rows.append((str(phash_value) if phash_value else None,
+                         str(dhash_value) if dhash_value else None,
+                         int(image_id)))
+        if not rows:
+            return 0
+        with self._lock:
+            conn = sqlite3.connect(self.path, timeout=30)
+            try:
+                conn.executemany(
+                    "UPDATE images SET phash=COALESCE(?, phash), "
+                    "dhash=COALESCE(?, dhash) WHERE id=?",
+                    rows,
+                )
+                conn.commit()
+                return len(rows)
+            finally:
+                conn.close()
+
     def get_image_full(self, image_id):
         row = self.conn.execute(
             "SELECT id, category, channel_key, channel_title, message_id, message_date, "
@@ -1924,24 +2051,26 @@ class Database:
         return obj
 
     def set_tags(self, image_id, tags, source='manual'):
+        """写入某一来源(manual/ai/rule)的标签：只替换该来源、保留其他来源，
+        重新合并写回 images.tags 缓存，返回合并后的标签列表。"""
         if source not in ('manual','ai','rule'):
             raise ValueError('Unknown tag source')
         values = list(dict.fromkeys(t.strip() for t in str(tags or '').split(',') if t.strip()))
         with self._lock, self.conn:
             row = self.conn.execute('SELECT tags FROM images WHERE id=?',(image_id,)).fetchone()
             if not row:
-                return
+                return []
+            # 首次建立来源记录时，先把仅存于 tags 缓存的历史标签兜底为 legacy，避免被覆盖丢失
             tracked = self.conn.execute('SELECT 1 FROM image_tag_sources WHERE image_id=? LIMIT 1',(image_id,)).fetchone()
-            if not tracked and source != 'manual':
+            if not tracked:
                 self.conn.executemany('INSERT OR IGNORE INTO image_tag_sources VALUES (?,?,?)',
                     [(image_id,t.strip(),'legacy') for t in (row['tags'] or '').split(',') if t.strip()])
-            if source == 'manual':
-                self.conn.execute('DELETE FROM image_tag_sources WHERE image_id=?',(image_id,))
-            else:
-                self.conn.execute('DELETE FROM image_tag_sources WHERE image_id=? AND source=?',(image_id,source))
+            # 只替换当前来源，保留 manual/ai/rule/legacy 其他来源（多来源并存合并模型）
+            self.conn.execute('DELETE FROM image_tag_sources WHERE image_id=? AND source=?',(image_id,source))
             self.conn.executemany('INSERT OR IGNORE INTO image_tag_sources VALUES (?,?,?)',[(image_id,t,source) for t in values])
             merged = [r[0] for r in self.conn.execute('SELECT DISTINCT tag FROM image_tag_sources WHERE image_id=? ORDER BY tag',(image_id,))]
             self.conn.execute('UPDATE images SET tags=? WHERE id=?',(','.join(merged),image_id))
+            return merged
 
     def remove_tags(self, image_id, tags, source=None):
         """删除图片的指定标签：从 image_tag_sources 删除记录（默认全部来源，

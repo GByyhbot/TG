@@ -562,7 +562,7 @@ def build_admin_router(server):
                 "retry_errors": "已开始重试最近失败任务。",
                 "run_maintenance": "已开始执行数据库维护。",
                 "rebuild_orphan_index": "已开始重建孤儿索引（后台执行）。",
-                "rebuild_dhash": "已开始重建 dHash 索引（后台执行）。",
+                "rebuild_dhash": "已开始重建感知哈希索引（pHash+dHash，后台执行）。",
                 "scan_similar": "已开始扫描相似图（后台执行）。",
                 "run_cleanup": "已开始立即清理磁盘（后台执行）。",
             }
@@ -1302,6 +1302,7 @@ def build_admin_router(server):
                     "boxes": int(r["boxes"] or 0),
                     "ratio": float(r["ratio"] or 0),
                     "texts": [str(t) for t in (r["texts"] or "").split(",") if str(t)][:8],
+                    "reason": (str(r["reason"]) if "reason" in r.keys() else ""),
                     "thumb": "/images/" + _quote(rel, safe="/"),
                 })
         else:
@@ -1316,6 +1317,7 @@ def build_admin_router(server):
                     "boxes": int(it.get("boxes") or 0),
                     "ratio": float(it.get("ratio") or 0),
                     "texts": [str(t) for t in (it.get("texts") or [])[:8]],
+                    "reason": str(it.get("reason") or ""),
                     "thumb": "/images/" + _quote(rel, safe="/"),
                 })
         st = _junk.progress_state(_junk.SCAN_STATE, scan_data)

@@ -15,3 +15,6 @@ data/tmp/*
 !data/tmp/.gitkeep
 data/config-backups/
 data/db-backups/
+
+# 工作区记忆与会话数据
+.workbuddy/

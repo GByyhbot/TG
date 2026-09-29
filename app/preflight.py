@@ -28,13 +28,25 @@ def validate(data_dir, backup_dir):
         temp = Path(temporary)
         for file in backup.glob('*.db'):
             shutil.copy2(file, temp / file.name)
+        # Restore drill uses only an online snapshot in a disposable directory.
+        with closing(sqlite3.connect(backup / 'collector.db')) as original:
+            baseline = {name: original.execute(f'SELECT COUNT(*) FROM {name}').fetchone()[0]
+                        for name in ('images', 'processed')}
         db = Database(temp / 'collector.db')
         try:
             if not db.integrity_check():
                 raise RuntimeError('迁移后数据库校验失败')
+            for name, count in baseline.items():
+                if db.conn.execute(f'SELECT COUNT(*) FROM {name}').fetchone()[0] != count:
+                    raise RuntimeError(f'恢复后 {name} 记录数不一致')
+            db.conn.execute('CREATE TABLE restore_probe (value INTEGER)')
+            db.conn.execute('INSERT INTO restore_probe VALUES (1)')
+            db.conn.commit()
+            if db.conn.execute('SELECT value FROM restore_probe').fetchone()[0] != 1:
+                raise RuntimeError('恢复后数据库不可读写')
         finally:
             db.close()
-    return {'ok': True, 'backup': str(backup)}
+    return {'ok': True, 'backup': str(backup), 'restore_drill': 'passed', 'row_counts': baseline}
 
 
 if __name__ == '__main__':

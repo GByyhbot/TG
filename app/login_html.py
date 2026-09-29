@@ -18,7 +18,7 @@ body{margin:0;min-height:100vh;color:var(--text);background:radial-gradient(circ
 [data-theme="light"] body{background:linear-gradient(135deg,rgba(212,160,23,.06),transparent 28rem),linear-gradient(225deg,rgba(10,143,91,.05),transparent 28rem),var(--bg)}
 button,input{font:inherit}
 .shell{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;width:min(480px,calc(100% - 32px));min-height:100svh;margin:0 auto;padding:48px 0;justify-content:center}
-.panel{width:100%;border:1px solid var(--line);border-radius:var(--radius);background:var(--panel);box-shadow:0 24px 80px rgba(0,0,0,0.25);backdrop-filter:blur(18px);padding:32px}
+.panel{width:100%;border:1px solid var(--line);border-radius:var(--radius);background:rgba(18,21,28,.62);box-shadow:0 24px 80px rgba(0,0,0,.35);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);padding:32px}
 .brand{display:flex;align-items:center;gap:14px;margin-bottom:28px}
 .mark{display:grid;place-items:center;width:46px;height:46px;border-radius:15px;color:#fff;background:linear-gradient(145deg,var(--accent-strong),#ce952b);box-shadow:0 12px 35px rgba(77,130,242,0.22);font-weight:800;font-size:1.1rem}
 h1{margin:0;font-size:1.4rem;letter-spacing:.03em}
@@ -54,8 +54,20 @@ button:disabled{opacity:.4;pointer-events:none}
 .theme-toggle-btn{padding:8px 13px;border:1px solid var(--line);border-radius:10px;color:var(--muted);background:transparent;cursor:pointer;font-size:.84rem;transition:background .12s}.theme-toggle-btn:hover{background:rgba(255,255,255,.09);color:var(--text)}[data-theme="light"] .theme-toggle-btn:hover{background:rgba(0,0,0,.05)}
 
 [hidden]{display:none!important}
+
+.wallpaper{position:fixed;inset:0;z-index:0;pointer-events:none}
+.wallpaper img{width:100%;height:100%;object-fit:cover;filter:saturate(1.05)}
+.wallpaper::after{content:"";position:absolute;inset:0;background:linear-gradient(135deg,rgba(8,10,15,.72),rgba(8,10,15,.38) 55%,rgba(8,10,15,.72))}
+[data-theme="light"] .wallpaper::after{background:linear-gradient(135deg,rgba(255,255,255,.62),rgba(255,255,255,.28) 55%,rgba(255,255,255,.62))}
+.shell{position:relative;z-index:1}
+.nav-links,.panel{backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
+.nav-links{background:rgba(14,16,22,.45);padding:6px;border-radius:14px;border:1px solid var(--line)}
+[data-theme="light"] .nav-links{background:rgba(255,255,255,.55)}
+.version{position:fixed;bottom:16px;left:0;right:0;text-align:center;color:var(--muted);font-size:.74rem;z-index:1;opacity:.75}
+
+
 </style></head>
-<body><main class="shell">
+<body><div class="wallpaper" aria-hidden="true"><img src="/api/wallpaper" alt="" onerror="this.closest('.wallpaper').style.display='none'"></div><main class="shell">
 <div class="nav-links"><a href="/gallery">图库浏览</a><a href="/admin">管理</a><a href="/">首页</a><button class="theme-toggle-btn" id="themeToggle" type="button" title="切换主题">🌙</button></div>
 <div class="panel">
 <div class="brand"><div class="mark">TG</div><div><h1>Telegram 登录</h1><p class="subtitle" id="statusHint">扫码或使用手机号登录</p></div></div>
@@ -78,6 +90,7 @@ button:disabled{opacity:.4;pointer-events:none}
 <p class="hint" id="globalMsg"></p>
 </div>
 <div class="back-link"><a href="/gallery">← 返回图库</a></div>
+<p class="version">TG 图库 · 2026</p>
 </main>
 <script>
 (function(){var tb=document.getElementById("themeToggle");function ut(){var d=document.documentElement.dataset.theme==="dark";tb.textContent=d?"\u2600":"🌙";}ut();tb.addEventListener("click",function(){var n=document.documentElement.dataset.theme==="dark"?"light":"dark";document.documentElement.dataset.theme=n;try{localStorage.setItem("tg-theme",n);}catch(_){}ut();});})();

@@ -1,5 +1,6 @@
 import os
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -8,7 +9,47 @@ import numpy as np
 from app import ai_classify as ai
 
 
+class CpuSessionTests(unittest.TestCase):
+    def test_legacy_gpu_setting_uses_bounded_cpu_session(self):
+        runtime = Mock()
+        with patch.dict('sys.modules', {'onnxruntime': runtime}):
+            ai._create_onnx_session('model.onnx', device='gpu')
+        options = runtime.SessionOptions.return_value
+        self.assertEqual(options.intra_op_num_threads, 2)
+        self.assertEqual(options.inter_op_num_threads, 1)
+        self.assertFalse(options.enable_cpu_mem_arena)
+        self.assertFalse(options.enable_mem_pattern)
+        self.assertEqual(runtime.InferenceSession.call_args.kwargs['providers'], ['CPUExecutionProvider'])
+        self.assertEqual(options.add_session_config_entry.call_count, 2)
+
+
 class ModelCacheTests(unittest.TestCase):
+    def test_idle_release_preserves_recent_session_and_reloads_expired_session(self):
+        with patch.object(ai, '_create_onnx_session', side_effect=[Mock(), Mock()]):
+            first = ai._clip_load(self.cfg)
+            with patch.object(ai.time, 'monotonic', return_value=ai._CLIP_LAST_USED + 299):
+                self.assertFalse(ai.release_idle_model())
+                self.assertIs(ai._CLIP['sess'], first)
+            with patch.object(ai.time, 'monotonic', return_value=ai._CLIP_LAST_USED + 301):
+                self.assertTrue(ai.release_idle_model())
+            self.assertIsNone(ai._CLIP['labels'])
+            self.assertIsNot(ai._clip_load(self.cfg), first)
+
+    def test_idle_release_does_not_interrupt_active_inference(self):
+        entered, finish = threading.Event(), threading.Event()
+        @ai._serialized_clip
+        def active():
+            entered.set()
+            finish.wait(5)
+        worker = threading.Thread(target=active)
+        worker.start()
+        try:
+            self.assertTrue(entered.wait(2))
+            self.assertFalse(ai.release_idle_model(idle_seconds=0))
+        finally:
+            finish.set()
+            worker.join(5)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)

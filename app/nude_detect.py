@@ -28,8 +28,17 @@ _IGNORED = {"MALE_GENITALIA_EXPOSED", "MALE_GENITALIA_COVERED", "MALE_BREAST_EXP
             "BELLY_COVERED", "BELLY_EXPOSED", "FEET_COVERED", "FEET_EXPOSED"}
 
 _session = None
-_session_lock = threading.Lock()
+from .model_runtime import LOCK as _session_lock
 _session_path = ""
+
+
+def release_model():
+    global _session, _session_path
+    with _session_lock:
+        released = _session is not None
+        _session = None
+        _session_path = ''
+        return released
 
 
 def _get_session(model_path):
@@ -51,6 +60,13 @@ def _get_session(model_path):
 
 
 def detect_nude(path, model_path="/data/model/320n.onnx", floor=0.05):
+    with _session_lock:
+        from .model_runtime import select
+        select('clip')
+        return _detect_nude(path, model_path, floor)
+
+
+def _detect_nude(path, model_path, floor):
     """返回 {类别名: 置信度}（已忽略 MALE_*/脸/肢体等无关类）。失败返回 {}。"""
     try:
         sess = _get_session(model_path)

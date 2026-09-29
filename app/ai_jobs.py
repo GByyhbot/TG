@@ -17,12 +17,12 @@ def pending_rows(db, version, after=0, limit=64):
     db.prepare_ai_queue(version)
     with db._lock:
         return [dict(r) for r in db.conn.execute("""
-            SELECT i.* FROM image_ai_results a INDEXED BY idx_ai_queue
+            SELECT i.id, i.file_path, i.channel_title FROM image_ai_results a INDEXED BY idx_ai_queue
             JOIN images i ON i.id=a.image_id
             WHERE a.version=? AND a.state='pending' AND i.id>?
               AND i.status='active'
             UNION ALL
-            SELECT i.* FROM image_ai_results a INDEXED BY idx_ai_queue
+            SELECT i.id, i.file_path, i.channel_title FROM image_ai_results a INDEXED BY idx_ai_queue
             JOIN images i ON i.id=a.image_id
             WHERE a.version=? AND a.state IN ('failed','missing')
               AND a.retry_at<=? AND i.id>? AND i.status='active'
@@ -60,7 +60,34 @@ def record_result(db, image_id, version, state, tags=(), error=''):
         """, (image_id, version, state, attempts, str(error)[:500], retry_at))
 
 
-async def classify_pending(db, library, cfg, heavy_lock, cancelled, progress=None):
+def queue_summary(db, paused=False, reason='', now=None):
+    now = time.time() if now is None else now
+    with db._lock:
+        rows = db.conn.execute("""
+            SELECT a.state, COUNT(*) AS count,
+                   SUM(CASE WHEN a.retry_at<=? THEN 1 ELSE 0 END) AS due,
+                   MIN(CASE WHEN a.retry_at>? THEN a.retry_at END) AS next_retry
+            FROM image_ai_results a JOIN images i ON i.id=a.image_id
+            WHERE i.status='active' GROUP BY a.state
+        """, (now, now)).fetchall()
+        error = db.conn.execute("""SELECT a.error FROM image_ai_results a
+            JOIN images i ON i.id=a.image_id WHERE i.status='active'
+            AND a.state IN ('failed','missing') AND a.error!=''
+            ORDER BY a.updated_at DESC LIMIT 1""").fetchone()
+    result = dict(pending=0, failed=0, missing=0, retry_waiting=0, retry_due=0,
+                  succeeded=0, no_hit=0, next_retry=None, paused=paused,
+                  reason=reason or ('已暂停或未启用' if paused else ''), last_error=error[0] if error else '')
+    for row in rows:
+        result[row['state']] = row['count']
+        if row['state'] in ('failed', 'missing'):
+            result['retry_due'] += row['due']
+            result['retry_waiting'] += row['count'] - row['due']
+            if row['next_retry'] is not None:
+                result['next_retry'] = min(result['next_retry'] or row['next_retry'], row['next_retry'])
+    return result
+
+
+async def classify_pending(db, library, cfg, heavy_lock, cancelled, progress=None, wait_ready=None):
     result = {'state': 'ok', 'scanned': 0, 'updated': 0, 'failures': 0, 'no_hits': 0}
     if not cfg.get('enabled', True):
         return {**result, 'state': 'paused', 'detail': 'AI 分类未启用'}
@@ -83,6 +110,8 @@ async def classify_pending(db, library, cfg, heavy_lock, cancelled, progress=Non
 
     while rows := pending_rows(db, version, after):
         for row in rows:
+            if wait_ready:
+                await wait_ready()
             if cancelled():
                 return {**result, 'state': 'paused', 'detail': '已暂停，剩余图片保留待处理'}
             after = row['id']
@@ -102,6 +131,8 @@ async def classify_pending(db, library, cfg, heavy_lock, cancelled, progress=Non
                         except asyncio.CancelledError:
                             await work
                             raise
+                    if cancelled():
+                        return {**result, 'state': 'paused', 'detail': '任务已暂停或配置已变化，当前图片保留待处理'}
                     record_result(db, after, version, 'succeeded' if tags else 'no_hit', tags)
                     result['updated'] += bool(tags)
                     result['no_hits'] += not bool(tags)

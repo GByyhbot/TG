@@ -111,7 +111,7 @@ API_ID, API_HASH = get_credentials()
 
 PROXY = get_proxy(CFG)
 
-RUNTIME_CFG = CFG.get("runtime", {}) or {}
+RUNTIME_CFG = dict(CFG.get("runtime", {}) or {})
 _CONFIG_STATE = {
     "mtime_ns": CONFIG_PATH.stat().st_mtime_ns if CONFIG_PATH.is_file() else 0,
 }
@@ -287,6 +287,27 @@ CURRENT_DC = None
 STARTED_MONOTONIC = time.monotonic()
 
 
+async def wait_for_background_resources(label=None, cancelled=lambda: False):
+    from .runtime_utils import background_block_reason, working_memory_bytes, memory_limit_bytes
+    from .model_runtime import release_all
+    while True:
+        if cancelled():
+            return
+        reason = background_block_reason(bool(PROCESS_INFLIGHT), working_memory_bytes(), memory_limit_bytes())
+        if not reason:
+            if label in BACKGROUND_JOBS and BACKGROUND_JOBS[label].get('state') == 'queued':
+                BACKGROUND_JOBS[label].update(state='running', detail='正在执行')
+                _persist_background_jobs()
+            return
+        if label in BACKGROUND_JOBS:
+            previous = BACKGROUND_JOBS[label]
+            if previous.get('detail') != reason:
+                previous.update(state='queued', detail=reason)
+                _persist_background_jobs()
+        await asyncio.to_thread(release_all)
+        await asyncio.sleep(5)
+
+
 def start_background(coroutine, label=None, heavy=False, cancel_hook=None):
     existing = NAMED_TASKS.get(label) if label else None
     if existing is not None and not existing.done():
@@ -305,6 +326,7 @@ def start_background(coroutine, label=None, heavy=False, cancel_hook=None):
             _persist_background_jobs()
         try:
             if heavy:
+                await wait_for_background_resources(label)
                 async with HEAVY_TASK_LOCK:
                     if label:
                         BACKGROUND_JOBS[label].update(state="running", detail="正在执行")
@@ -468,8 +490,10 @@ def output_filename(message, info, digest, ext, hash_length=12):
 
 
 def cleanup_message_temp(channel_key, message_id):
-    pattern = f'{safe_slug(channel_key)}_{message_id}*'
-    for path in TMP_DIR.glob(pattern):
+    base = f'{safe_slug(channel_key)}_{message_id}'
+    for path in TMP_DIR.glob(base + '*'):
+        if path.name != base and not path.name.startswith(base + '.'):
+            continue
         try:
             path.unlink()
         except OSError:
@@ -1574,6 +1598,7 @@ async def send_daily_report():
 
 
 async def admin_status_snapshot():
+    from .ai_jobs import queue_summary
     database_ok = False
     library_stats = {
         "total": {
@@ -1760,7 +1785,10 @@ async def admin_status_snapshot():
         "channel_health": channel_health,
         "similar_scan": dict(SIMILAR_SCAN_RESULT),
         "similar_dupes": DB.recent_similar_dupes(20) if database_ok else [],
-        "ai_classify": dict(AI_CLASSIFY_RESULT),
+        "ai_classify": dict(AI_CLASSIFY_RESULT, queue=queue_summary(
+            DB, paused=ai_classify_paused() or not get_ai_classify_cfg().get('enabled', True),
+            reason=BACKGROUND_JOBS.get('AI 自动分类', {}).get('detail', '')
+            if BACKGROUND_JOBS.get('AI 自动分类', {}).get('state') == 'queued' else '') if database_ok else {}),
         "quota": {
             "today_downloads": DOWNLOAD_LIMITER.today_count(),
             "daily_limit": DOWNLOAD_LIMITER.limits.get("day", 0),
@@ -1837,7 +1865,7 @@ async def handle_admin_action(action, label=""):
         return
 
     if action == "rebuild_dhash":
-        start_background(rebuild_dhash_all(), "dHash 索引重建", heavy=True)
+        start_background(rebuild_dhash_all(), "感知哈希重建", heavy=True)
         return
 
     if action == "scan_similar":
@@ -2062,54 +2090,76 @@ SIMILAR_SCAN_RESULT = {
 
 
 async def rebuild_dhash_all():
-    """为库内缺失 dHash 的图片补算 dHash（差分哈希），增强去重。"""
+    """为库内缺失 pHash / dHash 的图片补算双感知哈希，补齐近似去重覆盖。"""
     def _rebuild():
         from PIL import Image
-        updated = 0
         scanned = 0
+        updated = 0
+        missing = 0
+        failed = 0
         cursor_id = 0
         pending = []
+
+        def _flush():
+            if pending:
+                DB.bulk_set_hashes(pending)
+                pending.clear()
+
         while True:
             rows = [dict(r) for r in DB.image_records_after(cursor_id, limit=512)]
             if not rows:
                 break
             for row in rows:
                 cursor_id = row["id"]
+                if row.get("status") != "active":
+                    continue
                 scanned += 1
-                if (row.get("dhash") or "").strip():
+                phash_value = (row.get("phash") or "").strip()
+                dhash_value = (row.get("dhash") or "").strip()
+                if phash_value and dhash_value:
                     continue
                 rel = row.get("file_path") or ""
                 path = LIBRARY_DIR / rel
                 if not path.is_file():
+                    missing += 1
                     continue
                 try:
                     with Image.open(path) as img:
-                        dhash_value = difference_hash(img)
+                        if not phash_value:
+                            phash_value = perceptual_hash(img)
+                        if not dhash_value:
+                            dhash_value = difference_hash(img)
                 except Exception:
+                    failed += 1
                     continue
-                pending.append((row["id"], dhash_value))
+                pending.append((row["id"], phash_value, dhash_value))
                 updated += 1
                 if len(pending) >= 512:
-                    DB.bulk_set_dhash(pending)
-                    pending = []
-        if pending:
-            DB.bulk_set_dhash(pending)
+                    _flush()
+        _flush()
         try:
             DB.checkpoint()
         except Exception:
             pass
-        return scanned, updated
+        return {"scanned": scanned, "updated": updated,
+                "missing": missing, "failed": failed}
 
     try:
-        scanned, updated = await asyncio.to_thread(_rebuild)
-        log.info("dHash 索引重建完成：扫描 %d 张，更新 %d 张", scanned, updated)
+        stats = await asyncio.to_thread(_rebuild)
+        log.info(
+            "感知哈希重建完成：扫描 %d，补算 %d，文件缺失 %d，失败 %d",
+            stats["scanned"], stats["updated"], stats["missing"], stats["failed"],
+        )
         if NOTIFIER is not None:
             try:
-                await NOTIFIER.notify(f"dHash 索引重建完成：扫描 {scanned} 张，更新 {updated} 张")
+                await NOTIFIER.notify(
+                    f"感知哈希重建完成：补算 {stats['updated']} 张"
+                    f"（文件缺失 {stats['missing']}，失败 {stats['failed']}）"
+                )
             except Exception:
                 pass
     except Exception:
-        log.exception("dHash 索引重建失败")
+        log.exception("感知哈希重建失败")
 
 
 async def scan_similar_all():
@@ -2234,8 +2284,12 @@ async def run_ai_classify_all():
                                   detail=f"已处理 {result['scanned']} 张", time=datetime.now().isoformat())
     _AUTO_AI_FLAG['active'] = True
     try:
-        result = await classify_pending(DB, LIBRARY_DIR, get_ai_classify_cfg(), HEAVY_TASK_LOCK,
-            lambda: _AI_CLASSIFY_CANCEL['stop'] or ai_classify_paused(), progress)
+        cfg = get_ai_classify_cfg()
+        stopped = lambda: (_AI_CLASSIFY_CANCEL['stop'] or ai_classify_paused()
+                           or get_ai_classify_cfg() != cfg)
+        result = await classify_pending(DB, LIBRARY_DIR, cfg, HEAVY_TASK_LOCK,
+            stopped, progress,
+            wait_ready=lambda: wait_for_background_resources('AI 自动分类', stopped))
         AI_CLASSIFY_RESULT = dict(result, running=False, count=result['updated'],
                                  time=datetime.now().isoformat())
         _ai_metrics.record(DATA_DIR, dict(result, status=result['state']))
@@ -2252,6 +2306,8 @@ async def ai_queue_task():
     from .ai_jobs import pending_rows, version_for
     while True:
         try:
+            from .model_runtime import release_idle
+            await asyncio.to_thread(release_idle)
             cfg = get_ai_classify_cfg()
             active = NAMED_TASKS.get('AI 自动分类')
             if (cfg.get('enabled', True) and not ai_classify_paused()
@@ -2282,6 +2338,8 @@ async def apply_tag_rules_to_all():
                 break
             for row in rows:
                 cursor_id = row["id"]
+                if row.get("status") != "active":
+                    continue
                 scanned += 1
                 new_tags = _tag_rules.match_tags(
                     rules,
@@ -2320,7 +2378,7 @@ async def generate_thumbnails(repair=False):
     """扫描图库目录，为所有图片生成缩略图（懒生成缓存预热）。repair=True 时校验并修复损坏缩略图。"""
     from pathlib import Path
     from .thumbs import THUMB_MAX_EDGE, scan_for_thumbnails
-    THUMB_WORKERS = int(os.getenv("THUMB_WORKERS", "4"))
+    THUMB_WORKERS = int(os.getenv("THUMB_WORKERS", "2"))
 
     thumb_root = Path(os.getenv("TG_DATA_DIR", "/data")) / "thumbs"
     def progress(done, total, ok, fail):
@@ -2543,6 +2601,7 @@ async def dedupe_task():
         ):
             last_date = current_date
             try:
+                await wait_for_background_resources()
                 async with HEAVY_TASK_LOCK:
                     result = await asyncio.to_thread(_dedupe_duplicates_sync)
                 log.info(
@@ -2829,6 +2888,7 @@ async def cleanup_task():
             continue
         interval = max(1, int(cfg.get("interval_hours", 24))) * 3600
         try:
+            await wait_for_background_resources()
             async with HEAVY_TASK_LOCK:
                 await run_cleanup()
         except Exception as error:
@@ -2850,6 +2910,7 @@ async def database_maintenance_task():
             int(maintenance_cfg.get("interval_seconds", 86400)),
         )
         try:
+            await wait_for_background_resources()
             async with HEAVY_TASK_LOCK:
                 await run_database_maintenance()
 
