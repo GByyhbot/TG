@@ -1,5 +1,8 @@
+import hashlib
+import hmac
 import os
 import re
+import time
 from pathlib import Path
 
 import socks
@@ -14,6 +17,35 @@ SESSION_PATH = os.getenv(
     "TG_SESSION",
     str(DATA_DIR / "sessions" / "tgcollector"),
 )
+
+# ── 管理台会话 Cookie（admin_web 与 webapi 共用的唯一实现）──
+SESSION_COOKIE = "tg_admin_session"
+
+
+def admin_session_secret() -> bytes:
+    password = os.getenv("TG_ADMIN_PASSWORD", "")
+    if not password:
+        return b""
+    return hashlib.sha256(("tgadmin-session:" + password).encode("utf-8")).digest()
+
+
+def make_session_token(username: str, ttl_seconds: int) -> str:
+    expiry = int(time.time()) + ttl_seconds
+    payload = "%s.%d" % (username, expiry)
+    sig = hmac.new(admin_session_secret(), payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return "%s.%s" % (payload, sig)
+
+
+def verify_session_token(token: str) -> bool:
+    try:
+        payload, sig = token.rsplit(".", 1)
+        expect = hmac.new(admin_session_secret(), payload.encode("utf-8"), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig, expect):
+            return False
+        _user, expiry = payload.rsplit(".", 1)
+        return int(expiry) >= int(time.time())
+    except Exception:
+        return False
 
 
 def load_config() -> dict:

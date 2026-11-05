@@ -140,16 +140,13 @@ CREATE INDEX IF NOT EXISTS idx_deleted_hashes_dhash_b5 ON deleted_hashes(substr(
 CREATE INDEX IF NOT EXISTS idx_deleted_hashes_dhash_b6 ON deleted_hashes(substr(dhash, 13, 2));
 CREATE INDEX IF NOT EXISTS idx_deleted_hashes_dhash_b7 ON deleted_hashes(substr(dhash, 15, 2));
 
--- 相似图审查候选与回收站（原独立 similar-review.db，已并入主库）
-CREATE TABLE IF NOT EXISTS candidates (
-    drop_id INTEGER PRIMARY KEY, keep_id INTEGER NOT NULL,
-    phash_distance INTEGER, dhash_distance INTEGER, state TEXT DEFAULT 'pending');
-CREATE TABLE IF NOT EXISTS trash (
-    image_id INTEGER PRIMARY KEY, file_path TEXT NOT NULL,
-    previous_status TEXT NOT NULL, state TEXT NOT NULL, created REAL NOT NULL);
-CREATE INDEX IF NOT EXISTS idx_candidates_state ON candidates(state);
-CREATE INDEX IF NOT EXISTS idx_trash_state ON trash(state);
+-- 相似图审查候选与回收站的 DDL 以 migrations.REVIEW_SCHEMA 为唯一来源（拼接在下方）
 """
+
+# 审查候选/回收站 DDL 单一来源：migrations.REVIEW_SCHEMA（similar_review.connect 同样引用它）
+from .migrations import REVIEW_SCHEMA as _REVIEW_DDL  # noqa: E402
+
+SCHEMA = SCHEMA + _REVIEW_DDL
 
 
 class Database:

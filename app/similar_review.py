@@ -17,14 +17,9 @@ def connect(data_dir, db=None):
     con = sqlite3.connect(str(path), timeout=30)
     con.execute("PRAGMA busy_timeout=30000")
     con.row_factory = sqlite3.Row
-    con.executescript("""
-        CREATE TABLE IF NOT EXISTS candidates (
-            drop_id INTEGER PRIMARY KEY, keep_id INTEGER NOT NULL,
-            phash_distance INTEGER, dhash_distance INTEGER, state TEXT DEFAULT 'pending');
-        CREATE TABLE IF NOT EXISTS trash (
-            image_id INTEGER PRIMARY KEY, file_path TEXT NOT NULL,
-            previous_status TEXT NOT NULL, state TEXT NOT NULL, created REAL NOT NULL);
-    """)
+    # DDL 单一来源：migrations.REVIEW_SCHEMA（与 db.SCHEMA 拼接的同一份）
+    from .migrations import REVIEW_SCHEMA
+    con.executescript(REVIEW_SCHEMA)
     try:
         with con:
             yield con

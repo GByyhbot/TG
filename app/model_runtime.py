@@ -6,6 +6,23 @@ import sys
 LOCK = threading.RLock()
 
 
+def create_cpu_session(path):
+    """统一的 ONNX CPU 会话工厂（CLIP / NudeNet / 文本编码器共用）。
+
+    1GiB 容器内禁用 arena 预分配与内存模式，按需申请，避免 ONNX
+    预留大内存触发 OOM；固定 2 计算线程与 CPU Provider。
+    """
+    import onnxruntime as ort
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = 2
+    options.inter_op_num_threads = 1
+    options.enable_cpu_mem_arena = False
+    options.enable_mem_pattern = False
+    options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+    options.add_session_config_entry("session.inter_op.allow_spinning", "0")
+    return ort.InferenceSession(path, sess_options=options, providers=["CPUExecutionProvider"])
+
+
 def trim_memory():
     gc.collect()
     if sys.platform.startswith('linux'):

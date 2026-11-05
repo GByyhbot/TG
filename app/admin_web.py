@@ -42,10 +42,8 @@ log = logging.getLogger("admin_web")
 SESSION_COOKIE = "tg_admin_session"
 SESSION_TTL = 7 * 24 * 3600  # 7 天
 
-# ── 登录失败锁定 ──────────────────────────────────────
-_LOGIN_MAX_FAILS = 5        # 连续失败次数上限
-_LOGIN_LOCK_SECONDS = 900   # 锁定 15 分钟
-_LOGIN_FAILS = {}           # ip -> {"count": int, "until": float}
+# ── 登录失败锁定（与 AdminServer._auth_blocked 同一套滑动窗口：5 次/5 分钟）──
+_LOGIN_LOCK_SECONDS = 300
 
 SECURITY_HEADERS = {
     "Cache-Control": "no-store",
@@ -73,26 +71,18 @@ def _secured(response):
 
 
 def _session_secret(server):
+    # 密钥派生与令牌校验统一在 common 中实现（webapi 共用同一套会话 Cookie）
     return hashlib.sha256(("tgadmin-session:" + server.password).encode("utf-8")).digest()
 
 
 def _make_session_token(server):
-    expiry = int(time.time()) + SESSION_TTL
-    payload = "%s.%d" % (server.username, expiry)
-    sig = hmac.new(_session_secret(server), payload.encode("utf-8"), hashlib.sha256).hexdigest()
-    return "%s.%s" % (payload, sig)
+    from .common import make_session_token as _shared_make
+    return _shared_make(server.username, SESSION_TTL)
 
 
 def _verify_session_token(server, token):
-    try:
-        payload, sig = token.rsplit(".", 1)
-        expect = hmac.new(_session_secret(server), payload.encode("utf-8"), hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(sig, expect):
-            return False
-        _user, expiry = payload.rsplit(".", 1)
-        return int(expiry) >= int(time.time())
-    except Exception:
-        return False
+    from .common import verify_session_token as _shared_verify
+    return _shared_verify(token)
 
 
 # ── 美化登录页 ───────────────────────────────────────
@@ -170,7 +160,7 @@ def build_admin_router(server):
         if server._auth_blocked(address):
             raise HTTPException(
                 status_code=429,
-                detail="登录失败次数过多，请 15 分钟后重试",
+                detail="登录失败次数过多，请 5 分钟后重试",
                 headers={"Retry-After": str(_LOGIN_LOCK_SECONDS)},
             )
         cookie = request.cookies.get(SESSION_COOKIE, "")
@@ -346,15 +336,13 @@ def build_admin_router(server):
 
     @router.post("/admin/login")
     async def admin_login_submit(request: Request):
-        # 登录失败锁定：连续失败超过阈值则临时锁定该 IP
+        # 登录失败锁定：与 Basic Auth 共用 AdminServer 的滑动窗口（5 次/5 分钟）
         ip = request.client.host if request.client else "unknown"
-        now = time.time()
-        rec = _LOGIN_FAILS.get(ip)
-        if rec and rec["count"] >= _LOGIN_MAX_FAILS and now < rec["until"]:
-            remain = max(1, int(rec["until"] - now) // 60 + 1)
+        if server._auth_blocked(ip):
             return _secured(JSONResponse(
-                content={"error": f"登录尝试过于频繁，请 {remain} 分钟后再试。"},
+                content={"error": "登录尝试过于频繁，请 5 分钟后再试。"},
                 status_code=429,
+                headers={"Retry-After": str(_LOGIN_LOCK_SECONDS)},
             ))
         # 不用 request.form()（需 python-multipart），改用手动解析 body，零依赖
         body = await request.body()
@@ -368,7 +356,7 @@ def build_admin_router(server):
         except Exception:
             header = ""
         if server._authorized(header):
-            _LOGIN_FAILS.pop(ip, None)
+            server._clear_auth_failures(ip)
             response = _secured(RedirectResponse(url="/admin", status_code=303))
             response.set_cookie(
                 SESSION_COOKIE,
@@ -379,13 +367,7 @@ def build_admin_router(server):
                 path="/",
             )
             return response
-        fail = _LOGIN_FAILS.get(ip)
-        if fail is None or now >= fail["until"]:
-            _LOGIN_FAILS[ip] = {"count": 1, "until": now + _LOGIN_LOCK_SECONDS}
-        else:
-            fail["count"] += 1
-            if fail["count"] >= _LOGIN_MAX_FAILS:
-                fail["until"] = now + _LOGIN_LOCK_SECONDS
+        server._record_auth_failure(ip)
         return _login_response_with_error("用户名或密码错误，请重试。")
 
     @router.post("/admin/logout")
@@ -1041,6 +1023,45 @@ def build_admin_router(server):
 
 
     # ── 图库检测（OCR 截屏/广告识别）────────────────
+    def _junk_pending_items(scan_data):
+        """待确认垃圾图列表：主库 junk_review 权威，历史 JSON 兜底（页面首屏与 AJAX 轮询共用同一数据源）。"""
+        from urllib.parse import quote as _quote
+        items = []
+        _jdb = server.db_callback() if server.db_callback else None
+        _db_rows = []
+        if _jdb is not None:
+            try:
+                _db_rows = _jdb.junk_review_pending()
+            except Exception:
+                _db_rows = []
+        if _db_rows:
+            for r in _db_rows:
+                rel = str(r["file_path"] or "")
+                items.append({
+                    "id": int(r["id"]),
+                    "rel": rel,
+                    "boxes": int(r["boxes"] or 0),
+                    "ratio": float(r["ratio"] or 0),
+                    "texts": [str(t) for t in (r["texts"] or "").split(",") if str(t)][:8],
+                    "reason": (str(r["reason"]) if "reason" in r.keys() else ""),
+                    "thumb": "/images/" + _quote(rel, safe="/"),
+                })
+            return items
+        for it in (scan_data.get("items") or []):
+            if it.get("status") in ("deleted", "kept"):
+                continue
+            rel = str(it.get("file_path") or "")
+            items.append({
+                "id": int(it.get("id") or 0),
+                "rel": rel,
+                "boxes": int(it.get("boxes") or 0),
+                "ratio": float(it.get("ratio") or 0),
+                "texts": [str(t) for t in (it.get("texts") or [])[:8]],
+                "reason": str(it.get("reason") or ""),
+                "thumb": "/images/" + _quote(rel, safe="/"),
+            })
+        return items
+
     @router.get("/admin/junk")
     async def admin_junk_page(request: Request):
         login_resp = _auth_or_login(request)
@@ -1077,6 +1098,7 @@ def build_admin_router(server):
                 db_total=(server.db_callback().count_active_images() if server.db_callback else 0),
                 kept_count=_junk.scan_counts(server.data_dir)["kept"],
                 unscanned=(server.db_callback().unscanned_count() if server.db_callback else 0),
+                pending_items=_junk_pending_items(_junk.load_scan(server.data_dir)),
                 message=message,
                 error=error,
             )
@@ -1284,44 +1306,8 @@ def build_admin_router(server):
         login_resp = _auth_or_login(request)
         if login_resp is not None:
             return login_resp
-        from urllib.parse import quote as _quote
         scan_data = _junk.load_scan(server.data_dir)
-        items = []
-        _jdb = server.db_callback() if server.db_callback else None
-        _db_rows = []
-        if _jdb is not None:
-            try:
-                _db_rows = _jdb.junk_review_pending()
-            except Exception:
-                _db_rows = []
-        if _db_rows:
-            # 主库权威：待确认列表以 junk_review 表为准
-            for r in _db_rows:
-                rel = str(r["file_path"] or "")
-                items.append({
-                    "id": int(r["id"]),
-                    "rel": rel,
-                    "boxes": int(r["boxes"] or 0),
-                    "ratio": float(r["ratio"] or 0),
-                    "texts": [str(t) for t in (r["texts"] or "").split(",") if str(t)][:8],
-                    "reason": (str(r["reason"]) if "reason" in r.keys() else ""),
-                    "thumb": "/images/" + _quote(rel, safe="/"),
-                })
-        else:
-            # 兼容回退：历史 JSON 记录
-            for it in (scan_data.get("items") or []):
-                if it.get("status") in ("deleted", "kept"):
-                    continue
-                rel = str(it.get("file_path") or "")
-                items.append({
-                    "id": int(it.get("id") or 0),
-                    "rel": rel,
-                    "boxes": int(it.get("boxes") or 0),
-                    "ratio": float(it.get("ratio") or 0),
-                    "texts": [str(t) for t in (it.get("texts") or [])[:8]],
-                    "reason": str(it.get("reason") or ""),
-                    "thumb": "/images/" + _quote(rel, safe="/"),
-                })
+        items = _junk_pending_items(scan_data)
         st = _junk.progress_state(_junk.SCAN_STATE, scan_data)
         total = int(st.get("total") or 0)
         scanned = int(st.get("scanned") or 0)

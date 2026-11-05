@@ -1565,6 +1565,7 @@ def render_junk_page(
     db_total=None,
     kept_count=None,
     unscanned=None,
+    pending_items=None,
     message="",
     error="",
     status=None,
@@ -1605,9 +1606,18 @@ def render_junk_page(
         url = "/images/" + _quote(rel, safe="/")
         return url
     pending_html = []
-    for it in pending:
+    # 数据源统一：pending_items 由 admin_web 提供（主库 junk_review 权威，
+    # 历史 JSON 兜底），与 /admin/junk/list 轮询接口保持一致；缺省时退回扫描 JSON
+    card_items = pending_items if pending_items is not None else [
+        {"id": int(it.get("id") or 0), "rel": str(it.get("file_path") or ""),
+         "boxes": int(it.get("boxes") or 0), "ratio": float(it.get("ratio") or 0),
+         "texts": [str(t) for t in (it.get("texts") or [])[:8]],
+         "reason": str(it.get("reason") or ""), "thumb": _thumb(it)}
+        for it in pending
+    ]
+    for it in card_items:
         rid = int(it.get("id") or 0)
-        rel = _html.escape(str(it.get("file_path") or ""))
+        rel = _html.escape(str(it.get("rel") or ""))
         boxes = int(it.get("boxes") or 0)
         ratio = float(it.get("ratio") or 0)
         texts = it.get("texts") or []
@@ -1616,7 +1626,7 @@ def render_junk_page(
         reason_html = (
             f' · <b>{_html.escape(reason_label)}</b>' if reason_label else ''
         )
-        url = _thumb(it)
+        url = it.get("thumb") or _quote(str(it.get("rel") or ""), safe="/")
         pending_html.append(
             f'<div class="junk-card">'
             f'<label class="junk-thumb"><input type="checkbox" name="ids" value="{rid}" class="junk-check"><img src="{url}" loading="lazy" alt="{rel}"></label>'
@@ -2038,15 +2048,18 @@ class AdminServer:
             file.write(serialized)
             file.flush()
             os.fsync(file.fileno())
-    def _notify_config_changed(self):
-        """Refresh non-channel runtime consumers after a successful save."""
-        self._run_async(self.reload_callback, None)
-    def _save_channels(self, channels):
+    def _update_config(self, mutator, reload_channels=None):
+        """统一的配置读改写：load → mutator(config) → 序列化校验 → 备份 → 落盘 → 通知。
+
+        reload_channels=None 时走通用热更新通知；传入 channels 列表时
+        （频道保存）把新频道表直接交给 reload 回调。
+        mutator 内抛出的异常会在落盘前中断，配置保持原样。
+        """
         import yaml
         with self.save_lock:
             with self.config_path.open("r", encoding="utf-8") as file:
                 config = yaml.safe_load(file) or {}
-            config["channels"] = channels
+            mutator(config)
             serialized = yaml.safe_dump(
                 config,
                 allow_unicode=True,
@@ -2055,26 +2068,32 @@ class AdminServer:
             yaml.safe_load(serialized)
             self._backup_current_config()
             self._write_config(serialized)
-        self._run_async(self.reload_callback, channels)
+        if reload_channels is None:
+            self._notify_config_changed()
+        else:
+            self._run_async(self.reload_callback, reload_channels)
+    def _notify_config_changed(self):
+        """Refresh non-channel runtime consumers after a successful save."""
+        self._run_async(self.reload_callback, None)
+    def _save_channels(self, channels):
+        self._update_config(
+            lambda config: config.__setitem__("channels", channels),
+            reload_channels=channels,
+        )
     def _save_public_api_key(self, api_key):
-        import yaml
         api_key = str(api_key or "").strip()
         if not api_key:
             raise ValueError("API 秘钥不能为空")
         if not re.fullmatch(r"[A-Za-z0-9_\-]{4,64}", api_key):
             raise ValueError("API 秘钥仅支持字母/数字/下划线/短横线，长度 4-64 位")
-        with self.save_lock:
-            with self.config_path.open("r", encoding="utf-8") as file:
-                config = yaml.safe_load(file) or {}
+
+        def mutator(config):
             public_api = dict(config.get("public_api", {}) or {})
             public_api["enabled"] = True
             public_api["api_key"] = api_key
             config["public_api"] = public_api
-            serialized = yaml.safe_dump(config, allow_unicode=True, sort_keys=False)
-            yaml.safe_load(serialized)
-            self._backup_current_config()
-            self._write_config(serialized)
-        self._notify_config_changed()
+
+        self._update_config(mutator)
         return True
     def _restore_backup(self, name):
         import yaml
@@ -2121,28 +2140,24 @@ class AdminServer:
             config = yaml.safe_load(file) or {}
         return config.get("cleanup", {}) or {}
     def _save_cleanup(self, values):
-        import yaml
-        with self.save_lock:
-            with self.config_path.open("r", encoding="utf-8") as file:
-                config = yaml.safe_load(file) or {}
+        cleanup_values = values
+
+        def mutator(config):
             def _v(key, default=""):
-                val = values.get(key)
+                val = cleanup_values.get(key)
                 if isinstance(val, list):
                     val = val[0] if val else default
                 return val or default
             config["cleanup"] = {
-                "enabled": bool((values.get("enabled") or [""])[0]),
+                "enabled": bool((cleanup_values.get("enabled") or [""])[0]),
                 "interval_hours": max(1, int(_v("interval_hours", 24))),
                 "keep_days": max(1, int(_v("keep_days", 90))),
                 "min_size_mb": max(0.0, float(_v("min_size_mb", 0))),
                 "max_width": max(0, int(_v("max_width", 0))),
             }
-            serialized = yaml.safe_dump(config, allow_unicode=True, sort_keys=False)
-            yaml.safe_load(serialized)
-            self._backup_current_config()
-            self._write_config(serialized)
-        self._notify_config_changed()
-        return config["cleanup"]
+
+        self._update_config(mutator)
+        return self._load_cleanup()
     def _save_tag_rules(self, rules):
         import yaml
         normalized = []
@@ -2166,15 +2181,11 @@ class AdminServer:
             }
             if entry["tags"]:
                 normalized.append(entry)
-        with self.save_lock:
-            with self.config_path.open("r", encoding="utf-8") as file:
-                config = yaml.safe_load(file) or {}
+
+        def mutator(config):
             config["tag_rules"] = normalized
-            serialized = yaml.safe_dump(config, allow_unicode=True, sort_keys=False)
-            yaml.safe_load(serialized)
-            self._backup_current_config()
-            self._write_config(serialized)
-        self._notify_config_changed()
+
+        self._update_config(mutator)
         return len(normalized)
     def _load_ai_classify(self):
         import yaml
@@ -2280,15 +2291,11 @@ class AdminServer:
             "model": model,
             "labels": labels,
         }
-        with self.save_lock:
-            with self.config_path.open("r", encoding="utf-8") as file:
-                config = yaml.safe_load(file) or {}
+
+        def mutator(config):
             config["ai_classify"] = new_cfg
-            serialized = yaml.safe_dump(config, allow_unicode=True, sort_keys=False)
-            yaml.safe_load(serialized)
-            self._backup_current_config()
-            self._write_config(serialized)
-        self._notify_config_changed()
+
+        self._update_config(mutator)
         return new_cfg
     def _apply_ai_thresholds(self, thresholds):
         """备份配置后应用验证集筛选出的可靠逐标签阈值。"""
@@ -2304,37 +2311,31 @@ class AdminServer:
                 normalized[label] = round(threshold, 4)
         if not normalized:
             raise ValueError("当前没有达到可靠性要求的阈值建议。")
-        with self.save_lock:
-            with self.config_path.open("r", encoding="utf-8") as file:
-                config = yaml.safe_load(file) or {}
+
+        def mutator(config):
             ai = config.get("ai_classify", {}) or {}
             known = {
                 str(x.get("name") or "") for x in (ai.get("labels") or []) if isinstance(x, dict)
             }
-            normalized = {key: value for key, value in normalized.items() if key in known}
-            if not normalized:
+            filtered = {key: value for key, value in normalized.items() if key in known}
+            if not filtered:
                 raise ValueError("建议中的标签已不在当前配置中。")
             model = ai.get("model", {}) or {}
             strict = dict(model.get("strict_thresholds") or {})
-            strict.update(normalized)
+            strict.update(filtered)
             model["strict_thresholds"] = strict
             ai["model"] = model
             config["ai_classify"] = ai
-            serialized = yaml.safe_dump(config, allow_unicode=True, sort_keys=False)
-            yaml.safe_load(serialized)
-            self._backup_current_config()
-            self._write_config(serialized)
-        self._notify_config_changed()
+
+        self._update_config(mutator)
         return normalized
     def _delete_ai_label(self, label):
         """从 AI 分类标签列表删除一个标签（同时清理其严格阈值）。"""
-        import yaml
         label = str(label or "").strip()
         if not label:
             raise ValueError("标签名为空。")
-        with self.save_lock:
-            with self.config_path.open("r", encoding="utf-8") as file:
-                config = yaml.safe_load(file) or {}
+
+        def mutator(config):
             ai = config.get("ai_classify", {}) or {}
             labels = ai.get("labels") or []
             if not isinstance(labels, list) or not any(
@@ -2350,11 +2351,8 @@ class AdminServer:
                     model["strict_thresholds"] = strict
                 ai["model"] = model
             config["ai_classify"] = ai
-            serialized = yaml.safe_dump(config, allow_unicode=True, sort_keys=False)
-            yaml.safe_load(serialized)
-            self._backup_current_config()
-            self._write_config(serialized)
-        self._notify_config_changed()
+
+        self._update_config(mutator)
         return label
     def _run_async(self, callback, *args):
         if callback is None or self.loop is None:

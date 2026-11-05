@@ -237,14 +237,13 @@ def _login_proxy():
     except Exception:
         pass
     return _parse_proxy(TG_LOGIN_PROXY)
-# --- Admin session cookie verification (shared with admin_web.py) ---
+# --- 管理台会话 Cookie 校验：实现统一放在 common（与 admin_web 共用） ---
 SESSION_COOKIE = "tg_admin_session"
 
 def _admin_session_secret() -> bytes:
-    password = os.getenv("TG_ADMIN_PASSWORD", "")
-    if not password:
-        return b""
-    return hashlib.sha256(("tgadmin-session:" + password).encode("utf-8")).digest()
+    from .common import admin_session_secret
+    return admin_session_secret()
+
 def _verify_admin_session(request: Request) -> bool:
     """Check if the request carries a valid admin session cookie."""
     if request is None:
@@ -252,18 +251,8 @@ def _verify_admin_session(request: Request) -> bool:
     token = request.cookies.get(SESSION_COOKIE, "")
     if not token:
         return False
-    try:
-        payload, sig = token.rsplit(".", 1)
-        secret = _admin_session_secret()
-        if not secret:
-            return False
-        expect = hmac.new(secret, payload.encode("utf-8"), hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(sig, expect):
-            return False
-        _user, expiry = payload.rsplit(".", 1)
-        return int(expiry) >= int(time.time())
-    except Exception:
-        return False
+    from .common import verify_session_token
+    return verify_session_token(token)
 def _check_auth(key: str, request: Request = None) -> None:
     """Authenticate via admin session cookie or API key (cookie preferred)."""
     if request is not None and _verify_admin_session(request):

@@ -274,17 +274,9 @@ def _model_signature(cfg):
 
 
 def _create_onnx_session(path, device="auto"):
-    import onnxruntime as ort
-    options = ort.SessionOptions()
-    options.intra_op_num_threads = 2
-    options.inter_op_num_threads = 1
-    # 1GiB 容器内禁用 arena 预分配与内存模式，按需申请，避免 ONNX 预留大内存触发 OOM
-    options.enable_cpu_mem_arena = False
-    options.enable_mem_pattern = False
-    options.add_session_config_entry("session.intra_op.allow_spinning", "0")
-    # 保留 device 参数兼容旧配置；当前部署仅支持 CPU。
-    options.add_session_config_entry("session.inter_op.allow_spinning", "0")
-    return ort.InferenceSession(path, sess_options=options, providers=["CPUExecutionProvider"])
+    """会话参数统一在 model_runtime.create_cpu_session（保留 device 参数兼容旧配置）。"""
+    from .model_runtime import create_cpu_session
+    return create_cpu_session(path)
 
 
 def _save_embeddings_atomic(path, array):
@@ -447,6 +439,52 @@ def _apply_nude_boost(label_scores, names, cfg, path):
 
 
 @_serialized_clip
+def _score_and_decide(sim, cfg, allowed, path=None, default_threshold=0.42):
+    """从单图描述相似度向量得出最终标签决策（clip_analyze / clip_analyze_batch 共用）。
+
+    返回 (hits, decisions, uncertain)。sim 为该图在全部描述行上的最大相似度。
+    """
+    import numpy as np
+    m = cfg.get("model") or {}
+    spans = _CLIP.get("spans") or [(i, i + 1) for i in range(len(allowed))]
+    negative = _CLIP.get("negative") or ""
+    neg_scale = float(m.get("negative_scale") or 1.0)
+    label_scores = np.array([sim[s:e].max() for s, e in spans])
+    if negative and len(sim) > max(e for _, e in spans):
+        label_scores = label_scores - float(sim[-1]) * neg_scale
+    _apply_nude_boost(label_scores, _CLIP["names"], cfg, path)
+    threshold = float(m.get("threshold") or default_threshold)
+    strict = dict(STRICT_THRESHOLDS)
+    try:
+        extra = m.get("strict_thresholds") or {}
+        if isinstance(extra, dict):
+            for k, v in extra.items():
+                strict[str(k)] = float(v)
+    except Exception:
+        pass
+    max_tags = int(m.get("max_tags_per_image") or 3)
+    exclusive_groups = m.get("exclusive_groups") or [["黑丝", "白丝"]]
+    hits, decisions = _clip_decisions(
+        _CLIP["names"], label_scores, threshold, strict,
+        max_tags=max_tags, exclusive_groups=exclusive_groups,
+    )
+    margin = max(0.0, min(0.2, float(m.get("uncertain_margin") or 0.04)))
+    top = decisions[0] if decisions else None
+    near_threshold = bool(top and not hits and top["score"] >= top["threshold"] - margin)
+    close_pair = bool(
+        len(decisions) > 1 and abs(decisions[0]["score"] - decisions[1]["score"]) < margin / 2
+    )
+    if bool(m.get("auto_tag_high_confidence_only")) and hits:
+        if near_threshold or close_pair:
+            hits = []
+        else:
+            high_margin = max(0.0, float(m.get("high_conf_margin") or 0.0))
+            hits = [t for t in hits
+                    if any(d["tag"] == t and (float(d["score"]) - float(d["threshold"])) >= high_margin
+                           for d in decisions)]
+    return hits, decisions, near_threshold or close_pair
+
+
 def clip_analyze(path, cfg):
     """运行一次 CLIP，并返回标签、完整分数、延迟、低置信度和错误状态。
 
@@ -462,19 +500,7 @@ def clip_analyze(path, cfg):
         return {"ok": False, "tags": [], "scores": [], "latency_ms": 0.0,
                 "uncertain": False, "error": "CLIP 模型或标签向量未就绪"}
     m = cfg.get("model") or {}
-    threshold = float(m.get("threshold") or 0.42)
-    strict = dict(STRICT_THRESHOLDS)
-    try:
-        extra = m.get("strict_thresholds") or {}
-        if isinstance(extra, dict):
-            for k, v in extra.items():
-                strict[str(k)] = float(v)
-    except Exception:
-        pass
     allowed = set(_CLIP["names"] or get_label_names(cfg))
-    spans = _CLIP.get("spans") or [(i, i + 1) for i in range(len(allowed))]
-    negative = _CLIP.get("negative") or ""
-    neg_scale = float(m.get("negative_scale") or 1.0)
     try:
         mode = "thirds" if m.get("crop_fusion") else "single"
         crops = _preprocess_crops(path, mode)
@@ -493,37 +519,13 @@ def clip_analyze(path, cfg):
         emb = emb / (np.linalg.norm(emb, axis=1, keepdims=True) + 1e-9)
         sims = emb @ _CLIP["labels"].T  # (crops, 总描述行)
         sim = sims.max(axis=0)
-        label_scores = np.array([sim[s:e].max() for s, e in spans])
-        if negative and len(sim) > max(e for _, e in spans):
-            label_scores = label_scores - float(sim[-1]) * neg_scale
-        _apply_nude_boost(label_scores, _CLIP["names"], cfg, path)
-        max_tags = int(m.get("max_tags_per_image") or 3)
-        exclusive_groups = m.get("exclusive_groups") or [["黑丝", "白丝"]]
-        hits, decisions = _clip_decisions(
-            _CLIP["names"], label_scores, threshold, strict,
-            max_tags=max_tags, exclusive_groups=exclusive_groups,
-        )
-        margin = max(0.0, min(0.2, float(m.get("uncertain_margin") or 0.04)))
-        auto_high = bool(m.get("auto_tag_high_confidence_only"))
-        high_margin = max(0.0, float(m.get("high_conf_margin") or 0.0))
-        top = decisions[0] if decisions else None
-        near_threshold = bool(top and not hits and top["score"] >= top["threshold"] - margin)
-        close_pair = bool(
-            len(decisions) > 1 and abs(decisions[0]["score"] - decisions[1]["score"]) < margin / 2
-        )
-        if auto_high and hits:
-            if near_threshold or close_pair:
-                hits = []
-            else:
-                hits = [t for t in hits
-                        if any(d["tag"] == t and (float(d["score"]) - float(d["threshold"])) >= high_margin
-                               for d in decisions)]
+        hits, decisions, uncertain = _score_and_decide(sim, cfg, allowed, path=path)
         return {
             "ok": True,
             "tags": _normalize_tags(hits, allowed=allowed),
             "scores": decisions,
             "latency_ms": round((time.perf_counter() - started) * 1000, 2),
-            "uncertain": near_threshold or close_pair,
+            "uncertain": uncertain,
             "error": "",
         }
     except Exception as exc:
@@ -549,22 +551,7 @@ def clip_analyze_batch(paths, cfg, batch_size=8):
         return {i: {"ok": False, "tags": [], "scores": [], "latency_ms": 0.0,
                     "uncertain": False, "error": err} for i in range(len(paths))}
     m = cfg.get("model") or {}
-    threshold = float(m.get("threshold") or 0.24)
-    strict = dict(STRICT_THRESHOLDS)
-    try:
-        extra = m.get("strict_thresholds") or {}
-        if isinstance(extra, dict):
-            for k, v in extra.items():
-                strict[str(k)] = float(v)
-    except Exception:
-        pass
     allowed = set(_CLIP["names"] or get_label_names(cfg))
-    spans = _CLIP.get("spans") or [(i, i + 1) for i in range(len(allowed))]
-    negative = _CLIP.get("negative") or ""
-    neg_scale = float(m.get("negative_scale") or 1.0)
-    max_tags = int(m.get("max_tags_per_image") or 3)
-    exclusive_groups = m.get("exclusive_groups") or [["黑丝", "白丝"]]
-    margin = max(0.0, min(0.2, float(m.get("uncertain_margin") or 0.04)))
     mode = "thirds" if m.get("crop_fusion") else "single"
     results = {}
     prepped = [None] * len(paths)
@@ -600,34 +587,15 @@ def clip_analyze_batch(paths, cfg, batch_size=8):
             try:
                 pos = per_img_rows.get(idx) or []
                 sim = sims[pos].max(axis=0)
-                label_scores = np.array([sim[s:e].max() for s, e in spans])
-                if negative and len(sim) > max(e for _, e in spans):
-                    label_scores = label_scores - float(sim[-1]) * neg_scale
-                _apply_nude_boost(label_scores, _CLIP["names"], cfg, paths[idx])
-                hits, decisions = _clip_decisions(
-                    _CLIP["names"], label_scores, threshold, strict,
-                    max_tags=max_tags, exclusive_groups=exclusive_groups,
+                hits, decisions, uncertain = _score_and_decide(
+                    sim, cfg, allowed, path=paths[idx], default_threshold=0.24,
                 )
-                top = decisions[0] if decisions else None
-                near_threshold = bool(top and not hits and top["score"] >= top["threshold"] - margin)
-                close_pair = bool(
-                    len(decisions) > 1 and abs(decisions[0]["score"] - decisions[1]["score"]) < margin / 2
-                )
-                auto_high = bool(m.get("auto_tag_high_confidence_only"))
-                high_margin = max(0.0, float(m.get("high_conf_margin") or 0.0))
-                if auto_high and hits:
-                    if near_threshold or close_pair:
-                        hits = []
-                    else:
-                        hits = [t for t in hits
-                                if any(d["tag"] == t and (float(d["score"]) - float(d["threshold"])) >= high_margin
-                                       for d in decisions)]
                 results[idx] = {
                     "ok": True,
                     "tags": _normalize_tags(hits, allowed=allowed),
                     "scores": decisions,
                     "latency_ms": round((time.perf_counter() - started) * 1000, 2),
-                    "uncertain": near_threshold or close_pair,
+                    "uncertain": uncertain,
                     "error": "",
                 }
             except Exception as exc:

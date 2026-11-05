@@ -46,15 +46,8 @@ def _get_session(model_path):
     if _session is None or _session_path != model_path:
         with _session_lock:
             if _session is None or _session_path != model_path:
-                import onnxruntime as ort
-                opts = ort.SessionOptions()
-                opts.intra_op_num_threads = 2
-                opts.inter_op_num_threads = 1
-                opts.enable_cpu_mem_arena = False
-                opts.enable_mem_pattern = False
-                opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
-                _session = ort.InferenceSession(
-                    model_path, sess_options=opts, providers=["CPUExecutionProvider"])
+                from .model_runtime import create_cpu_session
+                _session = create_cpu_session(model_path)
                 _session_path = model_path
     return _session
 
