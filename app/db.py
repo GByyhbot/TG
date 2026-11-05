@@ -2,6 +2,7 @@ import logging
 import sqlite3
 import threading
 
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 log = logging.getLogger("tgcollector")
@@ -547,7 +548,7 @@ class Database:
                 ),
             )
             if tag_sources is not None:
-                image_id = self.conn.execute('SELECT id FROM images WHERE file_path=?',(str(file_path),)).fetchone()[0]
+                image_id = self.conn.execute("SELECT last_insert_rowid()").fetchone()[0]
                 self.conn.executemany('INSERT OR IGNORE INTO image_tag_sources VALUES (?,?,?)',
                     [(image_id,t,source) for source, values in tag_sources.items() for t in values])
             self.conn.execute(
@@ -1044,95 +1045,32 @@ class Database:
     # =====================================================
 
     def stats(self):
+        """全库概览统计：两趟聚合查询完成（图片 + 处理状态分布）。"""
+        image_row = self.conn.execute(
+            """
+            SELECT COUNT(*) AS images, COALESCE(SUM(size_bytes), 0) AS bytes
+            FROM images
+            WHERE status = 'active'
+            """
+        ).fetchone()
 
-        image_row = (
-            self.conn.execute(
-                """
-                SELECT
-                    COUNT(*) AS images,
-                    COALESCE(
-                        SUM(size_bytes),
-                        0
-                    ) AS bytes
-                FROM images
-                WHERE status = 'active'
-                """
-            ).fetchone()
-        )
-
-        processed_row = (
-            self.conn.execute(
-                """
-                SELECT
-                    COUNT(*) AS processed
-                FROM processed
-                """
-            ).fetchone()
-        )
-
-        duplicate_row = (
-            self.conn.execute(
-                """
-                SELECT
-                    COUNT(*) AS duplicate
-                FROM processed
-                WHERE status='duplicate'
-                """
-            ).fetchone()
-        )
-
-        error_row = (
-            self.conn.execute(
-                """
-                SELECT
-                    COUNT(*) AS errors
-                FROM processed
-                WHERE status='error'
-                """
-            ).fetchone()
-        )
-
-        skipped_row = (
-            self.conn.execute(
-                """
-                SELECT
-                    COUNT(*) AS skipped
-                FROM processed
-                WHERE status='skipped'
-                """
-            ).fetchone()
-        )
+        processed_row = self.conn.execute(
+            """
+            SELECT COUNT(*) AS processed,
+                   SUM(CASE WHEN status='duplicate' THEN 1 ELSE 0 END) AS duplicate,
+                   SUM(CASE WHEN status='error' THEN 1 ELSE 0 END) AS errors,
+                   SUM(CASE WHEN status='skipped' THEN 1 ELSE 0 END) AS skipped
+            FROM processed
+            """
+        ).fetchone()
 
         return {
-            "images":
-                image_row[
-                    "images"
-                ],
-
-            "bytes":
-                image_row[
-                    "bytes"
-                ],
-
-            "processed":
-                processed_row[
-                    "processed"
-                ],
-
-            "duplicate":
-                duplicate_row[
-                    "duplicate"
-                ],
-
-            "errors":
-                error_row[
-                    "errors"
-                ],
-
-            "skipped":
-                skipped_row[
-                    "skipped"
-                ],
+            "images": image_row["images"],
+            "bytes": image_row["bytes"],
+            "processed": processed_row["processed"],
+            "duplicate": int(processed_row["duplicate"] or 0),
+            "errors": int(processed_row["errors"] or 0),
+            "skipped": int(processed_row["skipped"] or 0),
         }
 
 
@@ -1163,312 +1101,96 @@ class Database:
         ).fetchone()
 
     # =====================================================
-    # 今日新增图片数量
+    # 今日统计（北京时间自然日）
     #
-    # created_at 使用 UTC
-    # +8 hours 转为北京时间
+    # created_at 使用 UTC；此处预计算今日零点的 UTC 边界做
+    # 可索引的范围比较（原 date(datetime(...,'+8 hours')) 写法
+    # 会使 created_at 索引失效，每次管理台刷新都全表扫描）。
     # =====================================================
+
+    def _today_bounds(self):
+        """今日（UTC+8）零点与明日零点对应的 UTC 时间串（与 CURRENT_TIMESTAMP 同格式）。"""
+        tz8 = timezone(timedelta(hours=8))
+        start = datetime.now(tz8).replace(hour=0, minute=0, second=0, microsecond=0)
+        fmt = "%Y-%m-%d %H:%M:%S"
+        return (
+            start.astimezone(timezone.utc).strftime(fmt),
+            (start + timedelta(days=1)).astimezone(timezone.utc).strftime(fmt),
+        )
+
+    def _today_where(self, column="created_at"):
+        """今日过滤的 sargable WHERE 片段，参数由 _today_args 提供。"""
+        return f"{column} >= ? AND {column} < ?"
+
+    def _today_args(self):
+        return self._today_bounds()
 
     def today_saved_count(self):
-
         row = self.conn.execute(
-            """
-            SELECT
-                COUNT(*) AS count
-            FROM images
-
-            WHERE status = 'active'
-            AND date(
-                datetime(
-                    created_at,
-                    '+8 hours'
-                )
-            )
-            =
-            date(
-                'now',
-                '+8 hours'
-            )
-            """
+            "SELECT COUNT(*) AS count FROM images "
+            f"WHERE status='active' AND {self._today_where()}",
+            self._today_args(),
         ).fetchone()
-
-        if not row:
-
-            return 0
-
-        return (
-            row["count"]
-            or 0
-        )
-
-
-    # =====================================================
-    # 今日新增容量
-    # =====================================================
+        return int(row["count"] or 0) if row else 0
 
     def today_saved_bytes(self):
-
         row = self.conn.execute(
-            """
-            SELECT
-                COALESCE(
-                    SUM(size_bytes),
-                    0
-                ) AS bytes
-
-            FROM images
-
-            WHERE status = 'active'
-            AND date(
-                datetime(
-                    created_at,
-                    '+8 hours'
-                )
-            )
-            =
-            date(
-                'now',
-                '+8 hours'
-            )
-            """
+            "SELECT COALESCE(SUM(size_bytes), 0) AS bytes FROM images "
+            f"WHERE status='active' AND {self._today_where()}",
+            self._today_args(),
         ).fetchone()
-
-        if not row:
-
-            return 0
-
-        return (
-            row["bytes"]
-            or 0
-        )
-
-
-    # =====================================================
-    # 指定时间点之后的新增数量（created_at 为 UTC，直接比较）
-    # =====================================================
+        return int(row["bytes"] or 0) if row else 0
 
     def count_since(self, cutoff_utc):
-
+        """指定时间点之后的新增数量（created_at 为 UTC，直接比较）。"""
         row = self.conn.execute(
-            """
-            SELECT
-                COUNT(*) AS count
-            FROM images
-
-            WHERE created_at >= ?
-            """,
+            "SELECT COUNT(*) AS count FROM images WHERE created_at >= ?",
             (cutoff_utc,),
         ).fetchone()
-
-        if not row:
-
-            return 0
-
-        return (
-            row["count"]
-            or 0
-        )
-
-
-    # =====================================================
-    # 今日重复
-    # =====================================================
+        return int(row["count"] or 0) if row else 0
 
     def today_duplicate_count(self):
-
         row = self.conn.execute(
-            """
-            SELECT
-                COUNT(*) AS count
-
-            FROM processed
-
-            WHERE status='duplicate'
-
-            AND date(
-                datetime(
-                    created_at,
-                    '+8 hours'
-                )
-            )
-            =
-            date(
-                'now',
-                '+8 hours'
-            )
-            """
+            "SELECT COUNT(*) AS count FROM processed "
+            f"WHERE status='duplicate' AND {self._today_where()}",
+            self._today_args(),
         ).fetchone()
-
-        if not row:
-
-            return 0
-
-        return (
-            row["count"]
-            or 0
-        )
-
-
-    # =====================================================
-    # 今日失败
-    # =====================================================
+        return int(row["count"] or 0) if row else 0
 
     def today_failed_count(self):
-
         row = self.conn.execute(
-            """
-            SELECT
-                COUNT(*) AS count
-
-            FROM processed
-
-            WHERE status='error'
-              AND channel_key NOT LIKE 'orphan-%'
-
-            AND date(
-                datetime(
-                    created_at,
-                    '+8 hours'
-                )
-            )
-            =
-            date(
-                'now',
-                '+8 hours'
-            )
-            """
+            "SELECT COUNT(*) AS count FROM processed "
+            "WHERE status='error' AND channel_key NOT LIKE 'orphan-%' "
+            f"AND {self._today_where()}",
+            self._today_args(),
         ).fetchone()
-
-        if not row:
-
-            return 0
-
-        return (
-            row["count"]
-            or 0
-        )
-
-
-    # =====================================================
-    # 今日跳过
-    # =====================================================
+        return int(row["count"] or 0) if row else 0
 
     def today_skipped_count(self):
-
         row = self.conn.execute(
-            """
-            SELECT
-                COUNT(*) AS count
-
-            FROM processed
-
-            WHERE status='skipped'
-
-            AND date(
-                datetime(
-                    created_at,
-                    '+8 hours'
-                )
-            )
-            =
-            date(
-                'now',
-                '+8 hours'
-            )
-            """
+            "SELECT COUNT(*) AS count FROM processed "
+            f"WHERE status='skipped' AND {self._today_where()}",
+            self._today_args(),
         ).fetchone()
-
-        if not row:
-
-            return 0
-
-        return (
-            row["count"]
-            or 0
-        )
-
-
-    # =====================================================
-    # 今日分类统计
-    # =====================================================
+        return int(row["count"] or 0) if row else 0
 
     def today_category_stats(self):
-
         return self.conn.execute(
-            """
-            SELECT
-                category,
-
-                COUNT(*) AS count,
-
-                COALESCE(
-                    SUM(size_bytes),
-                    0
-                ) AS bytes
-
-            FROM images
-
-            WHERE status = 'active'
-            AND date(
-                datetime(
-                    created_at,
-                    '+8 hours'
-                )
-            )
-            =
-            date(
-                'now',
-                '+8 hours'
-            )
-
-            GROUP BY category
-
-            ORDER BY count DESC
-            """
+            "SELECT category, COUNT(*) AS count, COALESCE(SUM(size_bytes), 0) AS bytes "
+            "FROM images "
+            f"WHERE status='active' AND {self._today_where()} "
+            "GROUP BY category ORDER BY count DESC",
+            self._today_args(),
         ).fetchall()
 
-
-    # =====================================================
-    # 今日来源频道统计
-    # =====================================================
-
     def today_channel_stats(self):
-
         return self.conn.execute(
-            """
-            SELECT
-                channel_title,
-
-                channel_key,
-
-                COUNT(*) AS count,
-
-                COALESCE(
-                    SUM(size_bytes),
-                    0
-                ) AS bytes
-
-            FROM images
-
-            WHERE status = 'active'
-            AND date(
-                datetime(
-                    created_at,
-                    '+8 hours'
-                )
-            )
-            =
-            date(
-                'now',
-                '+8 hours'
-            )
-
-            GROUP BY
-                channel_key,
-                channel_title
-
-            ORDER BY count DESC
-            """
+            "SELECT channel_title, channel_key, COUNT(*) AS count, "
+            "COALESCE(SUM(size_bytes), 0) AS bytes "
+            "FROM images "
+            f"WHERE status='active' AND {self._today_where()} "
+            "GROUP BY channel_key, channel_title ORDER BY count DESC",
+            self._today_args(),
         ).fetchall()
 
 
@@ -1690,31 +1412,37 @@ class Database:
             args,
         ).fetchall()
 
-        groups = []
-        for row in rows:
-            last_row = None
-            if row["last_id"]:
-                last_row = self.conn.execute(
-                    "SELECT file_path FROM images WHERE id=?",
-                    (row["last_id"],),
-                ).fetchone()
-            groups.append({
+        # 封面路径用一趟 IN 查询取回，替代每组一次的 N+1 查询
+        covers = {}
+        last_ids = [int(r["last_id"]) for r in rows if r["last_id"]]
+        if last_ids:
+            placeholders = ",".join("?" for _ in last_ids)
+            for crow in self.conn.execute(
+                f"SELECT id, file_path FROM images WHERE id IN ({placeholders})",
+                last_ids,
+            ):
+                covers[crow["id"]] = crow["file_path"]
+
+        groups = [
+            {
                 "key": str(row["group_key"]),
                 "name": str(row["group_name"]),
                 "count": int(row["cnt"]),
-                "cover_file": last_row["file_path"] if last_row else "",
-            })
+                "cover_file": covers.get(int(row["last_id"]), "") if row["last_id"] else "",
+            }
+            for row in rows
+        ]
         return groups
 
     def channel_health(self, limit=200):
         """返回每个频道的最后入库时间、今日新增、总数（用于健康监控）。"""
+        start, end = self._today_bounds()
         rows = self.conn.execute(
             """
             SELECT channel_key, channel_title,
                    COUNT(*) AS total,
                    MAX(created_at) AS last_at,
-                   SUM(CASE WHEN date(datetime(created_at, '+8 hours')) =
-                                 date('now', '+8 hours')
+                   SUM(CASE WHEN created_at >= ? AND created_at < ?
                             THEN 1 ELSE 0 END) AS today_count,
                    (SELECT updated_at FROM channel_cursors cc
                     WHERE cc.channel_key = images.channel_key) AS last_scan
@@ -1724,7 +1452,7 @@ class Database:
             ORDER BY last_at DESC
             LIMIT ?
             """,
-            (int(limit),),
+            (start, end, int(limit)),
         ).fetchall()
         result = []
         for row in rows:

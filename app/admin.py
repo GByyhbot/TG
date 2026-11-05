@@ -1,328 +1,173 @@
 import asyncio
-
 import base64
-
 import binascii
-
 import hmac
-
 import html
-
 import logging
-
 import os
-
 import re
-
 import secrets
-
 import shutil
-
 import threading
-
 import time
-
 from datetime import datetime
-
 from pathlib import Path
-
 log = logging.getLogger("admin")
-
 MAX_BODY_BYTES = 128 * 1024
-
 MAX_GROUPS = 100
-
 MAX_SOURCES_PER_GROUP = 100
-
 DOWNLOAD_NUMBER_FIELDS = {
-
     "min_width": (int, 0, 100000),
-
     "min_height": (int, 0, 100000),
-
     "min_size_kb": (int, 0, 1048576),
-
     "max_size_mb": (float, 0, 10240),
-
     "max_pixels": (int, 0, 1000000000),
-
     "phash_distance": (int, 0, 64),
-
     "dhash_distance": (int, 0, 64),
-
     "history_limit": (int, 0, 1000000),
-
 }
 
 
 def parse_channel_form(form):
-
     try:
-
         count = int(form.get("count", ["0"])[0])
-
     except (TypeError, ValueError) as exc:
-
         raise ValueError("分类数量无效。") from exc
-
     if not 0 <= count <= MAX_GROUPS:
-
         raise ValueError(f"分类数量必须在 0 到 {MAX_GROUPS} 之间。")
-
     channels = []
-
     enabled_sources = {}
-
     for index in range(count):
-
         name = form.get(f"name_{index}", [""])[0].strip()
-
         category = form.get(f"category_{index}", [""])[0].strip()
-
         enabled = f"enabled_{index}" in form
-
         source_text = form.get(f"sources_{index}", [""])[0]
-
         sources = []
-
         for raw_source in source_text.splitlines():
-
             source = raw_source.strip()
-
             if source and source not in sources:
-
                 sources.append(source)
-
         if not name and not category and not sources:
-
             continue
-
         if not name or len(name) > 80:
-
             raise ValueError(f"第 {index + 1} 行名称为空或超过 80 个字符。")
-
         if (
-
             not category
-
             or len(category) > 80
-
             or not re.fullmatch(r"[\w.-]+", category, flags=re.UNICODE)
-
             or category.startswith(".")
-
             or ".." in category
-
         ):
-
             raise ValueError(
-
                 f"第 {index + 1} 行目录名无效，只能使用文字、数字、下划线、点和短横线。"
-
             )
-
         if len(sources) > MAX_SOURCES_PER_GROUP:
-
             raise ValueError(
-
                 f"第 {index + 1} 行来源超过 {MAX_SOURCES_PER_GROUP} 个。"
-
             )
-
         if any(len(source) > 200 for source in sources):
-
             raise ValueError(f"第 {index + 1} 行存在超过 200 字符的来源。")
-
         if enabled and not sources:
-
             raise ValueError(f"第 {index + 1} 行已启用，但没有频道来源。")
-
         if enabled:
-
             for source in sources:
-
                 source_key = re.sub(
-
                     r"^https?://t\.me/",
-
                     "",
-
                     source.strip(),
-
                     flags=re.I,
-
                 ).split("?", 1)[0].strip("/@").casefold()
-
                 if source_key in enabled_sources:
-
                     raise ValueError(
-
                         f"第 {index + 1} 行与第 {enabled_sources[source_key]} 行使用了相同频道来源。"
-
                     )
-
                 enabled_sources[source_key] = index + 1
-
         download = {}
-
         for key, (converter, minimum, maximum) in DOWNLOAD_NUMBER_FIELDS.items():
-
             raw_value = form.get(f"rule_{key}_{index}", [""])[0].strip()
-
             if not raw_value:
-
                 continue
-
             try:
-
                 value = converter(raw_value)
-
             except (TypeError, ValueError) as exc:
-
                 raise ValueError(
-
                     f"第 {index + 1} 行的 {key} 必须是数字。"
-
                 ) from exc
-
             if not minimum <= value <= maximum:
-
                 raise ValueError(
-
                     f"第 {index + 1} 行的 {key} 必须在 {minimum} 到 {maximum} 之间。"
-
                 )
-
             download[key] = value
-
         phash_mode = form.get(f"rule_phash_enabled_{index}", [""])[0]
-
         if phash_mode == "on":
-
             download["phash_enabled"] = True
-
         elif phash_mode == "off":
-
             download["phash_enabled"] = False
-
         elif phash_mode not in ("", "inherit"):
-
             raise ValueError(f"第 {index + 1} 行的 pHash 设置无效。")
-
         channel = {
-
             "name": name,
-
             "category": category,
-
             "enabled": enabled,
-
             "sources": sources,
-
         }
-
         if download:
-
             channel["download"] = download
-
         channels.append(channel)
-
     return channels
 
+
 def _rule_value(rules, key):
-
     value = rules.get(key, "")
-
     return html.escape(str(value), quote=True) if value != "" else ""
 
+
 def _render_dashboard(status, csrf_token, backups=None):
-
     if not status:
-
         return ""
-
     healthy = bool(status.get("healthy"))
-
     state_text = "运行正常" if healthy else "需要检查"
-
     state_class = "on" if healthy else "bad"
-
     telegram_text = "已连接" if status.get("telegram_connected") else "重连中"
-
     telegram_class = "good" if status.get("telegram_connected") else "warn"
-
     failure_class = "danger-card" if int(status.get("today_failed", 0)) else ""
-
     memory_percent = status.get("memory_percent")
-
     memory_class = (
-
         "danger-card"
-
         if memory_percent is not None and memory_percent >= 90
-
         else "warn"
-
         if memory_percent is not None and memory_percent >= 80
-
         else ""
-
     )
-
     disk_percent = status.get("disk_free_percent")
-
     disk_class = (
-
         "danger-card"
-
         if disk_percent is not None and disk_percent <= 8
-
         else "warn"
-
         if disk_percent is not None and disk_percent <= 15
-
         else ""
-
     )
-
     memory_detail = (
-
         f"{memory_percent:.1f}% / {status.get('memory_limit')}"
-
         if memory_percent is not None and status.get("memory_limit")
-
         else ""
-
     )
-
     disk_detail = f"剩余 {disk_percent:.1f}%" if disk_percent is not None else ""
-
     error_html = "".join(
-
         "<li><code>{}</code> · {}<small>{}</small></li>".format(
-
             html.escape(str(row.get("time", ""))),
-
             html.escape(str(row.get("reason", "未知错误"))),
-
             html.escape(
-
                 f"频道 {row.get('channel_key', '')} / 消息 {row.get('message_id', '')}"
-
             ),
-
         )
-
         for row in (status.get("recent_errors", []) or [])
-
     ) or '<li class="muted">最近没有错误</li>'
-
     status_labels = {
         "error": ("失败", "err"),
         "skipped": ("跳过", "skip"),
         "duplicate": ("重复", "dup"),
     }
-
     events_html = "".join(
         "<li class='ev-{2}'><code>{0}</code><span class='ev-badge'>{1}</span> {3}<small>{4}</small></li>".format(
             html.escape(str(row.get("time", ""))),
@@ -333,10 +178,8 @@ def _render_dashboard(status, csrf_token, backups=None):
         )
         for row in (status.get("recent_events", []) or [])
     ) or '<li class="muted">暂无处理记录</li>'
-
     def _health_dot(cls):
         return f'<span class="health-dot {cls}"></span>'
-
     channel_health_html = "".join(
         "<tr class='h-{1}'><td>{4}{0}</td><td>{2}</td><td class='num'>{3}</td></tr>".format(
             html.escape(str(row.get("channel", "未知频道"))),
@@ -347,27 +190,17 @@ def _render_dashboard(status, csrf_token, backups=None):
         )
         for row in (status.get("channel_health", []) or [])
     ) or '<tr><td colspan="3" class="muted">暂无频道数据</td></tr>'
-
     job_states = {
-
         "running": "执行中",
-
         "ok": "已完成",
-
         "error": "失败",
-
         "cancelled": "已取消",
-
         "queued": "排队中",
-
         "cancelling": "取消中",
-
         "interrupted": "已中断",
         "partial": "部分失败",
         "paused": "已暂停",
-
     }
-
     def _job_cancel_button(job):
         if job.get("state") not in ("running", "queued", "cancelling"):
             return ""
@@ -380,59 +213,32 @@ def _render_dashboard(status, csrf_token, backups=None):
             '<button type="submit" class="job-cancel-btn">取消</button></form>'
             % (safe_label, html.escape(csrf_token, quote=True), safe_label)
         )
-
     jobs_html = "".join(
-
         "<li><b>{}</b> · {}{}<small>{} · {}</small></li>".format(
-
             html.escape(str(job.get("label", "后台任务"))),
-
             html.escape(job_states.get(job.get("state"), "未知")),
-
             _job_cancel_button(job),
-
             html.escape(str(job.get("time", ""))),
-
             html.escape(str(job.get("detail", ""))),
-
         )
-
         for job in (status.get("background_jobs", []) or [])
-
     ) or '<li class="muted">暂无手动后台任务</li>'
-
     last_image = status.get("last_image") or {}
-
     if last_image:
-
         last_image_html = (
-
             '<p class="last-image" id="last-image"><b>最近入库</b> '
-
             f'<span>{html.escape(str(last_image.get("time", "")))} · '
-
             f'{html.escape(str(last_image.get("channel", "未知频道")))} · '
-
             f'{html.escape(str(last_image.get("path", "")))}</span></p>'
-
         )
-
     else:
-
         last_image_html = '<p class="last-image muted" id="last-image"><b>最近入库</b> <span>尚无入库图片</span></p>'
-
     token = html.escape(csrf_token, quote=True)
-
     backup_options = "".join(
-
         f'<option value="{html.escape(name, quote=True)}">{html.escape(name)}</option>'
-
         for name in (backups or [])
-
     )
-
     restore_html = ""
-
     if backup_options:
         restore_html = f"""
 
@@ -455,7 +261,6 @@ def _render_dashboard(status, csrf_token, backups=None):
         </div>
 
         """
-
     return f"""
 
     <section class="dashboard" id="overview" aria-labelledby="overview-title">
@@ -541,6 +346,7 @@ def _render_dashboard(status, csrf_token, backups=None):
 
     """
 
+
 def _read_public_api_key():
     """读取公开随机图 API 秘钥（管理页展示用）。
     读取失败时按"未启用"展示，与 webapi 的 fail-closed 校验口径一致，
@@ -552,6 +358,7 @@ def _read_public_api_key():
         return str(pub.get("api_key") or ""), bool(pub.get("enabled", False))
     except Exception:
         return "", False
+
 
 def _render_api_panel(csrf_token, pub_key, pub_enabled):
     """渲染公开随机图 API 配置面板（供独立页面与主页复用）。"""
@@ -613,49 +420,27 @@ def _render_api_panel(csrf_token, pub_key, pub_enabled):
 def _build_category_rows(channels, status):
     """生成分类配置行 HTML 列表（供主页与独立分类页复用）。"""
     category_counts = {
-
         str(item.get("category")): int(item.get("count", 0))
-
         for item in (status or {}).get("category_rows", [])
-
     }
-
     rows = []
-
     for index, channel in enumerate(channels):
-
         raw_name = str(channel.get("name", ""))
-
         name = html.escape(raw_name, quote=True)
-
         raw_category = str(channel.get("category", ""))
-
         category = html.escape(raw_category, quote=True)
-
         raw_sources = [str(source) for source in channel.get("sources", [])]
-
         sources = html.escape("\n".join(raw_sources))
-
         checked = " checked" if channel.get("enabled", True) else ""
-
         state = "监控中" if checked else "已停用"
-
         status_class = "on" if checked else "off"
-
         rules = channel.get("download", {}) or {}
-
         inherit_selected = " selected" if "phash_enabled" not in rules else ""
-
         on_selected = " selected" if rules.get("phash_enabled") is True else ""
-
         off_selected = " selected" if rules.get("phash_enabled") is False else ""
-
         details_open = " open" if rules else ""
-
         rule_badge = f"已覆盖 {len(rules)} 项" if rules else "使用全局设置"
-
         rows.append(
-
             f"""
 
             <section class="category-row" aria-labelledby="category-title-{index}">
@@ -710,9 +495,7 @@ def _build_category_rows(channels, status):
             </section>
 
             """
-
         )
-
     return rows
 
 
@@ -764,87 +547,81 @@ def render_navigation(active, csrf_token=""):
     return '<nav class="hero-actions" aria-label="页面导航">' + "".join(items) + f'<form method="post" action="/admin/logout" class="logout-form">{csrf_field}<button type="submit" class="nav-link">退出登录</button></form><button type="button" class="theme-button" id="theme-toggle" aria-label="切换深浅主题"><span class="theme-icon" aria-hidden="true">🌙</span><span class="theme-label">切换主题</span></button></nav>'
 
 
-def render_page(
+# 静态资源版本号：改动 admin.css / admin.js 时同步递增，强制浏览器刷新缓存
+ADMIN_CSS_VERSION = "20261106a"
+ADMIN_JS_VERSION = "20261106a"
+ADMIN_THEME_JS_VERSION = "20261106a"
 
-    csrf_token,
 
-    message="",
+def _theme_bootstrap_script():
+    return (
+        "<script>try{const savedTheme=localStorage.getItem('tg-theme');"
+        "document.documentElement.dataset.theme=savedTheme||"
+        "(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');}catch(_){}</script>"
+    )
 
-    error="",
 
-    status=None,
-
-    backups=None,
-
-):
-
+def render_shell(*, title, heading, subtitle, active, body, csrf_token,
+                 extra_scripts="", include_admin_js=True, main_class="main"):
+    """全部管理页共用的 HTML 外壳：<head> + 主题引导 + 品牌头 + 导航 + <main>。"""
     from .version import build_info
     release_version = html.escape(build_info()["release"])
-    notice = ""
-
-    if message:
-
-        notice = f'<div class="notice success" role="status"><span aria-hidden="true">✓</span><div><b>操作成功</b><p>{html.escape(message)}</p></div></div>'
-
-    elif error:
-
-        notice = f'<div class="notice error" role="alert"><span aria-hidden="true">!</span><div><b>操作失败</b><p>{html.escape(error)}</p></div></div>'
-
+    admin_js = f'<script src="/admin.js?v={ADMIN_JS_VERSION}"></script>' if include_admin_js else ""
     return f"""<!doctype html>
-
 <html lang="zh-CN">
-
 <head>
-
   <meta charset="utf-8">
-
   <meta name="viewport" content="width=device-width,initial-scale=1">
-
-  <title>TG 图库控制台</title>
-
-  <script>
-
-    try {{
-
-      const savedTheme = localStorage.getItem('tg-theme');
-
-      document.documentElement.dataset.theme = savedTheme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-
-    }} catch (_) {{}}
-
-  </script>
-
-  <link rel="stylesheet" href="/admin.css?v=20260920b">
-
+  <title>{html.escape(title)}</title>
+  {_theme_bootstrap_script()}
+  <link rel="stylesheet" href="/admin.css?v={ADMIN_CSS_VERSION}">
 </head>
-
 <body>
-
 <a href="#main-content" class="skip-link">跳到主要内容</a>
-
 <header class="hero">
-
   <div class="hero-inner">
-
-    <div class="brand"><div class="brand-mark" aria-hidden="true">TG</div><div><h1>TG 图库控制台</h1><p>采集状态、分类规则与维护操作集中管理 · {release_version}</p></div></div>
-
-    {render_navigation('/admin', csrf_token)}
-
+    <div class="brand"><div class="brand-mark" aria-hidden="true">TG</div><div><h1>{html.escape(heading)}</h1><p>{html.escape(subtitle)} · {release_version}</p></div></div>
+    {render_navigation(active, csrf_token)}
   </div>
-
 </header>
-
-<main id="main-content">
-
-  {notice}
-
-  {_render_dashboard(status or {}, csrf_token, backups)}
-
-
-
+<main id="main-content"{f' class="{main_class}"' if main_class and main_class != "main" else ''}>
+{body}
 </main>
+{admin_js}
+<script src="/admin-theme.js?v={ADMIN_THEME_JS_VERSION}"></script>
+{extra_scripts}
+</body></html>"""
 
-<script src="/admin.js?v=20260912"></script></body></html>"""
+
+def render_notice(message="", error="", success_text="操作成功", error_text="操作失败"):
+    """表单反馈通知条（成功/失败二选一），全部管理页共用。"""
+    if message:
+        return f'<div class="notice success" role="status"><span aria-hidden="true">✓</span><div><b>{html.escape(success_text)}</b><p>{html.escape(message)}</p></div></div>'
+    if error:
+        return f'<div class="notice error" role="alert"><span aria-hidden="true">!</span><div><b>{html.escape(error_text)}</b><p>{html.escape(error)}</p></div></div>'
+    return ""
+
+
+def render_page(
+    csrf_token,
+    message="",
+    error="",
+    status=None,
+    backups=None,
+):
+    notice = render_notice(message, error)
+    body = f"""
+  {notice}
+  {_render_dashboard(status or {}, csrf_token, backups)}
+"""
+    return render_shell(
+        title="TG 图库控制台",
+        heading="TG 图库控制台",
+        subtitle="采集状态、分类规则与维护操作集中管理",
+        active="/admin",
+        body=body,
+        csrf_token=csrf_token,
+    )
 
 
 def render_stats_page(
@@ -852,116 +629,7 @@ def render_stats_page(
     status=None,
 ):
     """渲染「图库统计」独立页面：分类占比 / 入库趋势 / 频道排行（原生 SVG）。"""
-    return """<!doctype html>
-
-<html lang="zh-CN">
-
-<head>
-
-  <meta charset="utf-8">
-
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-
-  <title>图库统计 · TG 图库控制台</title>
-
-  <script>
-
-    try {
-
-      const savedTheme = localStorage.getItem('tg-theme');
-
-      document.documentElement.dataset.theme = savedTheme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-
-    } catch (_) {}
-
-  </script>
-
-  <link rel="stylesheet" href="/admin.css?v=20260920b">
-
-</head>
-
-<body>
-
-<a href="#main-content" class="skip-link">跳到主要内容</a>
-
-<header class="hero">
-
-  <div class="hero-inner">
-
-    <div class="brand"><div class="brand-mark" aria-hidden="true">TG</div><div><h1>TG 图库控制台</h1><p>图库数据统计分析</p></div></div>
-
-    {render_navigation('/admin/stats', csrf_token)}
-
-  </div>
-
-</header>
-
-<main id="main-content" class="stats-main">
-
-  <div class="stats-head">
-
-    <div class="section-title">图库统计</div>
-
-    <div class="meta" id="stats-meta">加载中…</div>
-
-    <label class="days-picker">趋势天数
-
-      <select id="trend-days">
-
-        <option value="7">7 天</option>
-
-        <option value="14" selected>14 天</option>
-
-        <option value="30">30 天</option>
-
-      </select>
-
-    </label>
-
-  </div>
-
-  <div class="stats-grid">
-
-    <section class="stats-card">
-
-      <h2 class="stats-title">分类占比</h2>
-
-      <div id="chart-categories" class="chart-box"><p class="chart-empty">加载中…</p></div>
-
-    </section>
-
-    <section class="stats-card">
-
-      <h2 class="stats-title">每日入库趋势</h2>
-
-      <div id="chart-trend" class="chart-box"><p class="chart-empty">加载中…</p></div>
-
-    </section>
-
-    <section class="stats-card">
-
-      <h2 class="stats-title">AI 标签占比（Top 20）</h2>
-
-      <div id="chart-tags" class="chart-box"><p class="chart-empty">加载中…</p></div>
-
-    </section>
-
-    <section class="stats-card wide">
-
-      <h2 class="stats-title">频道热度排行（Top 20）</h2>
-
-      <div id="chart-channels" class="chart-box"><p class="chart-empty">加载中…</p></div>
-
-    </section>
-
-  </div>
-
-</main>
-
-<script src="/admin.js?v=20260912"></script>
-
-<script>
-
+    chart_script = """<script>
 (function(){
   var box = document.getElementById('chart-categories');
   function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
@@ -1035,11 +703,47 @@ def render_stats_page(
   document.getElementById('trend-days').addEventListener('change', load);
   load();
 })();
-</script>
-
-</body>
-
-</html>""".replace("{render_navigation('/admin/stats', csrf_token)}", render_navigation("/admin/stats", csrf_token))
+</script>"""
+    body = """
+  <div class="stats-head">
+    <div class="section-title">图库统计</div>
+    <div class="meta" id="stats-meta">加载中…</div>
+    <label class="days-picker">趋势天数
+      <select id="trend-days">
+        <option value="7">7 天</option>
+        <option value="14" selected>14 天</option>
+        <option value="30">30 天</option>
+      </select>
+    </label>
+  </div>
+  <div class="stats-grid">
+    <section class="stats-card">
+      <h2 class="stats-title">分类占比</h2>
+      <div id="chart-categories" class="chart-box"><p class="chart-empty">加载中…</p></div>
+    </section>
+    <section class="stats-card">
+      <h2 class="stats-title">每日入库趋势</h2>
+      <div id="chart-trend" class="chart-box"><p class="chart-empty">加载中…</p></div>
+    </section>
+    <section class="stats-card">
+      <h2 class="stats-title">AI 标签占比（Top 20）</h2>
+      <div id="chart-tags" class="chart-box"><p class="chart-empty">加载中…</p></div>
+    </section>
+    <section class="stats-card wide">
+      <h2 class="stats-title">频道热度排行（Top 20）</h2>
+      <div id="chart-channels" class="chart-box"><p class="chart-empty">加载中…</p></div>
+    </section>
+  </div>"""
+    return render_shell(
+        title="图库统计 · TG 图库控制台",
+        heading="TG 图库控制台",
+        subtitle="图库数据统计分析",
+        active="/admin/stats",
+        body=body,
+        csrf_token=csrf_token,
+        main_class="stats-main",
+        extra_scripts=chart_script,
+    )
 
 
 def render_categories_page(
@@ -1052,64 +756,18 @@ def render_categories_page(
 ):
     """渲染「分类配置」独立页面（双列卡片布局）。"""
     rows = _build_category_rows(channels, status)
-    notice = ""
-    if message:
-        notice = f'<div class="notice success" role="status"><span aria-hidden="true">\u2713</span><div><b>操作成功</b><p>{html.escape(message)}</p></div></div>'
-    elif error:
-        notice = f'<div class="notice error" role="alert"><span aria-hidden="true">!</span><div><b>操作失败</b><p>{html.escape(error)}</p></div></div>'
-    return f"""<!doctype html>
-
-<html lang="zh-CN">
-
-<head>
-
-  <meta charset="utf-8">
-
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-
-  <title>分类配置 · TG 图库控制台</title>
-
-  <script>
-
-    try {{
-
-      const savedTheme = localStorage.getItem('tg-theme');
-
-      document.documentElement.dataset.theme = savedTheme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-
-    }} catch (_) {{}}
-
-  </script>
-
-  <link rel="stylesheet" href="/admin.css?v=20260920b">
-
-</head>
-
-<body>
-
-<a href="#main-content" class="skip-link">跳到主要内容</a>
-
-<header class="hero">
-
-  <div class="hero-inner">
-
-    <div class="brand"><div class="brand-mark" aria-hidden="true">TG</div><div><h1>TG 图库控制台</h1><p>分类监控与规则配置</p></div></div>
-
-    {render_navigation('/admin/categories', csrf_token)}
-
-  </div>
-
-</header>
-
-<main id="main-content">
-
+    notice = render_notice(message, error)
+    body = f"""
   {notice}
-
-  {_render_categories_section(csrf_token, rows)}
-
-</main>
-
-<script src="/admin.js?v=20260912"></script></body></html>"""
+  {_render_categories_section(csrf_token, rows)}"""
+    return render_shell(
+        title="分类配置 · TG 图库控制台",
+        heading="TG 图库控制台",
+        subtitle="分类监控与规则配置",
+        active="/admin/categories",
+        body=body,
+        csrf_token=csrf_token,
+    )
 
 
 def render_api_page(
@@ -1119,106 +777,20 @@ def render_api_page(
 ):
     """渲染「公开随机图 API」独立配置页面。"""
     _pub_key, _pub_enabled = _read_public_api_key()
-    notice = ""
-    if message:
-        notice = f'<div class="notice success" role="status"><span aria-hidden="true">\u2713</span><div><b>操作成功</b><p>{html.escape(message)}</p></div></div>'
-    elif error:
-        notice = f'<div class="notice error" role="alert"><span aria-hidden="true">!</span><div><b>操作失败</b><p>{html.escape(error)}</p></div></div>'
+    notice = render_notice(message, error)
     panel = _render_api_panel(csrf_token, _pub_key, _pub_enabled)
-    return f"""<!doctype html>
-
-<html lang="zh-CN">
-
-<head>
-
-  <meta charset="utf-8">
-
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-
-  <title>API 管理 · TG 图库控制台</title>
-
-  <script>
-
-    try {{
-
-      const savedTheme = localStorage.getItem('tg-theme');
-
-      document.documentElement.dataset.theme = savedTheme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-
-    }} catch (_) {{}}
-
-  </script>
-
-  <link rel="stylesheet" href="/admin.css?v=20260920b">
-
-</head>
-
-<body>
-
-<a href="#main-content" class="skip-link">跳到主要内容</a>
-
-<header class="hero">
-
-  <div class="hero-inner">
-
-    <div class="brand"><div class="brand-mark" aria-hidden="true">TG</div><div><h1>TG 图库控制台</h1><p>API 接口与访问秘钥管理</p></div></div>
-
-    {render_navigation('/admin/api', csrf_token)}
-
-  </div>
-
-</header>
-
-<main id="main-content">
-
+    body = f"""
   {notice}
-
-  {panel}
-
-</main>
-
-<script>
-
-(function () {{
-  var tb = document.getElementById('theme-toggle');
-  function updateThemeButton() {{
-    var dark = document.documentElement.dataset.theme === 'dark';
-    tb.querySelector('.theme-icon').textContent = dark ? '\u2600' : '🌙';
-    tb.querySelector('.theme-label').textContent = dark ? '浅色模式' : '深色模式';
-    tb.setAttribute('aria-pressed', String(dark));
-  }}
-  tb.addEventListener('click', function () {{
-    var next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-    document.documentElement.dataset.theme = next;
-    try {{ localStorage.setItem('tg-theme', next); }} catch (_) {{}}
-    updateThemeButton();
-  }});
-  updateThemeButton();
-}})();
-document.addEventListener('click', function (e) {{
-  var t = e.target;
-  var btn = t && t.closest ? t.closest('.copy-btn') : null;
-  if (!btn) return;
-  var text = btn.getAttribute('data-copy') || '';
-  if (!text) return;
-  function fallback(txt) {{
-    var ta = document.createElement('textarea');
-    ta.value = txt; ta.style.position = 'fixed'; ta.style.opacity = '0';
-    document.body.appendChild(ta); ta.select();
-    try {{ document.execCommand('copy'); }} catch (_) {{}}
-    document.body.removeChild(ta);
-  }}
-  function done() {{
-    btn.classList.add('copied'); btn.textContent = '已复制';
-    setTimeout(function () {{ btn.classList.remove('copied'); btn.textContent = '复制'; }}, 1200);
-  }}
-  if (navigator.clipboard && navigator.clipboard.writeText) {{
-    navigator.clipboard.writeText(text).then(done, function () {{ fallback(text); done(); }});
-  }} else {{ fallback(text); done(); }}
-}});
-</script>
-
-</body></html>"""
+  {panel}"""
+    # 主题切换与复制按钮逻辑在全局 admin-theme.js / admin.js 中
+    return render_shell(
+        title="API 管理 · TG 图库控制台",
+        heading="TG 图库控制台",
+        subtitle="API 接口与访问秘钥管理",
+        active="/admin/api",
+        body=body,
+        csrf_token=csrf_token,
+    )
 
 
 def render_export_page(
@@ -1235,7 +807,6 @@ def render_export_page(
         notice = f'<div class="notice success" role="status"><span aria-hidden="true">\u2713</span><div><b>操作成功</b><p>{_html.escape(message)}</p></div></div>'
     elif error:
         notice = f'<div class="notice error" role="alert"><span aria-hidden="true">!</span><div><b>操作失败</b><p>{_html.escape(error)}</p></div></div>'
-
     rows = []
     total_bytes = 0
     for c in categories or []:
@@ -1249,59 +820,10 @@ def render_export_page(
     if not rows:
         rows.append('<tr><td colspan="3">图库为空。</td></tr>')
     rows_block = "".join(rows)
-
-    return f"""<!doctype html>
-
-<html lang="zh-CN">
-
-<head>
-
-  <meta charset="utf-8">
-
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-
-  <title>数据导出 · TG 图库控制台</title>
-
-  <script>
-
-    try {{
-
-      const savedTheme = localStorage.getItem('tg-theme');
-
-      document.documentElement.dataset.theme = savedTheme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-
-    }} catch (_) {{}}
-
-  </script>
-
-  <link rel="stylesheet" href="/admin.css?v=20260920b">
-
-</head>
-
-<body>
-
-<a href="#main-content" class="skip-link">跳到主要内容</a>
-
-<header class="hero">
-
-  <div class="hero-inner">
-
-    <div class="brand"><div class="brand-mark" aria-hidden="true">TG</div><div><h1>TG 图库控制台</h1><p>图库元数据分类清单与导出</p></div></div>
-
-    {render_navigation('/admin/export', csrf_token)}
-
-  </div>
-
-</header>
-
-<main id="main-content" class="page-main">
-
+    body = f"""
   {notice}
-
   <section class="config-section">
-
     <div class="section-head"><div><span class="eyebrow">EXPORT</span><h2>元数据导出</h2><p>导出全库图片元数据（分类 / 频道 / 尺寸 / 体积 / 标签 / 收藏 / 时间等）。</p></div></div>
-
     <div class="export-actions" style="display:flex;gap:14px;flex-wrap:wrap;margin:18px 0 6px">
       <a class="export-card csv" href="/admin/export/csv">
         <span class="export-icon" aria-hidden="true">&#11015;</span>
@@ -1312,26 +834,53 @@ def render_export_page(
         <span class="export-main"><b>下载 JSON</b><small>保留全字段的结构化数据</small></span>
       </a>
     </div>
-
     <div class="section-head" style="margin-top:8px"><div><span class="eyebrow">CATEGORIES</span><h2>分类清单</h2><p>共 {len(categories or [])} 个分类，图片 {total:,} 张，占用 {total_bytes / 1048576:.1f} MB。</p></div></div>
-
     <div style="overflow-x:auto">
       <table class="stat-table" style="width:100%;border-collapse:collapse;table-layout:fixed">
         <thead><tr><th style="text-align:left;padding:10px;width:45%">分类</th><th style="text-align:right;padding:10px;width:25%">图片数</th><th style="text-align:right;padding:10px;width:30%">占用</th></tr></thead>
         <tbody>{rows_block}</tbody>
       </table>
     </div>
+  </section>"""
+    return render_shell(
+        title="数据导出 · TG 图库控制台",
+        heading="TG 图库控制台",
+        subtitle="图库元数据分类清单与导出",
+        active="/admin/export",
+        body=body,
+        csrf_token=csrf_token,
+        main_class="page-main",
+    )
 
-  </section>
 
-</main>
+def _tag_rule_fields(rule=None, new_rule=False):
+    """标签规则的 13 个输入字段（编辑行与新增表单共用，rule 为空 dict 表示新增表单）。"""
+    rule = rule or {}
 
-<script src="/admin.js?v=20260912"></script>
+    def v(key, default=""):
+        value = rule.get(key)
+        return html.escape(str(value if value not in (None, "") else default), quote=True)
 
-</body>
+    def n(key):
+        value = rule.get(key)
+        return value if value not in (None, "") else 0
 
-</html>
-"""
+    checked = " checked" if (new_rule or bool(rule.get("enabled", True))) else ""
+    return (
+        f'<div class="field"><label>规则名</label><input type="text" name="name" value="{v("name")}" placeholder="例如：高清精选"></div>'
+        f'<div class="field"><label>分类（留空=全部）</label><input type="text" name="category" value="{v("category")}" placeholder="全部"></div>'
+        f'<div class="field"><label>频道（留空=全部）</label><input type="text" name="channel" value="{v("channel")}" placeholder="全部"></div>'
+        f'<div class="field"><label>最小宽</label><input type="number" min="0" name="min_width" value="{n("min_width")}"></div>'
+        f'<div class="field"><label>最大宽</label><input type="number" min="0" name="max_width" value="{n("max_width")}"></div>'
+        f'<div class="field"><label>最小高</label><input type="number" min="0" name="min_height" value="{n("min_height")}"></div>'
+        f'<div class="field"><label>最大高</label><input type="number" min="0" name="max_height" value="{n("max_height")}"></div>'
+        f'<div class="field"><label>最小体积(MB)</label><input type="number" min="0" step="0.1" name="min_size_mb" value="{n("min_size_mb")}"></div>'
+        f'<div class="field"><label>最大体积(MB)</label><input type="number" min="0" step="0.1" name="max_size_mb" value="{n("max_size_mb")}"></div>'
+        f'<div class="field"><label>日期起(YYYY-MM-DD)</label><input type="date" name="date_from" value="{v("date_from")}"></div>'
+        f'<div class="field"><label>日期止</label><input type="date" name="date_to" value="{v("date_to")}"></div>'
+        f'<div class="field"><label>自动标签（逗号分隔）*</label><input type="text" name="tags" value="{v("tags")}" required placeholder="精选,高清"></div>'
+        f'<div class="field check"><label class="check-label"><input type="checkbox" name="enabled" value="1"{checked}> 启用</label></div>'
+    )
 
 
 def render_tag_rules_page(
@@ -1341,178 +890,52 @@ def render_tag_rules_page(
     error="",
 ):
     """渲染「标签规则」独立页面：自动化打标签规则配置。"""
-    import html as _html
-    notice = ""
-    if message:
-        notice = f'<div class="notice success" role="status"><span aria-hidden="true">\u2713</span><div><b>操作成功</b><p>{_html.escape(message)}</p></div></div>'
-    elif error:
-        notice = f'<div class="notice error" role="alert"><span aria-hidden="true">!</span><div><b>操作失败</b><p>{_html.escape(error)}</p></div></div>'
-
+    notice = render_notice(message, error)
     rows_html = []
     for idx, r in enumerate(rules):
         if not isinstance(r, dict):
             continue
-        name = _html.escape(str(r.get("name") or ""))
-        category = _html.escape(str(r.get("category") or ""))
-        channel = _html.escape(str(r.get("channel") or ""))
-        tags = _html.escape(str(r.get("tags") or ""))
-        enabled = bool(r.get("enabled", True))
         rows_html.append(
             f'<form method="post" action="/admin/tag-rules/save" class="rule-row">'
-            f'<input type="hidden" name="csrf" value="{_html.escape(csrf_token, quote=True)}">'
+            f'<input type="hidden" name="csrf" value="{html.escape(csrf_token, quote=True)}">'
             f'<input type="hidden" name="index" value="{idx}">'
-            f'<div class="field"><label>规则名</label><input type="text" name="name" value="{name}" placeholder="例如：高清精选"></div>'
-            f'<div class="field"><label>分类（留空=全部）</label><input type="text" name="category" value="{category}" placeholder="全部"></div>'
-            f'<div class="field"><label>频道（留空=全部）</label><input type="text" name="channel" value="{channel}" placeholder="全部"></div>'
-            f'<div class="field"><label>最小宽</label><input type="number" min="0" name="min_width" value="{r.get("min_width") or 0}"></div>'
-            f'<div class="field"><label>最大宽</label><input type="number" min="0" name="max_width" value="{r.get("max_width") or 0}"></div>'
-            f'<div class="field"><label>最小高</label><input type="number" min="0" name="min_height" value="{r.get("min_height") or 0}"></div>'
-            f'<div class="field"><label>最大高</label><input type="number" min="0" name="max_height" value="{r.get("max_height") or 0}"></div>'
-            f'<div class="field"><label>最小体积(MB)</label><input type="number" min="0" step="0.1" name="min_size_mb" value="{r.get("min_size_mb") or 0}"></div>'
-            f'<div class="field"><label>最大体积(MB)</label><input type="number" min="0" step="0.1" name="max_size_mb" value="{r.get("max_size_mb") or 0}"></div>'
-            f'<div class="field"><label>日期起(YYYY-MM-DD)</label><input type="date" name="date_from" value="{_html.escape(str(r.get("date_from") or ""))}"></div>'
-            f'<div class="field"><label>日期止</label><input type="date" name="date_to" value="{_html.escape(str(r.get("date_to") or ""))}"></div>'
-            f'<div class="field"><label>自动标签（逗号分隔）*</label><input type="text" name="tags" value="{tags}" required placeholder="精选,高清"></div>'
-            f'<div class="field check"><label class="check-label"><input type="checkbox" name="enabled" value="1" {"checked" if enabled else ""}> 启用</label></div>'
+            f'{_tag_rule_fields(r)}'
             f'<div class="rule-actions"><button type="submit" class="btn primary">保存</button>'
             f'<button type="submit" formaction="/admin/tag-rules/delete" class="btn danger" formnovalidate>删除</button></div>'
             f'</form>'
         )
     if not rows_html:
         rows_html.append('<p class="empty-note">还没有标签规则。新增一条规则后，入库图片将按规则自动打标签。</p>')
-
     rows_block = "".join(rows_html)
-
-    return f"""<!doctype html>
-
-<html lang="zh-CN">
-
-<head>
-
-  <meta charset="utf-8">
-
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-
-  <title>标签规则 · TG 图库控制台</title>
-
-  <script>
-
-    try {{
-
-      const savedTheme = localStorage.getItem('tg-theme');
-
-      document.documentElement.dataset.theme = savedTheme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-
-    }} catch (_) {{}}
-
-  </script>
-
-  <link rel="stylesheet" href="/admin.css?v=20260920b">
-
-</head>
-
-<body>
-
-<a href="#main-content" class="skip-link">跳到主要内容</a>
-
-<header class="hero">
-
-  <div class="hero-inner">
-
-    <div class="brand"><div class="brand-mark" aria-hidden="true">TG</div><div><h1>TG 图库控制台</h1><p>自动化标签规则</p></div></div>
-
-    {render_navigation('/admin/tag-rules', csrf_token)}
-
-  </div>
-
-</header>
-
-<main id="main-content">
-
+    csrf_field = html.escape(csrf_token, quote=True)
+    body = f"""
   {notice}
-
   <section class="config-section">
-
     <div class="section-head"><div><span class="eyebrow">AUTOMATION</span><h2>自动标签规则</h2><p>按来源 / 尺寸 / 体积 / 时间匹配，命中后为入库图片自动打标签。新规则对新入库图片生效。</p></div></div>
-
     <div class="rules-grid">
-
       {rows_block}
-
     </div>
-
   </section>
-
   <section class="config-section">
-
     <div class="section-head"><div><span class="eyebrow">NEW RULE</span><h2>新增规则</h2><p>留空的匹配条件表示不限制。标签用逗号分隔。</p></div></div>
-
     <form method="post" action="/admin/tag-rules/add" class="rule-row rule-new">
-
-      <input type="hidden" name="csrf" value="{_html.escape(csrf_token, quote=True)}">
-
-      <div class="field"><label>规则名</label><input type="text" name="name" placeholder="例如：超清横图"></div>
-
-      <div class="field"><label>分类（留空=全部）</label><input type="text" name="category" placeholder="全部"></div>
-
-      <div class="field"><label>频道（留空=全部）</label><input type="text" name="channel" placeholder="全部"></div>
-
-      <div class="field"><label>最小宽</label><input type="number" min="0" name="min_width" value="0"></div>
-
-      <div class="field"><label>最大宽</label><input type="number" min="0" name="max_width" value="0"></div>
-
-      <div class="field"><label>最小高</label><input type="number" min="0" name="min_height" value="0"></div>
-
-      <div class="field"><label>最大高</label><input type="number" min="0" name="max_height" value="0"></div>
-
-      <div class="field"><label>最小体积(MB)</label><input type="number" min="0" step="0.1" name="min_size_mb" value="0"></div>
-
-      <div class="field"><label>最大体积(MB)</label><input type="number" min="0" step="0.1" name="max_size_mb" value="0"></div>
-
-      <div class="field"><label>日期起</label><input type="date" name="date_from"></div>
-
-      <div class="field"><label>日期止</label><input type="date" name="date_to"></div>
-
-      <div class="field"><label>自动标签（逗号分隔）*</label><input type="text" name="tags" required placeholder="精选,高清"></div>
-
-      <div class="field check"><label class="check-label"><input type="checkbox" name="enabled" value="1" checked> 启用</label></div>
-
+      <input type="hidden" name="csrf" value="{csrf_field}">
+      {_tag_rule_fields({}, new_rule=True)}
       <div class="rule-actions"><button type="submit" class="btn primary">添加规则</button></div>
-
     </form>
-
   </section>
-
   <section class="config-section">
-
     <div class="section-head"><div><span class="eyebrow">APPLY</span><h2>应用到现有图库</h2><p>将当前规则立即应用到库中所有图片（后台执行，数量大时耗时较长）。</p></div></div>
-
-    <form method="post" action="/admin/tag-rules/apply" style="display:inline"><input type="hidden" name="csrf" value="{_html.escape(csrf_token, quote=True)}"><button type="submit" class="btn primary">开始应用</button></form>
-
-  </section>
-
-</main>
-
-<script>
-
-(function () {{
-  var tb = document.getElementById('theme-toggle');
-  function updateThemeButton() {{
-    var dark = document.documentElement.dataset.theme === 'dark';
-    tb.querySelector('.theme-icon').textContent = dark ? '\u2600' : '🌙';
-    tb.querySelector('.theme-label').textContent = dark ? '浅色模式' : '深色模式';
-  }}
-  tb.addEventListener('click', function () {{
-    var next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-    document.documentElement.dataset.theme = next;
-    try {{ localStorage.setItem('tg-theme', next); }} catch (_) {{}}
-    updateThemeButton();
-  }});
-  updateThemeButton();
-}})();
-</script>
-
-</body></html>"""
+    <form method="post" action="/admin/tag-rules/apply" style="display:inline"><input type="hidden" name="csrf" value="{csrf_field}"><button type="submit" class="btn primary">开始应用</button></form>
+  </section>"""
+    return render_shell(
+        title="标签规则 · TG 图库控制台",
+        heading="TG 图库控制台",
+        subtitle="自动化标签规则",
+        active="/admin/tag-rules",
+        body=body,
+        csrf_token=csrf_token,
+    )
 
 
 def render_ai_validation_section(
@@ -1526,7 +949,6 @@ def render_ai_validation_section(
     """渲染 AI 人工验证区，既可嵌入整页，也可由前端单独替换。"""
     import html as _html
     from urllib.parse import quote as _quote
-
     validation = validation or {}
     selected_label = str(validation_label or "")
     total = int(validation.get("total") or 0)
@@ -1567,7 +989,6 @@ def render_ai_validation_section(
     else:
         generate_text = "生成第一轮验证候选"
         generate_disabled = ""
-
     review_html = '''<div class="ai-review-empty">
       <b>当前筛选下没有待复核样本</b>
       <p>可以切换标签，或重新生成验证候选。</p>
@@ -1613,7 +1034,6 @@ def render_ai_validation_section(
             <p class="ai-review-hint">支持键盘快捷键 1、2、S。操作后只更新此验证区。</p>
           </div>
         </div>'''
-
     return f'''<div id="ai-validation" class="task-output ai-validation-panel" data-label="{_html.escape(selected_label, quote=True)}" data-generating="{1 if generation_running else 0}">
       <div class="ai-validation-head">
         <div><span class="eyebrow">VALIDATION</span><h2>人工验证集</h2><p>人工结果用于计算指标和调整每个标签的识别阈值。</p></div>
@@ -1674,7 +1094,6 @@ def render_ai_classify_page(
     validation_label="",
     evaluation=None,
     metrics24=None,
-
     redis_status=None,
     message="",
     error="",
@@ -1686,7 +1105,6 @@ def render_ai_classify_page(
         notice = f'<div class="notice success" role="status"><span aria-hidden="true">\u2713</span><div><b>操作成功</b><p>{_html.escape(message)}</p></div></div>'
     elif error:
         notice = f'<div class="notice error" role="alert"><span aria-hidden="true">!</span><div><b>操作失败</b><p>{_html.escape(error)}</p></div></div>'
-
     cfg = cfg or {}
     enabled = "checked" if bool(cfg.get("enabled", True)) else ""
     keywords = cfg.get("keywords") or []
@@ -1721,7 +1139,6 @@ def render_ai_classify_page(
             f'<td><button type="submit" formaction="/admin/ai-label/delete" formnovalidate name="label" value="{_html.escape(n, quote=True)}" class="btn danger" onclick="return confirm(\'确定删除标签「{_html.escape(n)}」？已打该标签的图片不受影响，但后续不再识别该标签。\')">删除</button></td>'
             "</tr>"
         )
-
     ai_result = ai_result or {}
     queue_block = render_ai_queue(ai_result.get('queue'))
     res_running = bool(ai_result.get("running"))
@@ -1810,13 +1227,10 @@ def render_ai_classify_page(
             return ""
         W, H, PL, PR, PT, PB = 620, 132, 40, 12, 12, 18
         iw, ih = W - PL - PR, H - PT - PB
-
         def px(t):
             return PL + (float(t) - 0.30) / 0.30 * iw
-
         def py(v):
             return PT + (1.0 - max(0.0, min(1.0, float(v)))) * ih
-
         grid = ""
         for v in (0.0, 0.25, 0.5, 0.75, 1.0):
             y = py(v)
@@ -1857,7 +1271,6 @@ def render_ai_classify_page(
             + '<text x="' + str(PL + 80) + '" y="' + str(H - 4) + '" class="calib-legend" fill="#F4B393">— 召回率</text>'
             + "</svg>"
         )
-
     def _metric_row_short(x, csrf):
         rec = str(x.get("recommendation") or "collect")
         label = str(x.get("label") or "")
@@ -1899,7 +1312,6 @@ def render_ai_classify_page(
     metric_rows = "".join(
         _metric_row_short(x, csrf_token) for x in (validation.get("metrics") or [])
     )
-
     applicable_thresholds = int(validation.get("applicable_thresholds") or 0)
     apply_threshold_button = (
         f'<form method="post" action="/admin/ai-classify/validation/apply-thresholds" class="rule-actions">'
@@ -1907,51 +1319,7 @@ def render_ai_classify_page(
         f'<button class="btn" onclick="return confirm(\'仅应用样本充分、建议精确率至少 80%、召回率至少 25% 且 F0.5 明显提升的 {applicable_thresholds} 个阈值，确认继续？\')">应用 {applicable_thresholds} 个可靠建议</button></form>'
         if applicable_thresholds else ""
     )
-
-    return f"""<!doctype html>
-
-<html lang="zh-CN">
-
-<head>
-
-  <meta charset="utf-8">
-
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-
-  <title>AI 分类 · TG 图库控制台</title>
-
-  <script>
-
-    try {{
-
-      const savedTheme = localStorage.getItem('tg-theme');
-
-      document.documentElement.dataset.theme = savedTheme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-
-    }} catch (_) {{}}
-
-  </script>
-
-  <link rel="stylesheet" href="/admin.css?v=20260920b">
-
-</head>
-
-<body>
-
-  <header class="hero">
-
-    <div class="hero-inner">
-
-      <div class="brand"><div class="brand-mark" aria-hidden="true">TG</div><div><h1>TG 图库控制台</h1><p>AI 自动分类</p></div></div>
-
-      {render_navigation('/admin/ai-classify', csrf_token)}
-
-    </div>
-
-  </header>
-
-  <main class="page-main">
-
+    body = f"""
     {notice}
 
     <div class="section-head"><div><span class="eyebrow">AI</span><h2>AI 自动分类</h2><p>图像内容识别自动打标签（不移动文件 / 不改分类目录）。本地视觉特征 + 关键词语义零依赖实时分类。入库新图自动叠加本地分类。</p></div></div>
@@ -2039,10 +1407,6 @@ def render_ai_classify_page(
     <div class="task-output ai-evaluation" style="margin-top:20px"><span class="eyebrow">EVALUATION</span><h2>逐标签评估与阈值建议</h2><p>{'评估中：' + str(int(evaluation.get('done') or 0)) + '/' + str(int(evaluation.get('total') or 0)) + ('（复用已有分数 ' + str(int(evaluation.get('reused') or 0)) + ' · 重新识别 ' + str(int(evaluation.get('computed') or 0)) + '）' if not evaluation.get('force_rescore') else '（强制全量重算）') if evaluation.get('running') else ('上次评估：' + str(evaluation.get('time') or validation.get('updated_at') or '尚未运行') + ('（复用 ' + str(int(evaluation.get('reused') or 0)) + ' · 重算 ' + str(int(evaluation.get('computed') or 0)) + '）' if evaluation.get('time') else ''))}。评估使用人工复核为正/负的样本按当前模型计算分数，得出各标签精确率/召回率与建议阈值；可信建议（每类至少 10 正 10 负、建议精确率≥80%、召回率≥25%、F0.5 提升）可一键应用。</p><div class="evaluation-actions"><form method="post" action="/admin/ai-classify/validation/evaluate" class="rule-actions"><input type="hidden" name="csrf" value="{_html.escape(csrf_token, quote=True)}"><label class="check-label" style="font-size:12px"><input type="checkbox" name="force" value="1"> 强制重新识别全部样本分数（模型/识别词刚改动后勾选，较慢）</label><button class="btn primary" {'disabled' if evaluation.get('running') else ''}>重新计算指标</button></form>{apply_threshold_button}</div><div class="ai-table-wrap"><table class="ai-label-table"><tr><th>标签 / 结论</th><th>样本分布</th><th>精确率</th><th>召回率</th><th>F1</th><th>F0.5</th><th>当前 → 建议阈值</th></tr>{metric_rows}</table></div></div>
 
     </div>
-
-  </main>
-
-  <script src="/admin-theme.js?v=1"></script>
 
   <script>
   function bindAiValidation() {{
@@ -2150,9 +1514,18 @@ def render_ai_classify_page(
     if (event.key === '2') document.getElementById('review-negative')?.click();
     if (event.key.toLowerCase() === 's') document.getElementById('review-skip')?.click();
   }});
-  </script>
-
-</body></html>"""
+  </script>"""
+    # AI 页不加载 admin.js（无仪表盘轮询）；主题/页签切换由全局 admin-theme.js 负责
+    return render_shell(
+        title="AI 分类 · TG 图库控制台",
+        heading="TG 图库控制台",
+        subtitle="AI 自动分类",
+        active="/admin/ai-classify",
+        body=body,
+        csrf_token=csrf_token,
+        main_class="page-main",
+        include_admin_js=False,
+    )
 
 
 def _render_cleanup_section(csrf_token, cleanup=None):
@@ -2163,7 +1536,6 @@ def _render_cleanup_section(csrf_token, cleanup=None):
     c_keep = int(cleanup.get("keep_days", 90))
     c_min_mb = float(cleanup.get("min_size_mb", 0) or 0)
     c_max_w = int(cleanup.get("max_width", 0) or 0)
-
     return f"""
     <section class="config-section" id="disk-cleanup">
       <div class="section-head"><div><span class="eyebrow">CLEANUP</span><h2>磁盘自动清理</h2><p>按保留天数及图片条件清理旧图，直接释放磁盘空间。</p></div></div>
@@ -2214,7 +1586,6 @@ def render_junk_page(
         notice = f'<div class="notice success" role="status"><span aria-hidden="true">\u2713</span><div><b>操作成功</b><p>{_html.escape(message)}</p></div></div>'
     elif error:
         notice = f'<div class="notice error" role="alert"><span aria-hidden="true">!</span><div><b>操作失败</b><p>{_html.escape(error)}</p></div></div>'
-
     from .junk_detect import progress_state, REASON_LABELS
     scan_state = progress_state(scan_state or {}, scan_data or {})
     running = bool(scan_state.get("running"))
@@ -2229,12 +1600,10 @@ def render_junk_page(
     # 已删除数取删除日志总行数（文件），与「删除日志」板块一致；进程重启后不再归零
     if deleted_count is None:
         deleted_count = len(junk_log or [])
-
     def _thumb(it):
         rel = it.get("file_path") or ""
         url = "/images/" + _quote(rel, safe="/")
         return url
-
     pending_html = []
     for it in pending:
         rid = int(it.get("id") or 0)
@@ -2257,12 +1626,10 @@ def render_junk_page(
             f'</div></div>'
         )
     pending_block = "".join(pending_html) if pending_html else '<p class="empty-note">还没有疑似垃圾图。点击「重新扫描全库」对全库图片做 OCR 文字检测，识别聊天截屏 / 文字广告。</p>'
-
     log_lines = junk_log or []
     log_block = "".join(
         f"<tr><td>{_html.escape(str(ln))}</td></tr>" for ln in log_lines[:30]
     ) or '<tr><td class="empty-note">还没有删除记录</td></tr>'
-
     status_line = "扫描失败" if scan_err else ("扫描中" if running else ("已停止" if cancelled else ("已完成" if finished else "未开始")))
     # 上次扫描时间：进程内为空时用扫描结果文件兜底（容器重建后仍可显示历史记录）
     last_scan = started or str((scan_data or {}).get("scanned_at") or "")
@@ -2277,7 +1644,6 @@ def render_junk_page(
         <div class="prog-row"><span class="prog-label">状态</span><span class="prog-val">{status_line}</span></div>
         <div class="prog-row"><span class="prog-label">疑似</span><span class="prog-val"><b>{len(pending)}</b> 张待确认 · 已归档 {kept_count or 0} 张 · 已删除 {deleted_count} 张 · 待扫新图 {unscanned or 0}</span></div>
       </div>'''
-
     scan_actions = f'''
       <form method="post" action="/admin/junk/scan" class="inline-form" id="junk-scan-form">
         <input type="hidden" name="csrf" value="{_html.escape(csrf_token, quote=True)}">
@@ -2291,51 +1657,7 @@ def render_junk_page(
         <input type="hidden" name="csrf" value="{_html.escape(csrf_token, quote=True)}">
         <button type="submit" class="btn" id="junk-complete-btn" {"disabled" if (running or not pending) else ""} onclick="return confirm('确认完成本轮？待确认的 {len(pending)} 张将标记为保留并归档，不再列出，下次也不再扫描；之后新入库图片将自动开始新一轮扫描。')">完成本轮（{len(pending)}）</button>
       </form>'''
-
-    return f"""<!doctype html>
-
-<html lang="zh-CN">
-
-<head>
-
-  <meta charset="utf-8">
-
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-
-  <title>图库检测 · TG 图库控制台</title>
-
-  <script>
-
-    try {{
-
-      const savedTheme = localStorage.getItem('tg-theme');
-
-      document.documentElement.dataset.theme = savedTheme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-
-    }} catch (_) {{}}
-
-  </script>
-
-  <link rel="stylesheet" href="/admin.css?v=20260920b">
-
-</head>
-
-<body>
-
-  <header class="hero">
-
-    <div class="hero-inner">
-
-      <div class="brand"><div class="brand-mark" aria-hidden="true">TG</div><div><h1>TG 图库控制台</h1><p>文字广告检测、相似图审核与回收站</p></div></div>
-
-      {render_navigation('/admin/junk', csrf_token)}
-
-    </div>
-
-  </header>
-
-  <main class="page-main junk-page">
-
+    body = f"""
     {notice}
 
     <section class="config-section" id="similar-detection">
@@ -2609,232 +1931,131 @@ def render_junk_page(
   }})();
   </script>
 
-{detection_script}
-</body></html>"""
+{detection_script}"""
+    return render_shell(
+        title="图库检测 · TG 图库控制台",
+        heading="TG 图库控制台",
+        subtitle="文字广告检测、相似图审核与回收站",
+        active="/admin/junk",
+        body=body,
+        csrf_token=csrf_token,
+        main_class="page-main junk-page",
+        include_admin_js=False,
+    )
 
 
 class AdminServer:
-
     def __init__(
-
         self,
-
         cfg,
-
         config_path,
-
         data_dir,
-
         loop,
-
         reload_callback,
-
         status_callback=None,
-
         action_callback=None,
-
         health_callback=None,
-
         db_callback=None,
-
         request_cancel_callback=None,
-
         client_callback=None,
-
     ):
-
         self.cfg = cfg or {}
-
         self.data_dir = Path(data_dir)
-
         self.config_path = Path(config_path)
-
         self.backup_dir = Path(data_dir) / "config-backups"
-
         self.loop = loop
-
         self.reload_callback = reload_callback
-
         self.status_callback = status_callback
-
         self.action_callback = action_callback
-
         self.health_callback = health_callback
-
         self.db_callback = db_callback
-
         self.request_cancel_callback = request_cancel_callback
-
         self.client_callback = client_callback
-
         self.username = os.getenv("TG_ADMIN_USER", "admin")
-
         self.password = os.getenv("TG_ADMIN_PASSWORD", "")
-
         self.csrf_token = secrets.token_urlsafe(32)
-
         self.save_lock = threading.Lock()
-
         self.auth_lock = threading.Lock()
-
         self.auth_failures = {}
-
     def _authorized(self, header):
-
         if not header or not header.startswith("Basic "):
-
             return False
-
         try:
-
             decoded = base64.b64decode(header[6:], validate=True).decode("utf-8")
-
             username, separator, password = decoded.partition(":")
-
         except (binascii.Error, ValueError, UnicodeDecodeError):
-
             return False
-
         return bool(separator) and hmac.compare_digest(
-
             username, self.username
-
         ) and hmac.compare_digest(password, self.password)
-
     def _auth_blocked(self, address):
-
         cutoff = time.monotonic() - 300
-
         with self.auth_lock:
-
             failures = [
-
                 value
-
                 for value in self.auth_failures.get(address, [])
-
                 if value >= cutoff
-
             ]
-
             self.auth_failures[address] = failures
-
             return len(failures) >= 5
-
     def _record_auth_failure(self, address):
-
         with self.auth_lock:
-
             self.auth_failures.setdefault(address, []).append(time.monotonic())
-
     def _clear_auth_failures(self, address):
-
         with self.auth_lock:
-
             self.auth_failures.pop(address, None)
-
     def _load_channels(self):
-
         import yaml
-
         with self.config_path.open("r", encoding="utf-8") as file:
-
             config = yaml.safe_load(file) or {}
-
         return config.get("channels", []) or []
-
     def _backup_names(self):
-
         return [
-
             path.name
-
             for path in sorted(
-
                 self.backup_dir.glob("config-*.yaml"),
-
                 reverse=True,
-
             )[:10]
-
             if path.is_file()
-
         ]
-
     def _backup_current_config(self):
-
         self.backup_dir.mkdir(parents=True, exist_ok=True)
-
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-
         backup_path = self.backup_dir / f"config-{stamp}.yaml"
-
         shutil.copy2(self.config_path, backup_path)
-
         try:
-
             backup_path.chmod(0o600)
-
         except OSError:
-
             pass
-
         for old_backup in sorted(
-
             self.backup_dir.glob("config-*.yaml"),
-
             reverse=True,
-
         )[10:]:
-
             old_backup.unlink(missing_ok=True)
-
         return backup_path
-
     def _write_config(self, serialized):
-
         with self.config_path.open("w", encoding="utf-8", newline="\n") as file:
-
             file.write(serialized)
-
             file.flush()
-
             os.fsync(file.fileno())
-
     def _notify_config_changed(self):
         """Refresh non-channel runtime consumers after a successful save."""
         self._run_async(self.reload_callback, None)
-
     def _save_channels(self, channels):
-
         import yaml
-
         with self.save_lock:
-
             with self.config_path.open("r", encoding="utf-8") as file:
-
                 config = yaml.safe_load(file) or {}
-
             config["channels"] = channels
-
             serialized = yaml.safe_dump(
-
                 config,
-
                 allow_unicode=True,
-
                 sort_keys=False,
-
             )
-
             yaml.safe_load(serialized)
-
             self._backup_current_config()
-
             self._write_config(serialized)
-
         self._run_async(self.reload_callback, channels)
-
     def _save_public_api_key(self, api_key):
         import yaml
         api_key = str(api_key or "").strip()
@@ -2855,87 +2076,50 @@ class AdminServer:
             self._write_config(serialized)
         self._notify_config_changed()
         return True
-
     def _restore_backup(self, name):
-
         import yaml
-
         if not re.fullmatch(
-
             r"config-\d{8}-\d{6}-\d{6}\.yaml",
-
             str(name),
-
         ):
-
             raise ValueError("备份文件名无效。")
-
         self.backup_dir.mkdir(parents=True, exist_ok=True)
-
         backup_path = (self.backup_dir / str(name)).resolve()
-
         if (
-
             backup_path.parent != self.backup_dir.resolve()
-
             or not backup_path.is_file()
-
         ):
-
             raise ValueError("备份文件不存在。")
-
         with backup_path.open("r", encoding="utf-8") as file:
-
             config = yaml.safe_load(file) or {}
-
         if not isinstance(config, dict) or not isinstance(
-
             config.get("channels", []),
-
             list,
-
         ):
-
             raise ValueError("备份配置内容无效。")
-
         serialized = yaml.safe_dump(
-
             config,
-
             allow_unicode=True,
-
             sort_keys=False,
-
         )
-
         yaml.safe_load(serialized)
-
         with self.save_lock:
-
             self._backup_current_config()
-
             self._write_config(serialized)
-
         self._run_async(
-
             self.reload_callback,
-
             config.get("channels", []) or [],
-
         )
-
     def _load_tag_rules(self):
         import yaml
         with self.config_path.open("r", encoding="utf-8") as file:
             config = yaml.safe_load(file) or {}
         return config.get("tag_rules", []) or []
-
     def _load_cleanup(self):
         import yaml
         with self.config_path.open("r", encoding="utf-8") as file:
             config = yaml.safe_load(file) or {}
         return config.get("cleanup", {}) or {}
-
     def _save_cleanup(self, values):
         import yaml
         with self.save_lock:
@@ -2959,7 +2143,6 @@ class AdminServer:
             self._write_config(serialized)
         self._notify_config_changed()
         return config["cleanup"]
-
     def _save_tag_rules(self, rules):
         import yaml
         normalized = []
@@ -2993,7 +2176,6 @@ class AdminServer:
             self._write_config(serialized)
         self._notify_config_changed()
         return len(normalized)
-
     def _load_ai_classify(self):
         import yaml
         with self.config_path.open("r", encoding="utf-8") as file:
@@ -3004,23 +2186,19 @@ class AdminServer:
         cfg.setdefault("model", {})
         cfg.setdefault("labels", [])
         return cfg
-
     def _save_ai_classify(self, values):
         import yaml
-
         def _v(key, default=""):
             val = values.get(key)
             if isinstance(val, list):
                 val = val[0] if val else default
             return val or default
-
         # 读取旧配置：字段缺失时保留旧值，防止空提交覆盖标签/关键词
         try:
             with self.config_path.open("r", encoding="utf-8") as file:
                 old_ai = (yaml.safe_load(file) or {}).get("ai_classify", {}) or {}
         except Exception:
             old_ai = {}
-
         # 解析关键词规则：每行 "关键词:标签" 或 "关键词=标签"
         keywords = []
         for line in str(_v("keywords")).replace("\r\n", "\n").split("\n"):
@@ -3045,7 +2223,6 @@ class AdminServer:
             model_max_tags = max(1, min(8, int(_v("model_max_tags") or 3)))
         except Exception:
             model_max_tags = 3
-
         # 严格阈值：保留仍存在的旧值，被表单行覆盖；新增行带阈值则写入
         strict = dict(cur_model.get("strict_thresholds") or {})
         if not isinstance(strict, dict):
@@ -3080,7 +2257,6 @@ class AdminServer:
                     strict[new_name] = float(_v("new_label_threshold"))
             except Exception:
                 pass
-
         model = {
             "enabled": bool((values.get("model_enabled") or [""])[0]),
             "model_path": str(cur_model.get("model_path") or "/data/model/cn_clip_visual.onnx"),
@@ -3114,7 +2290,6 @@ class AdminServer:
             self._write_config(serialized)
         self._notify_config_changed()
         return new_cfg
-
     def _apply_ai_thresholds(self, thresholds):
         """备份配置后应用验证集筛选出的可靠逐标签阈值。"""
         import yaml
@@ -3151,7 +2326,6 @@ class AdminServer:
             self._write_config(serialized)
         self._notify_config_changed()
         return normalized
-
     def _delete_ai_label(self, label):
         """从 AI 分类标签列表删除一个标签（同时清理其严格阈值）。"""
         import yaml
@@ -3182,41 +2356,23 @@ class AdminServer:
             self._write_config(serialized)
         self._notify_config_changed()
         return label
-
     def _run_async(self, callback, *args):
-
         if callback is None or self.loop is None:
-
             return None
-
         future = asyncio.run_coroutine_threadsafe(
-
             callback(*args),
-
             self.loop,
-
         )
-
         return future.result(timeout=60)
-
     def _status(self):
-
         try:
-
             return self._run_async(self.status_callback) or {}
-
         except Exception as error:
-
             log.exception("读取运行状态失败")
-
             return {
-
                 "healthy": False,
-
                 "status_error": str(error),
-
             }
-
     def _db(self):
         """获取数据库句柄（用于导出等只读操作）。"""
         if not self.db_callback:
@@ -3226,27 +2382,16 @@ class AdminServer:
         except Exception:
             log.exception("读取数据库句柄失败")
             return None
-
     def _health(self):
-
         try:
-
             callback = self.health_callback or self.status_callback
-
             return self._run_async(callback) or {}
-
         except Exception as error:
-
             log.exception("读取健康状态失败")
-
             return {
-
                 "healthy": False,
-
                 "status_error": str(error),
-
             }
-
     def _request_cancel(self, label):
         # request_cancel 是同步函数（非协程），不能走 _run_async（仅接受 async 回调）。
         if self.request_cancel_callback is None:
@@ -3259,58 +2404,33 @@ class AdminServer:
 
 
     def _action(self, action, label=""):
-
         allowed = {
-
             "test_notify",
-
             "daily_report",
-
             "resolve_channels",
-
             "retry_errors",
-
             "run_maintenance",
 
 
 
             "rebuild_orphan_index",
-
             "generate_thumbs",
-
             "repair_thumbs",
-
             "apply_tag_rules",
-
             "run_cleanup",
-
             "rebuild_dhash",
-
             "scan_similar",
-
             "ai_classify",
-
             "rebuild_embeddings",
-
             "reset_ai_classify",
-
             "ai_classify_stop",
-
             "ai_validation_evaluate",
-
             "ai_validation_generate",
             "ai_validation_reset",
-
             "junk_scan",
-
             "junk_stop",
-
             "junk_complete",
-
         }
-
         if action not in allowed:
-
             raise ValueError("不支持的操作。")
-
         return self._run_async(self.action_callback, action, label)

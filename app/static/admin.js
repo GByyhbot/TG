@@ -333,20 +333,7 @@ if (refreshButton) {
   scheduleRefresh();
   updateRefreshLabel();
 }
-const themeButton = document.getElementById('theme-toggle');
-function updateThemeButton() {
-  const dark = document.documentElement.dataset.theme === 'dark';
-  themeButton.querySelector('.theme-icon').textContent = dark ? '\u2600' : '🌙';
-  themeButton.querySelector('.theme-label').textContent = dark ? '浅色模式' : '深色模式';
-  themeButton.setAttribute('aria-pressed', String(dark));
-}
-themeButton.addEventListener('click', () => {
-  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-  document.documentElement.dataset.theme = next;
-  try { localStorage.setItem('tg-theme', next); } catch (_) {}
-  updateThemeButton();
-});
-updateThemeButton();
+// 主题切换由全局 admin-theme.js 统一处理（避免双绑定）。
 filterRows();
 
 document.addEventListener('click', function(e){

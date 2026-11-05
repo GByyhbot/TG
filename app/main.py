@@ -274,6 +274,20 @@ BACKGROUND_JOBS = _load_background_jobs()
 
 NOTIFIER = None
 
+
+async def safe_notify(kind, *args):
+    """统一安全通知：NOTIFIER 未初始化或发送失败都不影响主流程（仅记日志）。
+    kind 为 TelegramNotify 的方法名：error / notify / send / reconnect。
+    返回底层发送结果（失败/未初始化为 False），需要回退通道时可用。"""
+    if NOTIFIER is None:
+        return False
+    try:
+        return await getattr(NOTIFIER, kind)(*args)
+    except Exception:
+        log.warning("通知发送失败", exc_info=True)
+        return False
+
+
 BOT_NOTIFIER = BotNotifier(CFG)
 
 INDEXER = LibraryIndexer(
@@ -354,11 +368,11 @@ def start_background(coroutine, label=None, heavy=False, cancel_hook=None):
                     time=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                 )
                 _persist_background_jobs()
-            if NOTIFIER is not None:
-                await NOTIFIER.error(
-                    f"后台任务失败：{label or '未命名任务'}",
-                    repr(error),
-                )
+            await safe_notify(
+                "error",
+                f"后台任务失败：{label or '未命名任务'}",
+                repr(error),
+            )
             return None
         else:
             if label:
@@ -1039,29 +1053,20 @@ async def process_message(
             # 错误通知
             # ---------------------------------------------
 
-            if NOTIFIER is not None:
-
-                try:
-
-                    await NOTIFIER.error(
-                        "图片处理失败",
-                        (
-                            f"频道："
-                            f"{channel_title}\n"
-                            f"Channel ID："
-                            f"{channel_key}\n"
-                            f"Message ID："
-                            f"{message.id}\n"
-                            f"错误："
-                            f"{repr(error)}"
-                        ),
-                    )
-
-                except Exception:
-
-                    log.exception(
-                        "发送错误通知失败"
-                    )
+            await safe_notify(
+                "error",
+                "图片处理失败",
+                (
+                    f"频道："
+                    f"{channel_title}\n"
+                    f"Channel ID："
+                    f"{channel_key}\n"
+                    f"Message ID："
+                    f"{message.id}\n"
+                    f"错误："
+                    f"{repr(error)}"
+                ),
+            )
 
 
 # =========================================================
@@ -1151,14 +1156,14 @@ async def resolve_channels():
                     previous["category"],
                     resolved["category"],
                 )
-                if NOTIFIER is not None:
-                    await NOTIFIER.error(
-                        "频道重复配置",
-                        (
-                            f"频道：{title}\n"
-                            f"分类：{previous['category']} / {resolved['category']}"
-                        ),
-                    )
+                await safe_notify(
+                    "error",
+                    "频道重复配置",
+                    (
+                        f"频道：{title}\n"
+                        f"分类：{previous['category']} / {resolved['category']}"
+                    ),
+                )
                 continue
 
             CHANNEL_BY_ID[
@@ -1186,21 +1191,14 @@ async def resolve_channels():
                 source,
             )
 
-            if NOTIFIER is not None:
-
-                try:
-
-                    await NOTIFIER.error(
-                        "频道解析失败",
-                        (
-                            f"频道：{source}\n"
-                            f"错误：{repr(error)}"
-                        ),
-                    )
-
-                except Exception:
-
-                    pass
+            await safe_notify(
+                "error",
+                "频道解析失败",
+                (
+                    f"频道：{source}\n"
+                    f"错误：{repr(error)}"
+                ),
+            )
 
 
 async def apply_runtime_config(channels=None):
@@ -1300,18 +1298,11 @@ async def on_new_message(event):
             "新消息处理失败"
         )
 
-        if NOTIFIER is not None:
-
-            try:
-
-                await NOTIFIER.error(
-                    "新消息监听异常",
-                    repr(error),
-                )
-
-            except Exception:
-
-                pass
+        await safe_notify(
+            "error",
+            "新消息监听异常",
+            repr(error),
+        )
 
 
 # =========================================================
@@ -1485,23 +1476,16 @@ async def _download_history_once():
                 ],
             )
 
-            if NOTIFIER is not None:
-
-                try:
-
-                    await NOTIFIER.error(
-                        "历史补采失败",
-                        (
-                            f"频道："
-                            f"{info['channel_title']}\n"
-                            f"错误："
-                            f"{repr(error)}"
-                        ),
-                    )
-
-                except Exception:
-
-                    pass
+            await safe_notify(
+                "error",
+                "历史补采失败",
+                (
+                    f"频道："
+                    f"{info['channel_title']}\n"
+                    f"错误："
+                    f"{repr(error)}"
+                ),
+            )
 
 
 # =========================================================
@@ -1848,6 +1832,20 @@ async def admin_health_snapshot():
 
 
 async def handle_admin_action(action, label=""):
+    # 一动作一后台任务的动作表：action → (任务标签, 协程工厂, 是否重任务)
+    background_actions = {
+        "resolve_channels": ("频道解析", lambda: resolve_channels(), False),
+        "retry_errors": ("失败重试", lambda: retry_failed_messages(20), False),
+        "run_maintenance": ("数据库维护", lambda: run_database_maintenance(force=True), True),
+        "rebuild_orphan_index": ("孤儿索引重建", lambda: rebuild_orphan_index(), True),
+        "generate_thumbs": ("缩略图生成", lambda: generate_thumbnails(), True),
+        "repair_thumbs": ("缩略图修复", lambda: generate_thumbnails(repair=True), True),
+        "apply_tag_rules": ("标签规则应用", lambda: apply_tag_rules_to_all(), False),
+        "run_cleanup": ("磁盘清理", lambda: run_cleanup(force=True), True),
+        "rebuild_dhash": ("感知哈希重建", lambda: rebuild_dhash_all(), True),
+        "scan_similar": ("相似图检测", lambda: scan_similar_all(), True),
+        "junk_complete": ("垃圾图批次归档", lambda: complete_junk_batch(), False),
+    }
     if action == "test_notify":
         if NOTIFIER is None or not await NOTIFIER.test_message():
             raise RuntimeError("通知未启用、目标未配置或发送失败。")
@@ -1858,44 +1856,10 @@ async def handle_admin_action(action, label=""):
             raise RuntimeError("日报未启用或发送失败。")
         return
 
-    if action == "resolve_channels":
-        start_background(resolve_channels(), "频道解析")
-        return
-
-    if action == "retry_errors":
-        start_background(retry_failed_messages(20), "失败重试")
-        return
-
-    if action == "run_maintenance":
-        start_background(run_database_maintenance(force=True), "数据库维护", heavy=True)
-        return
-
-    if action == "rebuild_orphan_index":
-        start_background(rebuild_orphan_index(), "孤儿索引重建", heavy=True)
-        return
-
-    if action == "generate_thumbs":
-        start_background(generate_thumbnails(), "缩略图生成", heavy=True)
-        return
-
-    if action == "repair_thumbs":
-        start_background(generate_thumbnails(repair=True), "缩略图修复", heavy=True)
-        return
-
-    if action == "apply_tag_rules":
-        start_background(apply_tag_rules_to_all(), "标签规则应用")
-        return
-
-    if action == "run_cleanup":
-        start_background(run_cleanup(force=True), "磁盘清理", heavy=True)
-        return
-
-    if action == "rebuild_dhash":
-        start_background(rebuild_dhash_all(), "感知哈希重建", heavy=True)
-        return
-
-    if action == "scan_similar":
-        start_background(scan_similar_all(), "相似图检测", heavy=True)
+    entry = background_actions.get(action)
+    if entry is not None:
+        job_label, factory, heavy = entry
+        start_background(factory(), job_label, heavy=heavy)
         return
 
     if action == "ai_classify":
@@ -2016,10 +1980,6 @@ async def handle_admin_action(action, label=""):
         _junk.SCAN_STATE["cancelled"] = True
         return
 
-    if action == "junk_complete":
-        start_background(complete_junk_batch(), "垃圾图批次归档")
-        return
-
     raise ValueError("不支持的操作。")
 
 
@@ -2050,14 +2010,12 @@ async def scan_junk_all(auto=False):
         if _junk.SCAN_STATE.get("cancelled"):
             raise asyncio.CancelledError("垃圾图扫描已停止")
         log.info("垃圾图扫描完成：扫描 %d 张，发现疑似 %d 张", scanned, found)
-        if NOTIFIER is not None and found:
-            try:
-                await NOTIFIER.notify(
-                    f"垃圾图扫描完成：扫描 {scanned} 张，发现疑似 {found} 张"
-                    "（聊天截屏 / 文字广告），可在管理台「垃圾图检测」页确认删除。"
-                )
-            except Exception:
-                pass
+        if found:
+            await safe_notify(
+                "notify",
+                f"垃圾图扫描完成：扫描 {scanned} 张，发现疑似 {found} 张"
+                "（聊天截屏 / 文字广告），可在管理台「垃圾图检测」页确认删除。",
+            )
     except Exception:
         log.exception("垃圾图扫描失败")
         raise
@@ -2094,13 +2052,10 @@ async def complete_junk_batch():
     try:
         n = await asyncio.to_thread(_junk.complete_batch, DATA_DIR)
         log.info("垃圾图批次归档完成：归档 %d 张", n)
-        if NOTIFIER is not None:
-            try:
-                await NOTIFIER.notify(
-                    f"垃圾图批次已归档：保留 {n} 张，本轮结束。新入库图片将自动开始新一轮扫描。"
-                )
-            except Exception:
-                pass
+        await safe_notify(
+            "notify",
+            f"垃圾图批次已归档：保留 {n} 张，本轮结束。新入库图片将自动开始新一轮扫描。",
+        )
     except Exception:
         log.exception("垃圾图批次归档失败")
 
@@ -2123,7 +2078,6 @@ async def rebuild_dhash_all():
         updated = 0
         missing = 0
         failed = 0
-        cursor_id = 0
         pending = []
 
         def _flush():
@@ -2131,37 +2085,32 @@ async def rebuild_dhash_all():
                 DB.bulk_set_hashes(pending)
                 pending.clear()
 
-        while True:
-            rows = [dict(r) for r in DB.image_records_after(cursor_id, limit=512)]
-            if not rows:
-                break
-            for row in rows:
-                cursor_id = row["id"]
-                if row.get("status") != "active":
-                    continue
-                scanned += 1
-                phash_value = (row.get("phash") or "").strip()
-                dhash_value = (row.get("dhash") or "").strip()
-                if phash_value and dhash_value:
-                    continue
-                rel = row.get("file_path") or ""
-                path = LIBRARY_DIR / rel
-                if not path.is_file():
-                    missing += 1
-                    continue
-                try:
-                    with Image.open(path) as img:
-                        if not phash_value:
-                            phash_value = perceptual_hash(img)
-                        if not dhash_value:
-                            dhash_value = difference_hash(img)
-                except Exception:
-                    failed += 1
-                    continue
-                pending.append((row["id"], phash_value, dhash_value))
-                updated += 1
-                if len(pending) >= 512:
-                    _flush()
+        for row in iter_image_records():
+            if row.get("status") != "active":
+                continue
+            scanned += 1
+            phash_value = (row.get("phash") or "").strip()
+            dhash_value = (row.get("dhash") or "").strip()
+            if phash_value and dhash_value:
+                continue
+            rel = row.get("file_path") or ""
+            path = LIBRARY_DIR / rel
+            if not path.is_file():
+                missing += 1
+                continue
+            try:
+                with Image.open(path) as img:
+                    if not phash_value:
+                        phash_value = perceptual_hash(img)
+                    if not dhash_value:
+                        dhash_value = difference_hash(img)
+            except Exception:
+                failed += 1
+                continue
+            pending.append((row["id"], phash_value, dhash_value))
+            updated += 1
+            if len(pending) >= 512:
+                _flush()
         _flush()
         try:
             DB.checkpoint()
@@ -2176,14 +2125,11 @@ async def rebuild_dhash_all():
             "感知哈希重建完成：扫描 %d，补算 %d，文件缺失 %d，失败 %d",
             stats["scanned"], stats["updated"], stats["missing"], stats["failed"],
         )
-        if NOTIFIER is not None:
-            try:
-                await NOTIFIER.notify(
-                    f"感知哈希重建完成：补算 {stats['updated']} 张"
-                    f"（文件缺失 {stats['missing']}，失败 {stats['failed']}）"
-                )
-            except Exception:
-                pass
+        await safe_notify(
+            "notify",
+            f"感知哈希重建完成：补算 {stats['updated']} 张"
+            f"（文件缺失 {stats['missing']}，失败 {stats['failed']}）",
+        )
     except Exception:
         log.exception("感知哈希重建失败")
 
@@ -2194,17 +2140,11 @@ async def scan_similar_all():
 
     def _do_scan():
         records = []
-        cursor_id = 0
-        while True:
-            rows = [dict(r) for r in DB.image_records_after(cursor_id, limit=512)]
-            if not rows:
-                break
-            for row in rows:
-                cursor_id = row["id"]
-                if row.get("status") == "duplicate_similar":
-                    continue
-                if row.get("status") == "active":
-                    records.append(row)
+        for row in iter_image_records():
+            if row.get("status") == "duplicate_similar":
+                continue
+            if row.get("status") == "active":
+                records.append(row)
         download_cfg = CFG.get("download") or {}
         phash_threshold = max(0, min(64, int(download_cfg.get("phash_distance", 12))))
         dhash_threshold = max(0, min(64, int(download_cfg.get("dhash_distance", 12))))
@@ -2357,41 +2297,32 @@ async def apply_tag_rules_to_all():
         rules = get_tag_rules()
         updated = 0
         scanned = 0
-        cursor_id = 0
-        while True:
-            rows = [dict(r) for r in DB.image_records_after(cursor_id, limit=512)]
-            if not rows:
-                break
-            for row in rows:
-                cursor_id = row["id"]
-                if row.get("status") != "active":
-                    continue
-                scanned += 1
-                new_tags = _tag_rules.match_tags(
-                    rules,
-                    category=row.get("category") or "",
-                    channel_key=row.get("channel_key") or "",
-                    message_date=row.get("message_date") or "",
-                    width=row.get("width") or 0,
-                    height=row.get("height") or 0,
-                    size_bytes=row.get("size_bytes") or 0,
-                )
-                if not new_tags:
-                    continue
-                existing = (row.get("tags") or "").strip()
-                tag_str = _tag_rules.merge_tags(existing, new_tags)
-                DB.set_tags(row["id"], ",".join(new_tags), source="rule")
-                if tag_str != existing:
-                    updated += 1
+        for row in iter_image_records():
+            if row.get("status") != "active":
+                continue
+            scanned += 1
+            new_tags = _tag_rules.match_tags(
+                rules,
+                category=row.get("category") or "",
+                channel_key=row.get("channel_key") or "",
+                message_date=row.get("message_date") or "",
+                width=row.get("width") or 0,
+                height=row.get("height") or 0,
+                size_bytes=row.get("size_bytes") or 0,
+            )
+            if not new_tags:
+                continue
+            existing = (row.get("tags") or "").strip()
+            tag_str = _tag_rules.merge_tags(existing, new_tags)
+            DB.set_tags(row["id"], ",".join(new_tags), source="rule")
+            if tag_str != existing:
+                updated += 1
         DB.checkpoint()
         log.info("标签规则应用完成：扫描 %d 张，更新 %d 张", scanned, updated)
-        if NOTIFIER is not None:
-            try:
-                await NOTIFIER.notify(
-                    f"标签规则应用完成：扫描 {scanned} 张，更新 {updated} 张"
-                )
-            except Exception:
-                pass
+        await safe_notify(
+            "notify",
+            f"标签规则应用完成：扫描 {scanned} 张，更新 {updated} 张",
+        )
     except Exception:
         log.exception("标签规则应用失败")
 
@@ -2439,6 +2370,24 @@ async def generate_thumbnails(repair=False):
 # 图库索引定时任务
 # =========================================================
 
+def iter_library_files():
+    """遍历图库一级分类目录下的文件，yield (category, path, 相对路径)。跳过隐藏目录。"""
+    for folder in sorted(
+        d for d in LIBRARY_DIR.iterdir()
+        if d.is_dir() and not d.name.startswith(".")
+    ):
+        for p in folder.iterdir():
+            if p.is_file():
+                yield folder.name, p, f"{folder.name}/{p.name}"
+
+
+def load_known_library_sets():
+    """一次读取 db 的已知文件路径集合与 sha256 集合（孤儿/去重维护任务共用）。"""
+    known = DB.all_file_paths()
+    known_sha = {r["sha256"] for r in DB.all_sha256s()}
+    return known, known_sha
+
+
 def _count_orphan_files():
     """统计图库目录中 db 未记录的文件（孤儿文件），仅报告不删除。
 
@@ -2449,31 +2398,23 @@ def _count_orphan_files():
     返回 (total, duplicate_count, missing_count, 示例列表)；db 读取失败返回 (-1, 0, 0, [])。
     """
     try:
-        known = DB.all_file_paths()
-        known_sha = {r["sha256"] for r in DB.all_sha256s()}
+        known, known_sha = load_known_library_sets()
     except Exception:
         log.exception("读取 db 文件清单失败")
         return -1, 0, 0, []
     duplicates = []
     missing = []
     try:
-        for folder in sorted(
-            d for d in LIBRARY_DIR.iterdir()
-            if d.is_dir() and not d.name.startswith(".")
-        ):
-            for p in folder.iterdir():
-                if not p.is_file():
-                    continue
-                rel = f"{folder.name}/{p.name}"
-                if rel in known:
-                    continue
-                try:
-                    if sha256_file(p) in known_sha:
-                        duplicates.append(rel)
-                    else:
-                        missing.append(rel)
-                except Exception:
+        for _, p, rel in iter_library_files():
+            if rel in known:
+                continue
+            try:
+                if sha256_file(p) in known_sha:
+                    duplicates.append(rel)
+                else:
                     missing.append(rel)
+            except Exception:
+                missing.append(rel)
     except OSError:
         log.exception("扫描图库目录失败")
         return -1, 0, 0, []
@@ -2488,23 +2429,15 @@ def _count_orphan_files():
 def _rebuild_orphan_index_sync():
     """同步执行：把图库中 db 未记录的文件重建索引进 db。重复 sha 跳过，损坏文件跳过。"""
     try:
-        known_paths = DB.all_file_paths()
-        known_sha = {r["sha256"] for r in DB.all_sha256s()}
+        known_paths, known_sha = load_known_library_sets()
     except Exception:
         log.exception("读取 db 清单失败")
         return {"scanned": 0, "rebuilt": 0, "duplicate": 0, "failed": 0}
     orphans = []
     try:
-        for folder in sorted(
-            d for d in LIBRARY_DIR.iterdir()
-            if d.is_dir() and not d.name.startswith(".")
-        ):
-            for p in folder.iterdir():
-                if not p.is_file():
-                    continue
-                rel = f"{folder.name}/{p.name}"
-                if rel not in known_paths:
-                    orphans.append((folder.name, p, rel))
+        for cat, path, rel in iter_library_files():
+            if rel not in known_paths:
+                orphans.append((cat, path, rel))
     except OSError:
         log.exception("扫描图库目录失败")
     if not orphans:
@@ -2571,33 +2504,25 @@ async def rebuild_orphan_index():
 def _dedupe_duplicates_sync():
     """自动去重：删除图库中 sha256 已在 db 存在、但未入库的重复副本（保留首次入库）。"""
     try:
-        known = DB.all_file_paths()
-        known_sha = {r["sha256"] for r in DB.all_sha256s()}
+        known, known_sha = load_known_library_sets()
     except Exception:
         log.exception("读取 db 清单失败")
         return {"scanned": 0, "deleted": 0, "failed": 0, "freed_bytes": 0}
     scanned = deleted = failed = 0
     freed = 0
     try:
-        for folder in sorted(
-            d for d in LIBRARY_DIR.iterdir()
-            if d.is_dir() and not d.name.startswith(".")
-        ):
-            for p in folder.iterdir():
-                if not p.is_file():
-                    continue
-                rel = f"{folder.name}/{p.name}"
-                if rel in known:
-                    continue
-                scanned += 1
-                try:
-                    if sha256_file(p) in known_sha:
-                        size = p.stat().st_size
-                        p.unlink()
-                        deleted += 1
-                        freed += size
-                except OSError:
-                    failed += 1
+        for _, p, rel in iter_library_files():
+            if rel in known:
+                continue
+            scanned += 1
+            try:
+                if sha256_file(p) in known_sha:
+                    size = p.stat().st_size
+                    p.unlink()
+                    deleted += 1
+                    freed += size
+            except OSError:
+                failed += 1
     except OSError:
         log.exception("扫描图库目录失败")
     return {
@@ -2608,47 +2533,96 @@ def _dedupe_duplicates_sync():
     }
 
 
-async def dedupe_task():
-    """图库重复副本自动清理：每天 dedupe_hour:dedupe_minute 执行一次（可配置开关）。"""
-    last_date = None
-    log.info("图库自动去重任务启动，配置变化后自动调整")
+async def interval_task(name, run, *, is_enabled, get_interval, heavy=True):
+    """通用周期任务骨架：开关 → 等资源 → 抢重任务锁 → 执行 → 失败通知 → 睡到下轮。
+    每轮重新读配置，配置热更新后行为自动跟随。"""
+    log.info("%s调度启动，配置变化后自动调整", name)
     while True:
-        maintenance_cfg = CFG.get("maintenance", {}) or {}
-        enabled = bool(maintenance_cfg.get("dedupe_enabled", True))
-        hour = int(maintenance_cfg.get("dedupe_hour", 3) or 3)
-        minute = int(maintenance_cfg.get("dedupe_minute", 30) or 30)
-        now = datetime.now()
-        current_date = now.strftime("%Y-%m-%d")
-        if (
-            enabled
-            and now.hour == hour
-            and now.minute == minute
-            and last_date != current_date
-        ):
-            last_date = current_date
-            try:
+        if not is_enabled():
+            await asyncio.sleep(60)
+            continue
+        try:
+            if heavy:
                 await wait_for_background_resources()
                 async with HEAVY_TASK_LOCK:
-                    result = await asyncio.to_thread(_dedupe_duplicates_sync)
-                log.info(
-                    "图库自动去重完成：扫描 %d，删除重复副本 %d，失败 %d，释放 %s",
-                    result["scanned"],
-                    result["deleted"],
-                    result["failed"],
-                    format_size(result["freed_bytes"]),
-                )
-                if result["deleted"] and NOTIFIER is not None:
-                    try:
-                        await NOTIFIER.send(
-                            "🧹 <b>TG 图库采集器 · 自动去重</b>\n\n"
-                            f"已删除 <b>{result['deleted']}</b> 个重复副本，"
-                            f"释放 <b>{format_size(result['freed_bytes'])}</b>。"
-                        )
-                    except Exception:
-                        log.exception("去重通知发送失败")
+                    await run()
+            else:
+                await run()
+        except Exception as error:
+            log.exception("%s失败", name)
+            await safe_notify("error", f"{name}失败", repr(error))
+        await asyncio.sleep(get_interval())
+
+
+async def daily_task(name, run, *, get_schedule, heavy=True, mark_before_run=False):
+    """每天 hour:minute 执行一次（按日期去重）；get_schedule() 返回 (enabled, hour, minute)。
+    mark_before_run=True 时失败当天不重试（去重类任务），False 时失败在窗口内重试（日报类）。"""
+    log.info("%s任务启动，配置变化后自动调整", name)
+    last_date = None
+    while True:
+        enabled, hour, minute = get_schedule()
+        now = datetime.now()
+        current_date = now.strftime("%Y-%m-%d")
+        if enabled and now.hour == hour and now.minute == minute and last_date != current_date:
+            if mark_before_run:
+                last_date = current_date
+            try:
+                if heavy:
+                    await wait_for_background_resources()
+                    async with HEAVY_TASK_LOCK:
+                        await run()
+                else:
+                    await run()
+                if not mark_before_run:
+                    last_date = current_date
             except Exception:
-                log.exception("图库自动去重失败")
+                log.exception("%s执行失败", name)
         await asyncio.sleep(30)
+
+
+def iter_image_records(batch=512):
+    """按 id 升序分页遍历全库图片记录，避免一次性载入全表。"""
+    cursor_id = 0
+    while True:
+        rows = [dict(r) for r in DB.image_records_after(cursor_id, limit=batch)]
+        if not rows:
+            return
+        yield from rows
+        cursor_id = rows[-1]["id"]
+
+
+async def dedupe_task():
+    """图库重复副本自动清理：每天 dedupe_hour:dedupe_minute 执行一次（可配置开关）。"""
+    async def run():
+        result = await asyncio.to_thread(_dedupe_duplicates_sync)
+        log.info(
+            "图库自动去重完成：扫描 %d，删除重复副本 %d，失败 %d，释放 %s",
+            result["scanned"],
+            result["deleted"],
+            result["failed"],
+            format_size(result["freed_bytes"]),
+        )
+        if result["deleted"]:
+            await safe_notify(
+                "send",
+                "🧹 <b>TG 图库采集器 · 自动去重</b>\n\n"
+                f"已删除 <b>{result['deleted']}</b> 个重复副本，"
+                f"释放 <b>{format_size(result['freed_bytes'])}</b>。",
+            )
+
+    def cfg():
+        return CFG.get("maintenance", {}) or {}
+
+    await daily_task(
+        "图库自动去重",
+        run,
+        get_schedule=lambda: (
+            bool(cfg().get("dedupe_enabled", True)),
+            int(cfg().get("dedupe_hour", 3) or 3),
+            int(cfg().get("dedupe_minute", 30) or 30),
+        ),
+        mark_before_run=True,
+    )
 
 
 async def index_task():
@@ -2809,17 +2783,14 @@ async def disk_alert_task():
                 if not alerting or (time.monotonic() - last_alert) >= cooldown:
                     last_alert = time.monotonic()
                     alerting = True
-                    if NOTIFIER is not None:
-                        try:
-                            await NOTIFIER.send(
-                                "⚠️ <b>TG 图库采集器 · 磁盘水位告警</b>\n\n"
-                                f"📀 已用 <b>{used_percent:.1f}%</b>"
-                                f"（{format_size(usage.used)} / {format_size(usage.total)}）\n"
-                                f"📉 剩余 <b>{format_size(usage.free)}</b>\n"
-                                f"🕒 <code>{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}</code>"
-                            )
-                        except Exception:
-                            log.exception("磁盘告警发送失败")
+                    await safe_notify(
+                        "send",
+                        "⚠️ <b>TG 图库采集器 · 磁盘水位告警</b>\n\n"
+                        f"📀 已用 <b>{used_percent:.1f}%</b>"
+                        f"（{format_size(usage.used)} / {format_size(usage.total)}）\n"
+                        f"📉 剩余 <b>{format_size(usage.free)}</b>\n"
+                        f"🕒 <code>{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}</code>",
+                    )
                 else:
                     log.warning("磁盘水位持续超阈值：%.1f%%", used_percent)
             elif alerting:
@@ -2892,13 +2863,11 @@ async def run_cleanup(force=False):
             await asyncio.sleep(0.05)
         DB.checkpoint()
         log.info("磁盘清理完成：删除 %d 张，释放 %s", deleted, format_size(freed))
-        if NOTIFIER is not None and deleted:
-            try:
-                await NOTIFIER.notify(
-                    f"磁盘清理完成：删除 {deleted} 张，释放 {format_size(freed)}"
-                )
-            except Exception:
-                pass
+        if deleted:
+            await safe_notify(
+                "notify",
+                f"磁盘清理完成：删除 {deleted} 张，释放 {format_size(freed)}",
+            )
         return {"enabled": True, "deleted": deleted, "freed": freed, "failed": failed}
     except Exception:
         log.exception("磁盘清理失败")
@@ -2906,94 +2875,45 @@ async def run_cleanup(force=False):
 
 
 async def cleanup_task():
-    log.info("磁盘自动清理调度启动，配置变化后自动调整")
-    while True:
-        cfg = CFG.get("cleanup", {}) or {}
-        if not cfg.get("enabled", False):
-            await asyncio.sleep(60)
-            continue
-        interval = max(1, int(cfg.get("interval_hours", 24))) * 3600
-        try:
-            await wait_for_background_resources()
-            async with HEAVY_TASK_LOCK:
-                await run_cleanup()
-        except Exception as error:
-            log.exception("磁盘自动清理失败")
-            if NOTIFIER is not None:
-                await NOTIFIER.error("磁盘自动清理失败", repr(error))
-        await asyncio.sleep(interval)
+    def cfg():
+        return CFG.get("cleanup", {}) or {}
+
+    await interval_task(
+        "磁盘自动清理",
+        run_cleanup,
+        is_enabled=lambda: bool(cfg().get("enabled", False)),
+        get_interval=lambda: max(1, int(cfg().get("interval_hours", 24))) * 3600,
+    )
 
 
 async def database_maintenance_task():
-    log.info("数据库维护调度启动，配置变化后自动调整")
-    while True:
-        maintenance_cfg = CFG.get("maintenance", {}) or {}
-        if not maintenance_cfg.get("enabled", True):
-            await asyncio.sleep(60)
-            continue
-        interval = max(
-            3600,
-            int(maintenance_cfg.get("interval_seconds", 86400)),
-        )
-        try:
-            await wait_for_background_resources()
-            async with HEAVY_TASK_LOCK:
-                await run_database_maintenance()
+    def cfg():
+        return CFG.get("maintenance", {}) or {}
 
-        except Exception as error:
-            log.exception("数据库维护失败")
-            if NOTIFIER is not None:
-                await NOTIFIER.error("数据库维护失败", repr(error))
-
-        await asyncio.sleep(interval)
+    await interval_task(
+        "数据库维护",
+        run_database_maintenance,
+        is_enabled=lambda: bool(cfg().get("enabled", True)),
+        get_interval=lambda: max(3600, int(cfg().get("interval_seconds", 86400))),
+    )
 
 
 async def daily_report_task():
-    last_report_date = None
-    log.info("日报任务启动，配置变化后自动调整")
-
-    while True:
-
+    def cfg():
         notify_cfg = CFG.get("notify", {}) or {}
-        report_cfg = notify_cfg.get("report", {}) or {}
-        enabled = bool(notify_cfg.get("enabled", False) and report_cfg.get("daily", False))
-        hour = int(report_cfg.get("hour", 23))
-        minute = int(report_cfg.get("minute", 59))
+        return notify_cfg.get("report", {}) or {}
 
-        now = datetime.now()
-
-        current_date = (
-            now.strftime(
-                "%Y-%m-%d"
-            )
-        )
-
-        if (
-            enabled
-            and
-            now.hour == hour
-            and now.minute == minute
-            and last_report_date
-            != current_date
-        ):
-
-            try:
-
-                await send_daily_report()
-
-                last_report_date = (
-                    current_date
-                )
-
-            except Exception:
-
-                log.exception(
-                    "日报任务执行失败"
-                )
-
-        await asyncio.sleep(
-            20
-        )
+    await daily_task(
+        "日报",
+        send_daily_report,
+        heavy=False,
+        get_schedule=lambda: (
+            bool((CFG.get("notify", {}) or {}).get("enabled", False)
+                 and cfg().get("daily", False)),
+            int(cfg().get("hour", 23)),
+            int(cfg().get("minute", 59)),
+        ),
+    )
 
 
 async def stall_monitor_task():
@@ -3041,23 +2961,14 @@ async def stall_monitor_task():
 
                     last_alert = time.monotonic()
 
-                    if NOTIFIER is not None:
-
-                        try:
-
-                            await NOTIFIER.send(
-                                "🟥 <b>TG 图库采集器 · 采集停滞告警</b>\n\n"
-                                f"⏸ 最近 <b>{hours} 小时</b>无任何新图片入库\n"
-                                f"📦 图库总量　<b>{DB.count_active_images():,}</b> 张\n"
-                                f"🕒 <code>{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}</code>\n\n"
-                                "可能原因：频道无新消息 / 代理异常 / 会话失效"
-                            )
-
-                        except Exception:
-
-                            log.exception(
-                                "采集停滞告警发送失败"
-                            )
+                    await safe_notify(
+                        "send",
+                        "🟥 <b>TG 图库采集器 · 采集停滞告警</b>\n\n"
+                        f"⏸ 最近 <b>{hours} 小时</b>无任何新图片入库\n"
+                        f"📦 图库总量　<b>{DB.count_active_images():,}</b> 张\n"
+                        f"🕒 <code>{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}</code>\n\n"
+                        "可能原因：频道无新消息 / 代理异常 / 会话失效",
+                    )
 
             elif last_alert:
 
@@ -3111,8 +3022,7 @@ async def connection_monitor_task():
 
         reported = current
         stable_checks = 0
-        if NOTIFIER is not None:
-            await NOTIFIER.reconnect("ok" if current else "lost")
+        await safe_notify("reconnect", "ok" if current else "lost")
 
 
 # =========================================================
@@ -3313,17 +3223,15 @@ async def main():
         ),
     )
 
-    if prev_failure and NOTIFIER is not None:
-        try:
-            _pf_count = int(prev_failure[0] or 0)
-            await NOTIFIER.send(
-                "🟠 <b>TG 图库采集器 · 已自动恢复</b>\n\n"
-                "曾因 Telegram 连接问题（连续 "
-                + str(_pf_count)
-                + " 次失败）自动重启，现已恢复运行。"
-            )
-        except Exception:
-            log.exception("连接恢复通知发送失败")
+    if prev_failure:
+        _pf_count = int(prev_failure[0] or 0)
+        await safe_notify(
+            "send",
+            "🟠 <b>TG 图库采集器 · 已自动恢复</b>\n\n"
+            "曾因 Telegram 连接问题（连续 "
+            + str(_pf_count)
+            + " 次失败）自动重启，现已恢复运行。",
+        )
 
     # -----------------------------------------------------
     # 解析频道
@@ -3415,20 +3323,11 @@ async def main():
             "Telegram 主连接异常"
         )
 
-        _main_err_sent = False
-
-        if NOTIFIER is not None:
-
-            try:
-
-                _main_err_sent = await NOTIFIER.error(
-                    "Telegram 主连接异常",
-                    repr(error),
-                )
-
-            except Exception:
-
-                pass
+        _main_err_sent = await safe_notify(
+            "error",
+            "Telegram 主连接异常",
+            repr(error),
+        )
 
         if not _main_err_sent:
 

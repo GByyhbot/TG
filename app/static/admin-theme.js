@@ -11,6 +11,7 @@
       var label = tb.querySelector('.theme-label');
       if (icon) icon.textContent = dark ? '\u2600' : '\uD83C\uDF19';
       if (label) label.textContent = dark ? '浅色模式' : '深色模式';
+      tb.setAttribute('aria-pressed', String(dark));
     }
     tb.addEventListener('click', function () {
       var next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
