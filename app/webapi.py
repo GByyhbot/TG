@@ -278,6 +278,11 @@ def _check_write_auth(request: Request) -> None:
     origin = request.headers.get('origin')
     if origin and urlsplit(origin).netloc != request.url.netloc:
         raise HTTPException(status_code=403, detail='拒绝跨站写入')
+    # CSRF 防线：cookie 会话写操作必须携带自定义头。
+    # 跨站请求无法在无 CORS 预检的情况下附加自定义头（本服务不开放 CORS），
+    # 因此该头等价于 CSRF 令牌，补齐 Origin 头缺失时的保护缺口。
+    if request.headers.get('x-requested-with', '') != 'XMLHttpRequest':
+        raise HTTPException(status_code=403, detail='缺少写操作安全头，请刷新页面后重试')
 
 
 _MEDIA_FALLBACK_SECRET = secrets.token_bytes(32)

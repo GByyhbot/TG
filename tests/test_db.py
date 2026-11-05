@@ -183,6 +183,8 @@ class DatabaseTests(unittest.TestCase):
         self._add_image()
         image_id = self.db.conn.execute('SELECT id FROM images').fetchone()['id']
         self.db.conn.execute("UPDATE images SET tags='旧标签,精选' WHERE id=?", (image_id,))
+        # 模拟老库：该迁移尚未应用（老库没有迁移标记行）
+        self.db.conn.execute("DELETE FROM schema_migrations WHERE name='tag-sources-backfill-v1'")
         self.db.conn.commit()
         path = self.db.path
         self.db.close()

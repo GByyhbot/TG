@@ -211,9 +211,11 @@ CHANNEL_BY_ID = {}
 
 PROCESS_LOCK = asyncio.Lock()
 PROCESS_INFLIGHT = set()
-PROCESS_SLOTS = asyncio.Semaphore(
-    max(1, int((CFG.get("download", {}) or {}).get("concurrency", 2) or 2))
+PROCESS_SLOT_LIMIT = max(
+    1,
+    int((CFG.get("download", {}) or {}).get("concurrency", 2) or 2),
 )
+PROCESS_SLOTS = asyncio.Semaphore(PROCESS_SLOT_LIMIT)
 
 
 @asynccontextmanager
@@ -602,13 +604,16 @@ async def process_message(
 
             if not downloaded:
 
+                # AuthKeyDuplicated 会静默返回 None（session 已失效待重登），
+                # 显式标记为 error 而不是伪装成普通空下载跳过，
+                # 避免永久性故障混进"可重试"错误面板。
                 DB.mark_processed(
                     channel_key,
                     message.id,
-                    "skipped",
+                    "error",
                     (
-                        "download_media "
-                        "returned empty"
+                        "session 失效（AuthKeyDuplicated），"
+                        "请到 /tg/login 重新登录"
                     ),
                 )
 
@@ -861,15 +866,43 @@ async def process_message(
                 / filename
             )
 
-            if final_path.exists():
+            # 同名冲突时加长哈希前缀而不是覆盖既有图库文件：
+            # digest 相同前缀却不同内容的概率趋近于零，但一旦发生覆盖会
+            # 静默损坏另一条 DB 记录指向的文件。若全长 sha256 仍同名，
+            # 视为同一内容的重复入库（sha 去重漏网），丢弃临时文件。
+            hash_length = 12
+            while final_path.exists() and hash_length < 64:
+
+                hash_length = min(hash_length * 2 + 8, 64)
 
                 final_path = category_dir / output_filename(
                     message,
                     info,
                     digest,
                     ext,
-                    hash_length=20,
+                    hash_length=hash_length,
                 )
+
+            if final_path.exists():
+
+                tmp_path.unlink(
+                    missing_ok=True
+                )
+
+                DB.mark_processed(
+                    channel_key,
+                    message.id,
+                    "duplicate",
+                    "duplicate sha256 (filename collision)",
+                )
+
+                log.info(
+                    "重复图片 sha256 文件名冲突：%s message=%s",
+                    channel_title,
+                    message.id,
+                )
+
+                return
 
             # ---------------------------------------------
             # 移动到图库
@@ -1181,6 +1214,14 @@ async def apply_runtime_config(channels=None):
     DOWNLOAD_LIMITER.reconfigure(CFG.get("download", {}) or {})
     _AI_CACHE.update(ts=0.0, cfg=None)
     _RULE_CACHE.update(ts=0.0, rules=[])
+    # 下载并发数热更新：信号量在导入时按旧配置创建，
+    # 不重建的话该设置只能靠重启生效。
+    global PROCESS_SLOTS, PROCESS_SLOT_LIMIT
+    slots = max(1, int((CFG.get("download", {}) or {}).get("concurrency", 2) or 2))
+    if slots != PROCESS_SLOT_LIMIT:
+        PROCESS_SLOT_LIMIT = slots
+        PROCESS_SLOTS = asyncio.Semaphore(slots)
+        log.info("下载并发数已调整为 %s", slots)
     try:
         _CONFIG_STATE["mtime_ns"] = CONFIG_PATH.stat().st_mtime_ns
     except OSError:

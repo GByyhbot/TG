@@ -542,14 +542,16 @@ def _render_dashboard(status, csrf_token, backups=None):
     """
 
 def _read_public_api_key():
-    """读取公开随机图 API 秘钥（管理页展示用）。"""
+    """读取公开随机图 API 秘钥（管理页展示用）。
+    读取失败时按"未启用"展示，与 webapi 的 fail-closed 校验口径一致，
+    避免把从未生效的默认秘钥当作可用凭据渲染出来。"""
     try:
         import yaml
         cfg = yaml.safe_load(open(os.getenv("TG_CONFIG", "/app/config.yaml"), encoding="utf-8")) or {}
         pub = cfg.get("public_api", {}) or {}
-        return str(pub.get("api_key") or "123456"), bool(pub.get("enabled", True))
+        return str(pub.get("api_key") or ""), bool(pub.get("enabled", False))
     except Exception:
-        return "123456", True
+        return "", False
 
 def _render_api_panel(csrf_token, pub_key, pub_enabled):
     """渲染公开随机图 API 配置面板（供独立页面与主页复用）。"""
@@ -749,7 +751,7 @@ def _render_categories_section(csrf_token, rows):
   </section>"""
 
 
-def render_navigation(active):
+def render_navigation(active, csrf_token=""):
     """Shared navigation for every administrative page."""
     links = (('/admin', '运行概览'), ('/admin/categories', '分类配置'), ('/admin/tag-rules', '标签规则'), ('/admin/ai-classify', 'AI分类'), ('/admin/api', 'API管理'), ('/admin/stats', '图库统计'), ('/admin/export', '数据导出'), ('/admin/junk', '图库检测'), ('/gallery', '图库画廊'), ('/', '返回门户'))
     items = []
@@ -758,7 +760,8 @@ def render_navigation(active):
         css = "nav-link active" if current else "nav-link"
         aria = ' aria-current="page"' if current else ""
         items.append(f'<a class="{css}" href="{path}"{aria}>{label}</a>')
-    return '<nav class="hero-actions" aria-label="页面导航">' + "".join(items) + '<form method="post" action="/admin/logout" class="logout-form"><button type="submit" class="nav-link">退出登录</button></form><button type="button" class="theme-button" id="theme-toggle" aria-label="切换深浅主题"><span class="theme-icon" aria-hidden="true">🌙</span><span class="theme-label">切换主题</span></button></nav>'
+    csrf_field = f'<input type="hidden" name="csrf" value="{html.escape(csrf_token, quote=True)}">' if csrf_token else ""
+    return '<nav class="hero-actions" aria-label="页面导航">' + "".join(items) + f'<form method="post" action="/admin/logout" class="logout-form">{csrf_field}<button type="submit" class="nav-link">退出登录</button></form><button type="button" class="theme-button" id="theme-toggle" aria-label="切换深浅主题"><span class="theme-icon" aria-hidden="true">🌙</span><span class="theme-label">切换主题</span></button></nav>'
 
 
 def render_page(
@@ -825,7 +828,7 @@ def render_page(
 
     <div class="brand"><div class="brand-mark" aria-hidden="true">TG</div><div><h1>TG 图库控制台</h1><p>采集状态、分类规则与维护操作集中管理 · {release_version}</p></div></div>
 
-    {render_navigation('/admin')}
+    {render_navigation('/admin', csrf_token)}
 
   </div>
 
@@ -887,7 +890,7 @@ def render_stats_page(
 
     <div class="brand"><div class="brand-mark" aria-hidden="true">TG</div><div><h1>TG 图库控制台</h1><p>图库数据统计分析</p></div></div>
 
-    {render_navigation('/admin/stats')}
+    {render_navigation('/admin/stats', csrf_token)}
 
   </div>
 
@@ -1036,7 +1039,7 @@ def render_stats_page(
 
 </body>
 
-</html>""".replace("{render_navigation('/admin/stats')}", render_navigation("/admin/stats"))
+</html>""".replace("{render_navigation('/admin/stats', csrf_token)}", render_navigation("/admin/stats", csrf_token))
 
 
 def render_categories_page(
@@ -1092,7 +1095,7 @@ def render_categories_page(
 
     <div class="brand"><div class="brand-mark" aria-hidden="true">TG</div><div><h1>TG 图库控制台</h1><p>分类监控与规则配置</p></div></div>
 
-    {render_navigation('/admin/categories')}
+    {render_navigation('/admin/categories', csrf_token)}
 
   </div>
 
@@ -1160,7 +1163,7 @@ def render_api_page(
 
     <div class="brand"><div class="brand-mark" aria-hidden="true">TG</div><div><h1>TG 图库控制台</h1><p>API 接口与访问秘钥管理</p></div></div>
 
-    {render_navigation('/admin/api')}
+    {render_navigation('/admin/api', csrf_token)}
 
   </div>
 
@@ -1285,7 +1288,7 @@ def render_export_page(
 
     <div class="brand"><div class="brand-mark" aria-hidden="true">TG</div><div><h1>TG 图库控制台</h1><p>图库元数据分类清单与导出</p></div></div>
 
-    {render_navigation('/admin/export')}
+    {render_navigation('/admin/export', csrf_token)}
 
   </div>
 
@@ -1418,7 +1421,7 @@ def render_tag_rules_page(
 
     <div class="brand"><div class="brand-mark" aria-hidden="true">TG</div><div><h1>TG 图库控制台</h1><p>自动化标签规则</p></div></div>
 
-    {render_navigation('/admin/tag-rules')}
+    {render_navigation('/admin/tag-rules', csrf_token)}
 
   </div>
 
@@ -1941,7 +1944,7 @@ def render_ai_classify_page(
 
       <div class="brand"><div class="brand-mark" aria-hidden="true">TG</div><div><h1>TG 图库控制台</h1><p>AI 自动分类</p></div></div>
 
-      {render_navigation('/admin/ai-classify')}
+      {render_navigation('/admin/ai-classify', csrf_token)}
 
     </div>
 
@@ -2325,7 +2328,7 @@ def render_junk_page(
 
       <div class="brand"><div class="brand-mark" aria-hidden="true">TG</div><div><h1>TG 图库控制台</h1><p>文字广告检测、相似图审核与回收站</p></div></div>
 
-      {render_navigation('/admin/junk')}
+      {render_navigation('/admin/junk', csrf_token)}
 
     </div>
 

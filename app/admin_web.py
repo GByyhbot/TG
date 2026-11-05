@@ -23,7 +23,7 @@ import hmac
 import html
 import logging
 import time
-from urllib.parse import parse_qs, urlencode
+from urllib.parse import parse_qs, quote, urlencode
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -389,7 +389,14 @@ def build_admin_router(server):
         return _login_response_with_error("用户名或密码错误，请重试。")
 
     @router.post("/admin/logout")
-    async def admin_logout():
+    async def admin_logout(request: Request):
+        try:
+            form = await _handle_post(request)
+            _check_csrf(form)
+        except Exception as error:
+            # CSRF 校验失败：拒绝登出（防伪造请求强制登出他人），保留会话
+            log.warning("登出请求 CSRF 校验失败")
+            return _secured(RedirectResponse(url=f"/admin?error={quote(str(error))}", status_code=303))
         response = _secured(RedirectResponse(url="/", status_code=303))
         response.delete_cookie(SESSION_COOKIE, path="/")
         return response

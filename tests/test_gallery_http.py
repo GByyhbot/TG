@@ -84,6 +84,7 @@ class GalleryHTTPTests(unittest.TestCase):
                     token = f'operator.{int(time.time()) + 60}'
                     signature = hmac.new(webapi._admin_session_secret(), token.encode(), hashlib.sha256).hexdigest()
                     request.add_header('Cookie', f'{webapi.SESSION_COOKIE}={token}.{signature}')
+                    request.add_header('X-Requested-With', 'XMLHttpRequest')
                     with urllib.request.urlopen(request, timeout=3) as response:
                         self.assertEqual(json.load(response)['data']['ok'], [1])
                     self.assertFalse((library / 'cat/photo.jpg').exists())

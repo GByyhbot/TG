@@ -1,7 +1,10 @@
+import logging
 import sqlite3
 import threading
 
 from pathlib import Path
+
+log = logging.getLogger("tgcollector")
 
 
 # =========================================================
@@ -206,8 +209,12 @@ class Database:
             self.conn.execute("CREATE INDEX IF NOT EXISTS idx_images_ai_scanned ON images(ai_scanned)")
             self.conn.execute("CREATE INDEX IF NOT EXISTS idx_images_favorite ON images(favorite)")
             self.conn.execute("CREATE INDEX IF NOT EXISTS idx_images_dhash ON images(dhash)")
+            self.conn.commit()
         except Exception:
-            pass
+            # 迁移失败不能静默吞掉：缺列/缺索引会让后续查询整体报错，
+            # 显式记录再抛出，让启动方（健康检查/日志）第一时间暴露问题。
+            log.exception("数据库结构迁移失败：%s", self.path)
+            raise
 
         self.conn.commit()
         from .migrations import migrate_review
@@ -239,8 +246,17 @@ class Database:
 
 
     def _backfill_tag_sources(self):
-        """Make the normalized tag table authoritative for legacy tagged rows."""
+        """Make the normalized tag table authoritative for legacy tagged rows.
+
+        用 schema_migrations 标记行做一次性门闩：全表 NOT EXISTS 扫描只在
+        尚未迁移过的库上跑一次，避免每次启动都全表扫描。
+        """
         with self._lock, self.conn:
+            done = self.conn.execute(
+                "SELECT 1 FROM schema_migrations WHERE name='tag-sources-backfill-v1'"
+            ).fetchone()
+            if done:
+                return
             rows = self.conn.execute("""
                 SELECT id, tags FROM images i
                 WHERE TRIM(COALESCE(tags, ''))!=''
@@ -256,6 +272,9 @@ class Database:
                     for tag in str(row["tags"] or "").split(",")
                     if tag.strip()
                 ),
+            )
+            self.conn.execute(
+                "INSERT OR IGNORE INTO schema_migrations(name) VALUES ('tag-sources-backfill-v1')"
             )
 
 
@@ -329,35 +348,36 @@ class Database:
         reason: str = "",
     ):
 
-        self.conn.execute(
-            """
-            INSERT INTO processed
-            (
-                channel_key,
-                message_id,
-                status,
-                reason
-            )
-            VALUES (?, ?, ?, ?)
+        with self._lock:
+            self.conn.execute(
+                """
+                INSERT INTO processed
+                (
+                    channel_key,
+                    message_id,
+                    status,
+                    reason
+                )
+                VALUES (?, ?, ?, ?)
 
-            ON CONFLICT(
-                channel_key,
-                message_id
+                ON CONFLICT(
+                    channel_key,
+                    message_id
+                )
+                DO UPDATE SET
+                    status=excluded.status,
+                    reason=excluded.reason,
+                    created_at=CURRENT_TIMESTAMP
+                """,
+                (
+                    channel_key,
+                    message_id,
+                    status,
+                    reason[:1000],
+                ),
             )
-            DO UPDATE SET
-                status=excluded.status,
-                reason=excluded.reason,
-                created_at=CURRENT_TIMESTAMP
-            """,
-            (
-                channel_key,
-                message_id,
-                status,
-                reason[:1000],
-            ),
-        )
 
-        self.conn.commit()
+            self.conn.commit()
 
 
     # =====================================================
@@ -565,7 +585,7 @@ class Database:
         message_id = int(message_id or 0)
         if message_id <= 0:
             return
-        with self.conn:
+        with self._lock, self.conn:
             self.conn.execute(
                 """
                 INSERT INTO channel_cursors (
@@ -626,7 +646,7 @@ class Database:
         ids = [int(i) for i in ids if i]
         if not ids:
             return
-        with self.conn:
+        with self._lock, self.conn:
             self.conn.executemany(
                 "UPDATE images SET junk_scanned=1 WHERE id=?",
                 [(i,) for i in ids],
@@ -635,7 +655,7 @@ class Database:
 
     def ensure_junk_review(self):
         """确保垃圾图决策表存在（主库权威；取代 JSON/日志作为计数来源）。"""
-        with self.conn:
+        with self._lock, self.conn:
             self.conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS junk_review (
@@ -660,7 +680,7 @@ class Database:
 
     def upsert_junk_review(self, image_id, file_path, boxes, ratio, texts, scanned_at, reason=""):
         """命中垃圾的图片写入/刷新决策记录；已 kept/deleted 的决策不覆盖。"""
-        with self.conn:
+        with self._lock, self.conn:
             self.conn.execute(
                 """
                 INSERT INTO junk_review(id, file_path, boxes, ratio, reason, texts, status, scanned_at)
@@ -682,7 +702,7 @@ class Database:
         if status not in ("pending", "kept", "deleted"):
             raise ValueError("非法垃圾图状态")
         column = {"kept": "kept_at", "deleted": "deleted_at"}.get(status, "scanned_at")
-        with self.conn:
+        with self._lock, self.conn:
             self.conn.execute(
                 "UPDATE junk_review SET status=?, %s=? WHERE id=?" % column,
                 (status, at, int(image_id)),
@@ -718,7 +738,7 @@ class Database:
 
     def import_junk_review(self, items):
         """一次性迁移：把历史 junk_scan.json 决策导入主库（不覆盖已有记录）。"""
-        with self.conn:
+        with self._lock, self.conn:
             for it in items or []:
                 image_id = int(it.get("id") or 0)
                 if not image_id:
@@ -771,7 +791,7 @@ class Database:
         created_at,
     ):
         """重建索引时插入孤儿文件记录；UNIQUE 冲突自动忽略。"""
-        with self.conn:
+        with self._lock, self.conn:
             self.conn.execute(
                 """
                 INSERT OR IGNORE INTO images (
@@ -806,7 +826,7 @@ class Database:
 
 
     def mark_image_missing(self, image_id, channel_key, message_id):
-        with self.conn:
+        with self._lock, self.conn:
             deleted = self.conn.execute(
                 "DELETE FROM images WHERE id=? AND status='active'",
                 (int(image_id),),
@@ -843,7 +863,7 @@ class Database:
 
     def cleanup_orphan_missing_errors(self):
         """删除旧版本为本地孤儿索引生成的不可重试错误。"""
-        with self.conn:
+        with self._lock, self.conn:
             result = self.conn.execute(
                 """
                 DELETE FROM processed
@@ -878,7 +898,7 @@ class Database:
         """物理删除一张图：保留指纹到 deleted_hashes，并级联清理依赖行，
         避免 AI 结果 / 标签来源 / 垃圾审核 / 回收站候选残留孤儿数据污染统计。"""
         image_id = int(image_id)
-        with self.conn:
+        with self._lock, self.conn:
             self.conn.execute(
                 "INSERT INTO deleted_hashes (sha256,phash,dhash) "
                 "SELECT sha256,phash,dhash FROM images WHERE id=? AND NOT EXISTS ("
@@ -1785,9 +1805,10 @@ class Database:
         return dict(row) if row else None
 
     def set_favorite(self, image_id, favorite):
-        cursor = self.conn.execute("UPDATE images SET favorite=? WHERE id=?", (1 if favorite else 0, int(image_id)))
-        self.conn.commit()
-        return cursor.rowcount > 0
+        with self._lock:
+            cursor = self.conn.execute("UPDATE images SET favorite=? WHERE id=?", (1 if favorite else 0, int(image_id)))
+            self.conn.commit()
+            return cursor.rowcount > 0
 
     @classmethod
     def from_conn(cls, conn):
@@ -1852,14 +1873,15 @@ class Database:
         protected = {}
         for r in self.conn.execute("SELECT image_id, tag FROM image_tag_sources WHERE source IN ('manual','rule')"):
             protected.setdefault(r[0], set()).add(r[1])
-        with self.conn:
+        with self._lock, self.conn:
             self.conn.execute("DELETE FROM image_ai_results")
             self.conn.execute("DELETE FROM ai_queue_meta WHERE key='version'")
             self.conn.execute("DELETE FROM image_tag_sources WHERE source='ai'")
         if not labels and not protected:
-            cursor = self.conn.execute("UPDATE images SET ai_scanned=0, tags='' WHERE status='active'")
-            self.conn.commit()
-            return cursor.rowcount
+            with self._lock:
+                cursor = self.conn.execute("UPDATE images SET ai_scanned=0, tags='' WHERE status='active'")
+                self.conn.commit()
+                return cursor.rowcount
         rows = self.conn.execute("SELECT id, tags FROM images WHERE status='active'").fetchall()
         updates = []
         for row in rows:
@@ -1870,12 +1892,12 @@ class Database:
                 if tag and ((labels and tag not in labels) or tag in protected.get(row["id"], set())) and tag not in seen:
                     kept.append(tag); seen.add(tag)
             updates.append((",".join(kept), int(row["id"])))
-        with self.conn:
+        with self._lock, self.conn:
             self.conn.executemany(
                 "UPDATE images SET ai_scanned=0, tags=? WHERE id=?",
                 updates,
             )
-        with self.conn:
+        with self._lock, self.conn:
             self.conn.execute("DELETE FROM image_tag_sources WHERE source='legacy' AND NOT EXISTS (SELECT 1 FROM images i WHERE i.id=image_tag_sources.image_id AND instr(','||i.tags||',', ','||image_tag_sources.tag||',')>0)")
         return len(updates)
 

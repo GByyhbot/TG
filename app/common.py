@@ -31,6 +31,7 @@ def load_config() -> dict:
     cfg.setdefault("index", {})
     cfg.setdefault("maintenance", {})
     cfg.setdefault("botproxy", {})
+    cfg.setdefault("webapi", {})
     cfg.setdefault("tag_rules", [])
     cfg.setdefault("cleanup", {})
     cfg.setdefault("ai_classify", {})
@@ -47,6 +48,7 @@ def load_config() -> dict:
         'index',
         'maintenance',
         'botproxy',
+        'webapi',
         'cleanup',
         'ai_classify',
     ):
