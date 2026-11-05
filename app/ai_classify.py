@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """AI 自动分类引擎（序号 12）。
 
-分类策略：本地 CLIP 视觉模型（可选） + 图像视觉特征 + 文件名 / 频道关键词语义匹配 → 合并输出标签。
+分类策略：本地 CLIP 视觉模型（可选） + 文件名 / 频道关键词语义匹配 → 合并输出标签。
 每个标签单独设置严格阈值（strict_thresholds），无配置时使用保守默认。
 
 本地 CLIP 使用 numpy 与 ONNX/OpenVINO；实际耗时取决于模型和设备。
@@ -15,7 +15,6 @@ import tempfile
 import threading
 import time
 from functools import wraps
-from collections import Counter
 
 from PIL import Image
 
@@ -23,106 +22,8 @@ log = logging.getLogger("tgcollector")
 
 
 # =========================================================
-# 视觉特征提取（PIL only）
-# =========================================================
-
-def _open_small(path, edge=64):
-    """打开图片并缩小到 edge×edge，统一 RGB。失败返回 None。"""
-    try:
-        img = Image.open(path)
-        img.thumbnail((edge, edge))
-        return img.convert("RGB")
-    except Exception:
-        return None
-
-
-def visual_features(path):
-    """提取一组轻量视觉特征，用于内容类别判断。
-
-    返回 dict，字段：
-      brightness  平均亮度 0-255
-      saturation  平均饱和度（RGB max-min）0-255
-      skin_ratio  肤色像素占比 0-1
-      unique_colors 16×16 缩小后唯一色数量
-      top_color   主色 (r,g,b)
-    """
-    img = _open_small(path, 64)
-    if img is None:
-        return None
-    px = list(img.getdata())
-    n = max(1, len(px))
-    total_b = 0
-    total_s = 0
-    skin = 0
-    for r, g, b in px:
-        total_b += (r * 299 + g * 587 + b * 114) // 1000
-        mx, mn = max(r, g, b), min(r, g, b)
-        total_s += mx - mn
-        if (
-            r > 95 and g > 40 and b > 20
-            and (mx - mn) > 15
-            and abs(r - g) > 15
-            and r > g and r > b
-        ):
-            skin += 1
-    small = _open_small(path, 16)
-    uniq = 0
-    top = (0, 0, 0)
-    if small is not None:
-        data = small.getdata()
-        uniq = len(set(data))
-        top = Counter(data).most_common(1)[0][0]
-    return {
-        "brightness": total_b / n,
-        "saturation": total_s / n,
-        "skin_ratio": skin / n,
-        "unique_colors": uniq,
-        "top_color": top,
-    }
-
-
-# =========================================================
 # 本地分类规则
 # =========================================================
-
-def classify_visual(feats):
-    """基于视觉特征返回内容类别标签列表（启发式）。"""
-    if not feats:
-        return []
-    tags = []
-    skin = feats["skin_ratio"]
-    sat = feats["saturation"]
-    uniq = feats["unique_colors"]
-    bright = feats["brightness"]
-
-    # 人像 / 自拍：肤色占比高
-    if skin >= 0.12:
-        tags.append("人像")
-    elif skin >= 0.05:
-        tags.append("人物")
-
-    # 黑白 / 素色
-    if sat < 22:
-        tags.append("黑白")
-    elif sat < 40:
-        tags.append("素色")
-
-    # 插画 / 漫画：纯色少、饱和偏高、边缘感强（以低亮度方差近似不判定，用 unique+sat）
-    if uniq < 28 and sat >= 40:
-        tags.append("插画")
-    elif uniq < 28 and sat < 40:
-        tags.append("截图")  # 低饱和 + 少色 → 界面 / 截图特征
-    elif uniq < 40:
-        tags.append("简约")
-
-    # 明暗氛围
-    if bright < 60:
-        tags.append("暗调")
-    elif bright > 200:
-        tags.append("明亮")
-
-    return tags
-
 
 def _kw_match(text, rules):
     """按关键词规则匹配，返回命中的标签列表。text 为文件名 + 频道拼接。
@@ -139,7 +40,6 @@ def _kw_match(text, rules):
         if not (kw and tag) or tag in out:
             continue
         if kw.startswith("~"):
-            import re
             try:
                 hit = re.search(kw[1:], text) is not None
             except re.error:
@@ -159,19 +59,6 @@ def local_classify(path, filename="", channel="", rules=None, allowed=None):
     """本地分类：仅关键词语义标签（视觉属性标签已按用户要求移除），归一化后返回。"""
     text = f"{filename or ''} {channel or ''}"
     return _normalize_tags(_kw_match(text, rules or []), allowed=allowed)
-
-
-# =========================================================
-
-
-def json_dumps(obj):
-    import json
-    return json.dumps(obj, ensure_ascii=False)
-
-
-def json_loads(s):
-    import json
-    return json.loads(s)
 
 
 # =========================================================
@@ -425,30 +312,6 @@ def clip_model_configured(cfg):
 def clip_model_ready(cfg):
     """预检视觉模型，避免模型损坏时把整批图片误标为已扫描。"""
     return _clip_load(cfg) is not None
-
-
-def _select_clip_hits(names, scores, threshold, strict=None, max_tags=3, exclusive_groups=None):
-    """按分数选择标签；互斥组按超过各自阈值的幅度选择胜者。"""
-    strict = strict or {}
-    ranked = sorted(
-        ((str(name), float(score)) for name, score in zip(names, scores)),
-        key=lambda item: item[1],
-        reverse=True,
-    )
-    groups = [set(map(str, group)) for group in (exclusive_groups or []) if group]
-    group_winners = _exclusive_group_winners(ranked, threshold, strict, groups)
-    selected = []
-    for tag, score in ranked:
-        limit = max(0.0, min(1.0, float(strict.get(tag, threshold))))
-        if score < limit:
-            continue
-        group_index = next((i for i, group in enumerate(groups) if tag in group), None)
-        if group_index is not None and group_winners.get(group_index) != tag:
-            continue
-        selected.append(tag)
-        if len(selected) >= max(1, int(max_tags or 3)):
-            break
-    return selected
 
 
 def _exclusive_group_winners(ranked, threshold, strict, groups):
@@ -773,10 +636,6 @@ def clip_analyze_batch(paths, cfg, batch_size=8):
     return results
 
 
-def clip_classify(path, cfg):
-    """兼容旧调用：成功返回最终标签，失败或无命中返回空列表。"""
-    return clip_analyze(path, cfg).get("tags") or []
-
 # =========================================================
 # CLIP 文本向量重建（管理页「重建标签向量」）
 # 需要 config ai_classify.model.text_encoder / tokenizer / labels_emb
@@ -871,7 +730,7 @@ def rebuild_label_embeddings(cfg):
         if arr.ndim != 2 or not np.isfinite(arr).all():
             raise ValueError("文本编码器返回无效标签向量")
         _save_embeddings_atomic(lp, arr)
-        # 清除缓存，下次 clip_classify 重新加载新向量
+        # 清除缓存，下次推理重新加载新向量
         _CLIP.update(sess=None, labels=None, names=None, spans=None, negative="", failed=False)
         log.info("CLIP 标签向量已重建：%d 个标签 / %d 条描述 → %s", len(label_prompts), len(all_prompts), lp)
         return {"ok": True, "labels": len(label_prompts), "prompts": len(all_prompts), "path": lp}

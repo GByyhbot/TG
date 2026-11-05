@@ -157,17 +157,3 @@ def maintain(db, library_dir, data_dir, now=None):
                     thumb.unlink(missing_ok=True)
                 state = 'expired'  # Keep the image row and hashes to prevent recollection.
             con.execute('UPDATE trash SET state=? WHERE image_id=?',(state,row['image_id']))
-
-
-def backup(data_dir, keep=7):
-    folder = Path(data_dir) / 'review-backups'
-    folder.mkdir(exist_ok=True)
-    target = folder / ('review-' + time.strftime('%Y%m%d-%H%M%S') + '.db')
-    with LOCK, connect(data_dir) as source:
-        dest = sqlite3.connect(target)
-        try:
-            source.backup(dest)
-        finally:
-            dest.close()
-    for old in sorted(folder.glob('review-*.db'), key=lambda p:p.stat().st_mtime, reverse=True)[max(1,keep):]:
-        old.unlink()

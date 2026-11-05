@@ -14,9 +14,15 @@ class DatabaseTests(unittest.TestCase):
         self.db.close()
         self.temp.cleanup()
 
+    def _add_image(self, category='category', channel='channel', title='title', mid=1,
+                   file='one.jpg', sha='sha-one', phash=None):
+        self.db.save_image_and_mark_processed(
+            category=category, channel_key=channel, channel_title=title,
+            message_id=mid, message_date=None, file_path=file, sha256=sha,
+            phash=phash, dhash=None, width=1, height=1, size_bytes=1)
+
     def test_updates_report_only_the_current_statement(self):
-        self.db.insert_image('category', 'channel', 'title', 1, None,
-                             'one.jpg', 'sha-one', None, 1, 1, 1)
+        self._add_image()
         image_id = self.db.conn.execute('SELECT id FROM images').fetchone()[0]
         self.assertTrue(self.db.set_favorite(image_id, True))
         self.assertFalse(self.db.set_favorite(image_id + 100, True))
@@ -26,8 +32,7 @@ class DatabaseTests(unittest.TestCase):
         self.assertEqual(self.db.reset_ai_classify(), 0)
 
     def test_ai_reset_preserves_non_ai_tags(self):
-        self.db.insert_image('category', 'channel', 'title', 1, None,
-                             'one.jpg', 'sha-one', None, 1, 1, 1)
+        self._add_image()
         image_id = self.db.conn.execute('SELECT id FROM images').fetchone()[0]
         self.db.conn.execute(
             "UPDATE images SET tags='黑丝,精选,人工', ai_scanned=1 WHERE id=?",
@@ -46,16 +51,6 @@ class DatabaseTests(unittest.TestCase):
         self.assertFalse(self.db.is_processed('channel', 1))
         self.db.mark_processed('channel', 1, 'skipped', 'invalid')
         self.assertTrue(self.db.is_processed('channel', 1))
-
-    def test_phash_candidates_include_near_hash(self):
-        self.db.insert_image(
-            'category', 'channel', 'title', 1, None, 'one.jpg',
-            'sha-one', '0123456789abcdef', 1, 1, 1,
-        )
-        candidates = list(
-            self.db.phash_candidates('0123456789abcdee', threshold=5)
-        )
-        self.assertIn('0123456789abcdef', candidates)
 
     def test_history_cursor_only_moves_forward(self):
         self.assertEqual(self.db.history_cursor('channel'), 0)
@@ -145,8 +140,7 @@ class DatabaseTests(unittest.TestCase):
         self.assertEqual([(r['channel_key'], r['message_id']) for r in rows], [('real-channel', 2)])
 
     def test_cleanup_claim_can_be_recovered_or_completed(self):
-        self.db.insert_image('category', 'channel', 'title', 1, None,
-                             'one.jpg', 'sha-one', None, 1, 1, 1)
+        self._add_image()
         image_id = self.db.conn.execute('SELECT id FROM images').fetchone()['id']
         self.assertTrue(self.db.claim_cleanup_image(image_id))
         self.assertFalse(self.db.claim_cleanup_image(image_id))
@@ -174,10 +168,8 @@ class DatabaseTests(unittest.TestCase):
         self.assertEqual(self.db.recent_errors(20, channel_keys=[]), [])
 
     def test_gallery_tag_filter_uses_exact_normalized_tags(self):
-        self.db.insert_image('category', 'channel', 'title', 1, None,
-                             'one.jpg', 'sha-one', None, 1, 1, 1)
-        self.db.insert_image('category', 'channel', 'title', 2, None,
-                             'two.jpg', 'sha-two', None, 1, 1, 1)
+        self._add_image()
+        self._add_image(mid=2, file='two.jpg', sha='sha-two')
         rows = self.db.conn.execute('SELECT id FROM images ORDER BY id').fetchall()
         self.db.set_tags(rows[0]['id'], 'jk', source='manual')
         self.db.set_tags(rows[1]['id'], 'jklike', source='manual')
@@ -188,8 +180,7 @@ class DatabaseTests(unittest.TestCase):
         self.assertEqual([item['id'] for item in items], [rows[0]['id']])
 
     def test_database_open_backfills_legacy_tag_sources(self):
-        self.db.insert_image('category', 'channel', 'title', 1, None,
-                             'one.jpg', 'sha-one', None, 1, 1, 1)
+        self._add_image()
         image_id = self.db.conn.execute('SELECT id FROM images').fetchone()['id']
         self.db.conn.execute("UPDATE images SET tags='旧标签,精选' WHERE id=?", (image_id,))
         self.db.conn.commit()
@@ -206,8 +197,7 @@ class DatabaseTests(unittest.TestCase):
                          [('旧标签', 'legacy'), ('精选', 'legacy')])
 
     def test_manual_add_does_not_erase_ai_or_rule_tags(self):
-        self.db.insert_image('category', 'channel', 'title', 1, None,
-                             'one.jpg', 'sha-one', None, 1, 1, 1)
+        self._add_image()
         image_id = self.db.conn.execute('SELECT id FROM images').fetchone()['id']
         self.db.set_tags(image_id, '黑丝', source='ai')
         self.db.set_tags(image_id, '精选', source='rule')
@@ -222,8 +212,7 @@ class DatabaseTests(unittest.TestCase):
 
     def test_manual_first_write_backfills_cached_tags_as_legacy(self):
         # 老图 tags 缓存有标签、来源表为空：manual 首次写入应把缓存兜底为 legacy 而非抹掉
-        self.db.insert_image('category', 'channel', 'title', 2, None,
-                             'two.jpg', 'sha-two', None, 1, 1, 1)
+        self._add_image(mid=2, file='two.jpg', sha='sha-two')
         image_id = self.db.conn.execute("SELECT id FROM images WHERE file_path='two.jpg'").fetchone()['id']
         self.db.conn.execute("UPDATE images SET tags='历史标签' WHERE id=?", (image_id,))
         self.db.conn.commit()

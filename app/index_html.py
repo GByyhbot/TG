@@ -35,9 +35,6 @@ body{margin:0;min-height:100vh;color:var(--text);background:
 [data-theme="light"] body{background:
   linear-gradient(135deg,rgba(212,160,23,.06),transparent 26rem),
   linear-gradient(225deg,rgba(212,160,23,.04),transparent 26rem),var(--bg)}
-.topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;justify-content:space-between;
-  gap:16px;padding:14px max(22px,calc((100% - 860px)/2));border-bottom:1px solid var(--line);
-  background:color-mix(in srgb,var(--bg) 82%,transparent);backdrop-filter:blur(16px)}
 .brand{display:flex;align-items:center;gap:12px;min-width:0}
 .brand-mark{width:42px;height:42px;flex:none;display:grid;place-items:center;border-radius:13px;
   background:linear-gradient(145deg,#f1c453,#ce952b);color:#17130a;font-weight:850;font-size:15px;
@@ -45,7 +42,6 @@ body{margin:0;min-height:100vh;color:var(--text);background:
 [data-theme="light"] .brand-mark{background:linear-gradient(145deg,#f1c453,#d4a017);color:#1d1d1f}
 .brand b{display:block;font-size:17px;letter-spacing:-.01em}
 .brand small{display:block;color:var(--muted);font-size:11.5px;margin-top:1px}
-.top-actions{display:flex;align-items:center;gap:8px}
 .theme-toggle{width:40px;height:40px;display:grid;place-items:center;border:1px solid var(--line);border-radius:12px;
   color:var(--text);background:var(--panel);cursor:pointer;font-size:1.05rem;transition:background .15s}
 .theme-toggle:hover{background:color-mix(in srgb,var(--text) 9%,transparent)}
@@ -98,10 +94,6 @@ body{margin:0;min-height:100vh;color:var(--text);background:
 .status-bar .status-line{font-size:.76rem;color:var(--muted);margin:0 0 5px;line-height:1.6}
 .status-bar .status-line.ok{color:var(--success)}
 .status-bar .status-line.err{color:var(--danger)}
-@media(min-width:640px){
-  .cards{grid-template-columns:1fr}
-  .card:nth-child(2){margin:0}
-}
 @media(max-width:720px){
   .overview{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
   .hero-title h1{font-size:1.55rem}

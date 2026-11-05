@@ -13,12 +13,18 @@ class JunkScanTests(unittest.TestCase):
         self.db = Database(self.root/'test.db')
         junk.reset_scan_state()
         for number in (1,2,3):
-            self.db.insert_image('test','channel','test',number,None,f'{number}.jpg',str(number),None,1,1,1)
+            self._add(number)
             (self.root/f'{number}.jpg').write_bytes(b'fixture')
         junk.save_scan(self.root, dict(items=[],cursor_id=99999,scanned=6567,found=50,total=6383))
 
     def tearDown(self):
         self.db.close();self.temp.cleanup();junk.reset_scan_state()
+
+    def _add(self, number, phash=None):
+        self.db.save_image_and_mark_processed(
+            category='test', channel_key='channel', channel_title='test', message_id=number,
+            message_date=None, file_path=f'{number}.jpg', sha256=str(number),
+            phash=phash, dhash=None, width=1, height=1, size_bytes=1)
 
     def test_manual_full_scan_includes_previously_scanned_images(self):
         self.db.mark_images_scanned([1,2,3])
@@ -67,7 +73,8 @@ class JunkScanTests(unittest.TestCase):
         self.assertEqual((result['total'],result['scanned']),(0,0))
 
     def test_deleted_similar_records_are_not_scanned(self):
-        self.db.mark_duplicate_similar(1,2,'fixture')
+        self.db.conn.execute("UPDATE images SET status='duplicate_similar' WHERE id=1")
+        self.db.conn.commit()
         with patch.object(junk,'detect_text',return_value=(0,0,[])) as ocr:
             junk.scan_all_images(self.db,self.root,self.root,full=True)
         self.assertEqual(ocr.call_count,2)
@@ -101,7 +108,7 @@ class JunkScanTests(unittest.TestCase):
     def test_consecutive_failures_circuit_break(self):
         # 引擎中途持续失效：连续 5 张异常即熔断，不空转整个图库
         for number in (4,5,6):
-            self.db.insert_image('test','channel','test',number,None,f'{number}.jpg',str(number),None,1,1,1)
+            self._add(number)
             (self.root/f'{number}.jpg').write_bytes(b'x')
         with patch.object(junk,'engine_ready',return_value=True), \
              patch.object(junk,'detect_text',side_effect=RuntimeError('engine dying')):

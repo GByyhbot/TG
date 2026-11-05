@@ -207,12 +207,7 @@ def build_admin_router(server):
             raise ValueError("页面已过期，请刷新后重试。")
 
     def _render_error(request: Request, error_msg: str) -> HTMLResponse:
-        try:
-            channels = server._load_channels()
-        except Exception:
-            channels = []
         html_text = render_page(
-            channels,
             server.csrf_token,
             error=error_msg,
             status=server._status(),
@@ -545,7 +540,6 @@ def build_admin_router(server):
         if login_resp is not None:
             return login_resp
         try:
-            channels = server._load_channels()
             query = parse_qs(str(request.url.query))
             message = ""
             error = ""
@@ -570,13 +564,11 @@ def build_admin_router(server):
             if action in action_msgs:
                 message = action_msgs[action]
             html_text = render_page(
-                channels,
                 server.csrf_token,
                 message=message,
                 error=error,
                 status=server._status(),
                 backups=server._backup_names(),
-                cleanup=server._load_cleanup(),
             )
             return _secured(HTMLResponse(content=html_text))
         except Exception as error:
@@ -590,7 +582,6 @@ def build_admin_router(server):
             raise ValueError("请求内容为空或过大。")
         return parse_qs(body.decode("utf-8"), keep_blank_values=True)
 
-    @router.post("/save")
     @router.post("/admin/save")
     async def admin_save(request: Request):
         login_resp = _auth_or_login(request)
@@ -620,12 +611,15 @@ def build_admin_router(server):
             form = await _handle_post(request)
             _check_csrf(form)
             action = form.get("action", [""])[0]
+            # from=aiclassify：操作完成后回到 AI 分类页而不是控制台首页
+            base = "/admin/ai-classify" if form.get("from", [""])[0] == "aiclassify" else "/admin"
             server._action(action)
-            return _secured(RedirectResponse(url=f"/admin?action={action}", status_code=303))
+            return _secured(RedirectResponse(url=f"{base}?action={action}", status_code=303))
         except Exception as error:
             log.exception("管理页操作失败")
             from urllib.parse import quote as _quote
-            return _secured(RedirectResponse(url=f"/admin?error={_quote(str(error))}", status_code=303))
+            base = "/admin/ai-classify" if form.get("from", [""])[0] == "aiclassify" else "/admin"
+            return _secured(RedirectResponse(url=f"{base}?error={_quote(str(error))}", status_code=303))
 
     @router.post("/admin/tasks/cancel")
     async def admin_task_cancel(request: Request):
@@ -789,10 +783,18 @@ def build_admin_router(server):
             message = "已开始全库 AI 分类，可稍后在运行概览查看后台任务进度。"
         if query.get("thresholds") == "1":
             message = "可靠阈值建议已应用；新入库图片将使用新阈值。"
+        action_msgs = {
+            "ai_classify": "已开始全库 AI 分类，可稍后在运行概览查看后台任务进度。",
+            "rebuild_embeddings": "已开始重建标签向量（后台执行）。",
+            "reset_ai_classify": "已提交删除分类数据并重新识别（后台执行）。",
+        }
+        action = query.get("action", "")
+        if action in action_msgs:
+            message = action_msgs[action]
         if query.get("error") == "1":
             error = "操作失败，请检查输入后重试。"
         elif query.get("error"):
-            error = query.get("error")[0]
+            error = query.get("error")
         validation_data = _ai_validation.load(server.data_dir)
         ai_cfg = server._load_ai_classify()
         html_text = render_ai_classify_page(
@@ -1268,13 +1270,6 @@ def build_admin_router(server):
         if login_resp is not None:
             return login_resp
         return _secured(JSONResponse(content={"csrf": server.csrf_token}))
-
-    @router.get("/admin/junk/status")
-    async def admin_junk_status(request: Request):
-        login_resp = _auth_or_login(request)
-        if login_resp is not None:
-            return login_resp
-        return _secured(JSONResponse(content=dict(_junk.SCAN_STATE)))
 
     @router.get("/admin/junk/list")
     async def admin_junk_list(request: Request):

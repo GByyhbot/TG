@@ -131,13 +131,6 @@ class AdminFormTests(unittest.TestCase):
 
     def test_page_renders_dashboard_and_category_rules(self):
         page = render_page(
-            [{
-                'name': '高清',
-                'category': 'hd',
-                'enabled': True,
-                'sources': ['@one'],
-                'download': {'min_width': 1080},
-            }],
             'token',
             status={
                 'healthy': True,

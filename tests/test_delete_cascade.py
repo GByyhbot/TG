@@ -16,8 +16,10 @@ class DeleteCascadeTests(unittest.TestCase):
         self.temp.cleanup()
 
     def _add(self, idx, sha):
-        self.db.insert_image('c', 'ch', 't', idx, None, f'{idx}.jpg', sha,
-                             f'{idx:016x}', 1, 1, 1)
+        self.db.save_image_and_mark_processed(
+            category='c', channel_key='ch', channel_title='t', message_id=idx,
+            message_date=None, file_path=f'{idx}.jpg', sha256=sha,
+            phash=f'{idx:016x}', dhash=None, width=1, height=1, size_bytes=1)
         return self.c.execute(
             "SELECT id FROM images WHERE file_path=?", (f'{idx}.jpg',)).fetchone()['id']
 
@@ -39,9 +41,6 @@ class DeleteCascadeTests(unittest.TestCase):
         self.c.execute(
             "INSERT INTO trash(image_id,file_path,previous_status,state,created) "
             "VALUES (?,?,?,'trashed',?)", (a, '1.jpg', 'active', 1.0))
-        self.c.execute(
-            "INSERT INTO similar_dupes(image_id,kept_id,reason) VALUES (?,?,?)",
-            (a, b, 'dup'))
         self.c.commit()
 
         self.db.delete_image_record(a)
@@ -53,7 +52,6 @@ class DeleteCascadeTests(unittest.TestCase):
         self.assertEqual(self._count('junk_review', 'id=?', a), 0)
         self.assertEqual(self._count('trash', 'image_id=?', a), 0)
         self.assertEqual(self._count('candidates', 'drop_id=? OR keep_id=?', a, a), 0)
-        self.assertEqual(self._count('similar_dupes', 'image_id=? OR kept_id=?', a, a), 0)
 
         # 指纹保留以防重复下载
         self.assertEqual(self._count('deleted_hashes', "sha256='shaA'"), 1)

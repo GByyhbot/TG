@@ -103,17 +103,6 @@ ON processed(status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_tag_sources_tag_image
 ON image_tag_sources(tag, image_id);
 
-CREATE TABLE IF NOT EXISTS similar_dupes (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    image_id INTEGER NOT NULL,
-    kept_id INTEGER NOT NULL,
-    reason TEXT,
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE INDEX IF NOT EXISTS idx_similar_dupes_created
-ON similar_dupes(created_at);
-
 CREATE TABLE IF NOT EXISTS channel_cursors (
     channel_key TEXT PRIMARY KEY,
     last_message_id INTEGER NOT NULL DEFAULT 0,
@@ -217,17 +206,6 @@ class Database:
             self.conn.execute("CREATE INDEX IF NOT EXISTS idx_images_ai_scanned ON images(ai_scanned)")
             self.conn.execute("CREATE INDEX IF NOT EXISTS idx_images_favorite ON images(favorite)")
             self.conn.execute("CREATE INDEX IF NOT EXISTS idx_images_dhash ON images(dhash)")
-            self.conn.execute(
-                "CREATE TABLE IF NOT EXISTS similar_dupes ("
-                " id INTEGER PRIMARY KEY AUTOINCREMENT,"
-                " image_id INTEGER NOT NULL,"
-                " kept_id INTEGER NOT NULL,"
-                " reason TEXT,"
-                " created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"
-            )
-            self.conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_similar_dupes_created ON similar_dupes(created_at)"
-            )
         except Exception:
             pass
 
@@ -424,71 +402,6 @@ class Database:
     # 获取可能相似的 pHash，避免把全库哈希加载到内存
     # =====================================================
 
-    def phash_candidates(self, phash, threshold, batch_size=256):
-        value = str(phash or '').lower()
-
-        # Eight 8-bit bands guarantee a shared band at distance <= 7.
-        if len(value) == 16 and 0 <= threshold <= 7:
-            bands = [value[index:index + 2] for index in range(0, 16, 2)]
-            clauses = [
-                f'substr(phash, {index + 1}, 2)=?'
-                for index in range(0, 16, 2)
-            ]
-            cursor = self.conn.execute(
-                'SELECT phash FROM images WHERE phash IS NOT NULL AND ('
-                + ' OR '.join(clauses)
-                + ')'
-                + ' UNION ALL SELECT phash FROM deleted_hashes WHERE phash IS NOT NULL AND phash != \'\' AND ('
-                + ' OR '.join(clauses)
-                + ')',
-                bands + bands,
-            )
-        else:
-            cursor = self.conn.execute(
-                "SELECT phash FROM images WHERE phash IS NOT NULL AND phash != ''"
-                " UNION ALL SELECT phash FROM deleted_hashes WHERE phash IS NOT NULL AND phash != ''"
-            )
-
-        while True:
-            rows = cursor.fetchmany(max(1, int(batch_size)))
-            if not rows:
-                break
-            for row in rows:
-                if row['phash']:
-                    yield row['phash']
-
-
-    def dhash_candidates(self, dhash, threshold, batch_size=256):
-        """按 dHash 前缀 band 召回候选（8 个 2-hex band，distance<=7 必有共享 band）。"""
-        value = str(dhash or '').lower()
-        if len(value) == 16 and 0 <= threshold <= 7:
-            bands = [value[index:index + 2] for index in range(0, 16, 2)]
-            clauses = [
-                f'substr(dhash, {index + 1}, 2)=?'
-                for index in range(0, 16, 2)
-            ]
-            cursor = self.conn.execute(
-                'SELECT dhash FROM images WHERE dhash IS NOT NULL AND ('
-                + ' OR '.join(clauses)
-                + ')'
-                + ' UNION ALL SELECT dhash FROM deleted_hashes WHERE dhash IS NOT NULL AND dhash != \'\' AND ('
-                + ' OR '.join(clauses)
-                + ')',
-                bands + bands,
-            )
-        else:
-            cursor = self.conn.execute(
-                "SELECT dhash FROM images WHERE dhash IS NOT NULL AND dhash != ''"
-                " UNION ALL SELECT dhash FROM deleted_hashes WHERE dhash IS NOT NULL AND dhash != ''"
-            )
-        while True:
-            rows = cursor.fetchmany(max(1, int(batch_size)))
-            if not rows:
-                break
-            for row in rows:
-                if row['dhash']:
-                    yield row['dhash']
-
     def hashes_match(self, phash, dhash, phash_threshold, dhash_threshold):
         """Both hashes must match the SAME stored image, including tombstones.
 
@@ -553,60 +466,6 @@ class Database:
     # =====================================================
     # 图片入库
     # =====================================================
-
-    def insert_image(
-        self,
-        category,
-        channel_key,
-        channel_title,
-        message_id,
-        message_date,
-        file_path,
-        sha256,
-        phash,
-        width,
-        height,
-        size_bytes,
-    ):
-
-        self.conn.execute(
-            """
-            INSERT INTO images
-            (
-                category,
-                channel_key,
-                channel_title,
-                message_id,
-                message_date,
-                file_path,
-                sha256,
-                phash,
-                width,
-                height,
-                size_bytes
-            )
-            VALUES
-            (
-                ?, ?, ?, ?, ?, ?,
-                ?, ?, ?, ?, ?
-            )
-            """,
-            (
-                category,
-                channel_key,
-                channel_title,
-                message_id,
-                message_date,
-                file_path,
-                sha256,
-                phash,
-                width,
-                height,
-                size_bytes,
-            ),
-        )
-
-        self.conn.commit()
 
 
     def save_image_and_mark_processed(
@@ -880,42 +739,6 @@ class Database:
                      str(it.get("kept_at") or ""), str(it.get("deleted_at") or "")),
                 )
 
-    def image_records_unclassified(self, after_id=0, limit=256):
-        """查询尚未 AI 分类的图片（ai_scanned=0，status=active），按 id 升序分页。"""
-        return self.conn.execute(
-            """
-            SELECT id, file_path, channel_key, message_id,
-                   category, width, height, size_bytes, message_date, tags, dhash, phash,
-                   status, channel_title
-            FROM images
-            WHERE status='active' AND ai_scanned=0 AND id>?
-            ORDER BY id
-            LIMIT ?
-            """,
-            (int(after_id), max(1, int(limit))),
-        ).fetchall()
-
-
-    def unclassified_count(self):
-        """统计尚未 AI 分类的图片数量。"""
-        row = self.conn.execute(
-            "SELECT COUNT(*) AS c FROM images WHERE status='active' AND ai_scanned=0"
-        ).fetchone()
-        return int(row["c"]) if row else 0
-
-
-    def mark_images_ai_scanned(self, ids):
-        """批量标记图片为已 AI 分类（ai_scanned=1）。"""
-        ids = [int(i) for i in ids if i]
-        if not ids:
-            return
-        with self.conn:
-            self.conn.executemany(
-                "UPDATE images SET ai_scanned=1 WHERE id=?",
-                [(i,) for i in ids],
-            )
-
-
     def all_file_paths(self):
         """返回全部入库图片的 file_path 集合（相对 LIBRARY_DIR）。"""
         return {
@@ -1075,10 +898,6 @@ class Database:
                 (image_id, image_id),
             )
             self.conn.execute(
-                "DELETE FROM similar_dupes WHERE image_id=? OR kept_id=?",
-                (image_id, image_id),
-            )
-            self.conn.execute(
                 "DELETE FROM images WHERE id=?",
                 (image_id,),
             )
@@ -1104,21 +923,6 @@ class Database:
         return self.conn.execute(
             "SELECT id,file_path FROM images WHERE status='cleanup_pending' ORDER BY id"
         ).fetchall()
-
-    def record_deleted_hash(self, sha256="", phash="", dhash=""):
-        """删除图片时记录其哈希，使后续下载去重仍能命中（'删除后不再下载'）。"""
-        sha256 = str(sha256 or "").strip()
-        phash = str(phash or "").strip().lower()
-        dhash = str(dhash or "").strip().lower()
-        if not (sha256 or phash or dhash):
-            return False
-        with self._lock:
-            self.conn.execute(
-                "INSERT INTO deleted_hashes (sha256, phash, dhash) VALUES (?,?,?)",
-                (sha256 or None, phash or None, dhash or None),
-            )
-            self.conn.commit()
-        return True
 
     def count_active_images(self):
         """统计状态为 active 的图片数量。"""
@@ -1944,36 +1748,6 @@ class Database:
     # 收藏与标签
     # =====================================================
 
-    def set_dhash(self, image_id, dhash):
-        with self._lock:
-            c = sqlite3.connect(self.path, timeout=15)
-            try:
-                c.execute(
-                    "UPDATE images SET dhash=? WHERE id=?",
-                    (str(dhash or "") if dhash else None, int(image_id)),
-                )
-                c.commit()
-            finally:
-                c.close()
-
-
-    def bulk_set_dhash(self, items):
-        """用独立连接批量写 dhash，避免与采集主连接并发事务冲突。
-        items: iterable of (image_id, dhash)"""
-        if not items:
-            return 0
-        with self._lock:
-            c = sqlite3.connect(self.path, timeout=30)
-            try:
-                c.executemany(
-                    "UPDATE images SET dhash=? WHERE id=?",
-                    [(str(d or "") if d else None, int(i)) for i, d in items],
-                )
-                c.commit()
-                return len(items)
-            finally:
-                c.close()
-
     def bulk_set_hashes(self, items):
         """批量补写 pHash/dHash；空值用 COALESCE 保留原值，不覆盖已有哈希。
 
@@ -2009,32 +1783,6 @@ class Database:
             (int(image_id),),
         ).fetchone()
         return dict(row) if row else None
-
-    def mark_duplicate_similar(self, image_id, kept_id, reason):
-        """将 image_id 标记为相似重复（status=duplicate_similar），记录到 similar_dupes。
-        保留行（不物理删除）以维持消息已处理状态 + 参与后续去重判定。"""
-        with self._lock:
-            self.conn.execute(
-                "UPDATE images SET status='duplicate_similar' WHERE id=?",
-                (int(image_id),),
-            )
-            self.conn.execute(
-                "INSERT INTO similar_dupes (image_id, kept_id, reason) VALUES (?,?,?)",
-                (int(image_id), int(kept_id), str(reason or "")[:300]),
-            )
-            self.conn.commit()
-        return True
-
-    def recent_similar_dupes(self, limit=20):
-        rows = self.conn.execute(
-            """SELECT d.id, d.image_id, d.kept_id, d.reason, d.created_at,
-                       i.category, i.channel_title, i.file_path
-                FROM similar_dupes d
-                LEFT JOIN images i ON i.id=d.image_id
-                ORDER BY d.id DESC LIMIT ?""",
-            (max(1, int(limit)),),
-        ).fetchall()
-        return [dict(r) for r in rows]
 
     def set_favorite(self, image_id, favorite):
         cursor = self.conn.execute("UPDATE images SET favorite=? WHERE id=?", (1 if favorite else 0, int(image_id)))

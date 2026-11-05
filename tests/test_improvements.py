@@ -118,7 +118,7 @@ class AIQueueTests(unittest.IsolatedAsyncioTestCase):
                 lambda:bool(stopped),wait_ready=wait)
         self.assertEqual(result['state'], 'paused')
         classify.assert_not_called()
-        self.assertEqual(self.db.unclassified_count(), 1)
+        self.assertEqual(self.unclassified(), 1)
 
     async def test_cancel_during_inference_does_not_commit_stale_labels(self):
         stopped = []
@@ -130,7 +130,7 @@ class AIQueueTests(unittest.IsolatedAsyncioTestCase):
                 self.db, self.root, self.cfg, asyncio.Lock(), lambda: bool(stopped))
         self.assertEqual(result['state'], 'paused')
         self.assertEqual(self.db.get_image_full(1)['tags'], 'manual')
-        self.assertEqual(self.db.unclassified_count(), 1)
+        self.assertEqual(self.unclassified(), 1)
         self.assertEqual(len(ai_jobs.pending_rows(self.db, ai_jobs.version_for(self.cfg))), 1)
 
     async def asyncSetUp(self):
@@ -143,6 +143,11 @@ class AIQueueTests(unittest.IsolatedAsyncioTestCase):
             width=100, height=100, size_bytes=100, tags='manual', tag_sources={'manual': ['manual']})
         (self.root / 'a.jpg').write_bytes(b'fixture')
 
+    def unclassified(self):
+        return self.db.conn.execute(
+            "SELECT COUNT(*) FROM images WHERE status='active' AND ai_scanned=0"
+        ).fetchone()[0]
+
     async def asyncTearDown(self):
         self.db.close()
         self.temp.cleanup()
@@ -150,7 +155,7 @@ class AIQueueTests(unittest.IsolatedAsyncioTestCase):
     async def test_disabled_does_not_mark_scanned(self):
         result = await ai_jobs.classify_pending(self.db, self.root, {'enabled': False}, asyncio.Lock(), lambda: False)
         self.assertEqual(result['state'], 'paused')
-        self.assertEqual(self.db.unclassified_count(), 1)
+        self.assertEqual(self.unclassified(), 1)
 
     async def test_version_change_reprocesses_and_preserves_manual_tags(self):
         lock = asyncio.Lock()
@@ -171,7 +176,7 @@ class AIQueueTests(unittest.IsolatedAsyncioTestCase):
         (self.root / 'a.jpg').unlink()
         result = await ai_jobs.classify_pending(self.db, self.root, self.cfg, asyncio.Lock(), lambda: False)
         self.assertEqual(result['state'], 'partial')
-        self.assertEqual(self.db.unclassified_count(), 1)
+        self.assertEqual(self.unclassified(), 1)
         row = self.db.conn.execute('SELECT * FROM image_ai_results').fetchone()
         self.assertEqual(row['state'], 'missing')
         self.assertGreater(row['retry_at'], time.time())
@@ -196,7 +201,7 @@ class AIQueueTests(unittest.IsolatedAsyncioTestCase):
             result = await ai_jobs.classify_pending(self.db, self.root, self.cfg, asyncio.Lock(), lambda: False)
         self.assertEqual(result['failures'], 1)
         self.assertEqual(self.db.get_image_full(1)['tags'], 'manual')
-        self.assertEqual(self.db.unclassified_count(), 1)
+        self.assertEqual(self.unclassified(), 1)
 
     async def test_new_images_are_enqueued_without_rescanning_images(self):
         version = ai_jobs.version_for(self.cfg)

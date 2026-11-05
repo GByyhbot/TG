@@ -538,21 +538,6 @@ async def download_media_with_retry(message, tmp_base, channel_key, cfg):
 # =========================================================
 
 # =========================================================
-# pHash 去重
-# =========================================================
-
-def hash_is_duplicate(
-    phash_value: str,
-    dhash_value: str,
-    phash_threshold: int,
-    dhash_threshold: int,
-):
-    """pHash/dHash must identify the same stored image; zero means exact match."""
-    return DB.hashes_match(phash_value, dhash_value, phash_threshold, dhash_threshold)
-
-
-
-# =========================================================
 # 处理单条 Telegram 图片
 # =========================================================
 
@@ -810,7 +795,8 @@ async def process_message(
                     )
                 )
 
-                if hash_is_duplicate(
+                # pHash/dHash 必须命中同一张已存图片才判重复（含删除墓碑）
+                if DB.hashes_match(
                     phash_value,
                     dhash_value,
                     phash_threshold,
@@ -1784,7 +1770,6 @@ async def admin_status_snapshot():
         "recent_events": recent_events,
         "channel_health": channel_health,
         "similar_scan": dict(SIMILAR_SCAN_RESULT),
-        "similar_dupes": DB.recent_similar_dupes(20) if database_ok else [],
         "ai_classify": dict(AI_CLASSIFY_RESULT, queue=queue_summary(
             DB, paused=ai_classify_paused() or not get_ai_classify_cfg().get('enabled', True),
             reason=BACKGROUND_JOBS.get('AI 自动分类', {}).get('detail', '')

@@ -71,9 +71,13 @@ class LogicAuditTests(unittest.TestCase):
         self.assertTrue(self.db.hashes_match('0000000000000000', 'ffffffffffffffff', 12, 12))
         self.assertEqual(self.db.conn.execute('SELECT count(*) FROM deleted_hashes').fetchone()[0], 1)
 
+    def _set_status(self, image_id, status):
+        self.db.conn.execute("UPDATE images SET status=? WHERE id=?", (status, image_id))
+        self.db.conn.commit()
+
     def test_maintenance_cannot_requeue_intentionally_removed_image(self):
         image_id = self.insert()
-        self.db.mark_duplicate_similar(image_id, 2, 'test')
+        self._set_status(image_id, 'duplicate_similar')
         self.assertFalse(self.db.mark_image_missing(image_id, 'channel', 1))
         self.assertTrue(self.db.is_processed('channel', 1))
         self.assertTrue(self.db.sha_exists('sha-1'))
@@ -82,7 +86,7 @@ class LogicAuditTests(unittest.TestCase):
         first = self.insert()
         second = self.insert(2)
         third = self.insert(3)
-        self.db.mark_duplicate_similar(second, third, 'test')
+        self._set_status(second, 'duplicate_similar')
         rows = self.db.cleanup_candidates('2999-01-01', after_id=first)
         self.assertEqual([r['id'] for r in rows], [third])
 

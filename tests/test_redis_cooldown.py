@@ -27,9 +27,8 @@ class RedisCooldownTests(unittest.TestCase):
         self.assertEqual(rc.incr_daily_download(1), 1)
         self.assertEqual(rc.incr_daily_download(2), 3)
         self.assertEqual(rc.today_download_count(), 3)
-        status = rc.status()
-        self.assertFalse(status['ok'])
-        self.assertGreaterEqual(status['degraded_count'], 1)
+        self.assertFalse(rc.redis_ok())
+        self.assertGreaterEqual(rc._degraded_count, 1)
 
 
 if __name__ == '__main__':

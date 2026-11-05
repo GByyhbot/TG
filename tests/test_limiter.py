@@ -33,7 +33,8 @@ class DownloadLimiterTests(unittest.IsolatedAsyncioTestCase):
         await limiter.wait()
 
         self.assertEqual(clock.now, 60.0)
-        self.assertEqual(limiter.tracked_event_count, 1)
+        # 60 秒前的两次事件已被剪枝，只保留当前窗口内的 1 次
+        self.assertEqual(sum(map(len, limiter.events.values())), 1)
 
     async def test_configured_delay_is_applied(self):
         clock = FakeClock()

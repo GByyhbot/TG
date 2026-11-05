@@ -1,5 +1,6 @@
 .env
 .env.admin
+.env.deploy
 config.yaml
 .git
 .gitignore
@@ -8,3 +9,8 @@ __pycache__/
 *.log
 data/
 tests/
+clip_model/
+docs/
+PROJECT_ANALYSIS.md
+.audit_client.py
+.workbuddy/

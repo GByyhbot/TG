@@ -109,7 +109,7 @@ class ModelCacheTests(unittest.TestCase):
 
 class LabelSelectionTests(unittest.TestCase):
     def test_limits_tags_and_keeps_only_best_exclusive_label(self):
-        hits = ai._select_clip_hits(
+        hits, rows = ai._clip_decisions(
             ['白丝', '黑丝', 'jk', '古装'],
             [0.48, 0.46, 0.45, 0.44],
             0.40,
@@ -119,7 +119,7 @@ class LabelSelectionTests(unittest.TestCase):
         self.assertEqual(hits, ['白丝', 'jk'])
 
     def test_respects_per_label_threshold(self):
-        hits = ai._select_clip_hits(
+        hits, rows = ai._clip_decisions(
             ['黑丝', '古装'], [0.44, 0.43], 0.40,
             strict={'黑丝': 0.45}, max_tags=3,
         )

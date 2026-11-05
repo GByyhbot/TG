@@ -29,9 +29,10 @@ class HashesMatchBandTests(unittest.TestCase):
         self.temp.cleanup()
 
     def _add(self, i, ph, dh):
-        self.db.insert_image('c', 'ch', 't', i, None, f'{i}.jpg', f's{i}', ph, 1, 1, 1)
-        self.db.conn.execute("UPDATE images SET dhash=? WHERE id=?", (dh, i))
-        self.db.conn.commit()
+        self.db.save_image_and_mark_processed(
+            category='c', channel_key='ch', channel_title='t', message_id=i,
+            message_date=None, file_path=f'{i}.jpg', sha256=f's{i}',
+            phash=ph, dhash=dh, width=1, height=1, size_bytes=1)
 
     def _brute(self, ph, dh, pt, dt):
         """全表 Python 暴力 ground truth：双哈希在同一行都过阈。"""

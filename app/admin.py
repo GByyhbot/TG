@@ -235,7 +235,7 @@ def _rule_value(rules, key):
 
     return html.escape(str(value), quote=True) if value != "" else ""
 
-def _render_dashboard(status, csrf_token, backups=None, cleanup=None):
+def _render_dashboard(status, csrf_token, backups=None):
 
     if not status:
 
@@ -763,8 +763,6 @@ def render_navigation(active):
 
 def render_page(
 
-    channels,
-
     csrf_token,
 
     message="",
@@ -774,8 +772,6 @@ def render_page(
     status=None,
 
     backups=None,
-
-    cleanup=None,
 
 ):
 
@@ -839,7 +835,7 @@ def render_page(
 
   {notice}
 
-  {_render_dashboard(status or {}, csrf_token, backups, cleanup)}
+  {_render_dashboard(status or {}, csrf_token, backups)}
 
 
 
@@ -2210,11 +2206,6 @@ def render_junk_page(
     similar = (status or {}).get('similar_scan') or {}
     similar_detail = _html.escape(str(similar.get('detail') or '尚未扫描'))
     similar_time = _html.escape(str(similar.get('time') or '—'))
-    history_rows = ''.join('<tr><td>{}</td><td>{}</td><td>{}</td></tr>'.format(
-        _html.escape(str(r.get('created_at') or '')),
-        _html.escape(str(r.get('file_path') or '')),
-        int(r.get('kept_id') or 0)) for r in (status or {}).get('similar_dupes', []))
-    similarity_history = ('<details><summary>历史相似图清理记录</summary><div class="table-wrap"><table><thead><tr><th>时间</th><th>文件</th><th>保留图片 ID</th></tr></thead><tbody>' + history_rows + '</tbody></table></div></details>') if history_rows else ''
     notice = ""
     if message:
         notice = f'<div class="notice success" role="status"><span aria-hidden="true">\u2713</span><div><b>操作成功</b><p>{_html.escape(message)}</p></div></div>'
@@ -2354,7 +2345,6 @@ def render_junk_page(
         <button type="button" class="btn secondary" data-library-action="rebuild_dhash">重建感知哈希索引</button>
       </div>
       <p class="scan-help">确认删除后进入回收站，7 天内可恢复。</p>
-      {similarity_history}
     </section>
 
     {_render_cleanup_section(csrf_token, cleanup)}

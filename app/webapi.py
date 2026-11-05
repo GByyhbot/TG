@@ -204,21 +204,6 @@ def _serve_admin_theme_js():
 # 认证相关
 # =========================================================
 
-def _format_bytes(size: float) -> str:
-    if not isinstance(size, (int, float)) or size < 0:
-        return "\u2014"
-    if size == 0:
-        return "0 B"
-    units = ["B", "KB", "MB", "GB", "TB"]
-    unit_idx = 0
-    while size >= 1024 and unit_idx < len(units) - 1:
-        size /= 1024
-        unit_idx += 1
-    if unit_idx == 0 or size >= 100:
-        return f"{int(round(size))} {units[unit_idx]}"
-    if size >= 10:
-        return f"{size:.1f} {units[unit_idx]}"
-    return f"{size:.2f} {units[unit_idx]}"
 def _image_files(directory: Path) -> list[str]:
     try:
         files = sorted(
@@ -252,9 +237,6 @@ def _login_proxy():
     except Exception:
         pass
     return _parse_proxy(TG_LOGIN_PROXY)
-def _check_api_key(key: str) -> None:
-    if not key or not hmac.compare_digest(key, _public_api_key()):
-        raise HTTPException(status_code=403, detail="API Key 错误")
 # --- Admin session cookie verification (shared with admin_web.py) ---
 SESSION_COOKIE = "tg_admin_session"
 
@@ -342,46 +324,9 @@ async def protect_media(request: Request, call_next):
 
 
 # =========================================================
-@web_app.get('/api/version')
-async def api_version(request: Request, key: str = Query('')):
-    _check_auth(key, request)
-    from .version import build_info
-    return build_info()
-
-
 @web_app.get("/api/health")
 async def api_health():
     return JSONResponse({"code": 200, "msg": "图库 API 服务正常"})
-@web_app.get("/api/types")
-async def api_types(key: str = Query(""), tag: str = Query(""), request: Request = None):
-    _check_auth(key, request)
-    if tag:
-        # 按 AI 标签返回含该标签图片的分类目录
-        categories = []
-        conn = _db_conn()
-        try:
-            rows = conn.execute(
-                """SELECT DISTINCT i.category
-                   FROM image_tag_sources s
-                   JOIN images i ON i.id=s.image_id
-                   WHERE i.status='active' AND s.tag=? AND i.category!=''
-                   ORDER BY i.category""",
-                (str(tag),),
-            ).fetchall()
-            categories = [r[0] for r in rows]
-        finally:
-            conn.close()
-        return JSONResponse({"code": 200, "data": categories})
-    categories = []
-    try:
-        for name in sorted(os.listdir(LIBRARY_DIR)):
-            path = LIBRARY_DIR / name
-            if not path.is_dir() or name.startswith("."):
-                continue
-            categories.append(name)
-    except OSError:
-        pass
-    return JSONResponse({"code": 200, "data": categories})
 @web_app.get("/api/tags")
 async def api_tags(limit: int = Query(50, ge=1, le=200), key: str = Query(""), request: Request = None):
     """热门 AI 标签：统计 images.tags 逗号拆分后的出现次数，按数量降序。"""
@@ -469,39 +414,6 @@ async def api_categories(api_key: str = Query(""), request: Request = None):
     return JSONResponse({"code": 200, "msg": "success", "data": {"categories": cats}})
 
 
-
-@web_app.get("/api/stats")
-async def api_stats(key: str = Query(""), request: Request = None):
-    _check_auth(key, request)
-    categories = []
-    total_count = 0
-    total_size = 0
-    try:
-        for name in sorted(os.listdir(LIBRARY_DIR)):
-            folder = LIBRARY_DIR / name
-            if not folder.is_dir() or name.startswith("."):
-                continue
-            count = 0
-            size = 0
-            for filename in _image_files(folder):
-                file_path = folder / filename
-                count += 1
-                try:
-                    size += file_path.stat().st_size
-                except OSError:
-                    count -= 1
-            categories.append({"name": name, "count": count, "size": size})
-            total_count += count
-            total_size += size
-    except OSError:
-        pass
-    return JSONResponse({
-        "code": 200,
-        "data": {
-            "categories": categories,
-            "total": {"count": total_count, "size": total_size},
-        },
-    })
 @web_app.get("/api/stats/analytics")
 async def api_stats_analytics(
     days: int = Query(14, ge=1, le=90),
@@ -726,114 +638,6 @@ async def api_wallpaper(request: Request = None):
     url = _signed_media_url(f"{base_url}/images/{quote(cat, safe='')}/{quote(fn, safe='')}")
     return RedirectResponse(url=url, status_code=302)
 
-@web_app.get("/api/list")
-async def api_list(
-    type: str = Query(""),
-    page: int = Query(1, ge=1),
-    per_page: int = Query(30, ge=1, le=100),
-    key: str = Query(""),
-    request: Request = None,
-):
-    _check_auth(key, request)
-    base_url = str(request.base_url).rstrip("/") if request else ""
-    if type:
-        category = _safe_category(type)
-        folders = [category]
-    else:
-        try:
-            folders = sorted(
-                name for name in os.listdir(LIBRARY_DIR)
-                if (LIBRARY_DIR / name).is_dir() and not name.startswith(".")
-            )
-        except OSError:
-            folders = []
-    all_images = []
-    for folder_name in folders:
-        folder = LIBRARY_DIR / folder_name
-        for filename in _image_files(folder):
-            file_path = folder / filename
-            try:
-                file_size = file_path.stat().st_size
-            except OSError:
-                file_size = 0
-            encoded_cat = quote(folder_name, safe="")
-            encoded_file = quote(filename, safe="")
-            all_images.append({
-                "category": folder_name,
-                "filename": filename,
-                "url": _signed_media_url(f"{base_url}/images/{encoded_cat}/{encoded_file}"),
-                "size": file_size,
-            })
-    total = len(all_images)
-    start_pos = (page - 1) * per_page
-    page_items = all_images[start_pos:start_pos + per_page]
-    return JSONResponse({
-        "code": 200,
-        "data": {
-            "items": page_items,
-            "total": total,
-            "page": page,
-            "per_page": per_page,
-            "total_pages": max(1, (total + per_page - 1) // per_page) if total else 0,
-        },
-    })
-@web_app.get("/api/images")
-async def api_images(
-    category: str = Query(""),
-    page: int = Query(1, ge=1),
-    page_size: int = Query(30, ge=1, le=100),
-    key: str = Query(""),
-    request: Request = None,
-):
-    """分页图片列表接口。category 为空时返回全部分类。"""
-    _check_auth(key, request)
-    base_url = str(request.base_url).rstrip("/") if request else ""
-    if category:
-        folder_name = _safe_category(category)
-        folders = [folder_name]
-    else:
-        try:
-            folders = sorted(
-                name for name in os.listdir(LIBRARY_DIR)
-                if (LIBRARY_DIR / name).is_dir() and not name.startswith(".")
-            )
-        except OSError:
-            folders = []
-    # 先只收集目录项(listdir 开销小)，仅对当前页做 stat 与签名：
-    # 避免图库上万张时每翻一页都对全库 stat + 生成签名 URL。
-    all_paths = []
-    for folder_name in folders:
-        for filename in _image_files(LIBRARY_DIR / folder_name):
-            all_paths.append((folder_name, filename))
-    total = len(all_paths)
-    pages = max(1, (total + page_size - 1) // page_size) if total else 0
-    start_pos = (page - 1) * page_size
-    page_items = []
-    for folder_name, filename in all_paths[start_pos:start_pos + page_size]:
-        file_path = LIBRARY_DIR / folder_name / filename
-        try:
-            file_size = file_path.stat().st_size
-        except OSError:
-            file_size = 0
-        encoded_cat = quote(folder_name, safe="")
-        encoded_file = quote(filename, safe="")
-        file_id = f"{encoded_cat}/{encoded_file}"
-        url = _signed_media_url(f"{base_url}/images/{file_id}")
-        page_items.append({
-            "file_id": file_id,
-            "category": folder_name,
-            "filename": filename,
-            "url": url,
-            "thumbnail_url": url,
-            "size": file_size,
-        })
-    return JSONResponse({
-        "items": page_items,
-        "page": page,
-        "page_size": page_size,
-        "total": total,
-        "pages": pages,
-    })
 # =========================================================
 # 图库高级查询（DB 驱动）：搜索 / 高级筛选 / 相册分组
 # =========================================================

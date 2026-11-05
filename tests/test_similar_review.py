@@ -11,7 +11,10 @@ class ReviewTests(unittest.TestCase):
         self.root=Path(self.tmp.name)
         self.db=Database(self.root/'collector.db')
         for n in (1,2):
-            self.db.insert_image('test','c','c',n,None,f'{n}.jpg',str(n),'0000000000000000',1,1,1)
+            self.db.save_image_and_mark_processed(
+                category='test',channel_key='c',channel_title='c',message_id=n,
+                message_date=None,file_path=f'{n}.jpg',sha256=str(n),
+                phash='0000000000000000',dhash=None,width=1,height=1,size_bytes=1)
             (self.root/f'{n}.jpg').write_bytes(b'original')
         review.save_candidates(self.root,[(1,2,19,19)])
     def tearDown(self):

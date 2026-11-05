@@ -20,8 +20,10 @@ class BulkSetHashesTests(unittest.TestCase):
         return row['id']
 
     def _add_blank(self, idx):
-        self.db.insert_image('c', 'ch', 't', idx, None, f'{idx}.jpg', f's{idx}',
-                             None, 1, 1, 1)
+        self.db.save_image_and_mark_processed(
+            category='c', channel_key='ch', channel_title='t', message_id=idx,
+            message_date=None, file_path=f'{idx}.jpg', sha256=f's{idx}',
+            phash=None, dhash=None, width=1, height=1, size_bytes=1)
         self.db.conn.execute(
             "UPDATE images SET phash=NULL, dhash=NULL WHERE file_path=?",
             (f'{idx}.jpg',))

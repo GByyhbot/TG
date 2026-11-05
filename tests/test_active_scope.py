@@ -16,9 +16,12 @@ class ActiveScopeTests(unittest.TestCase):
         self.db.close()
         self.temp.cleanup()
 
-    def _add(self, path, mid):
-        self.db.insert_image('catA', 'ch', '频道', mid, None,
-                             path, f'sha-{mid}', None, 10, 10, 100)
+    def _add(self, path, mid, channel='ch'):
+        self.db.save_image_and_mark_processed(
+            category='catA', channel_key=channel, channel_title=channel,
+            message_id=mid, message_date=None, file_path=path,
+            sha256=f'sha-{mid}', phash=None, dhash=None, width=10, height=10,
+            size_bytes=100)
 
     def _trash_latest(self):
         # 把后插入（id 更大）的那张置为回收站状态
@@ -52,9 +55,9 @@ class ActiveScopeTests(unittest.TestCase):
         self.assertEqual(row['file_path'], 'catA/a.jpg')
 
     def test_gallery_groups_exclude_trashed(self):
-        self.db.insert_image('catA', 'ch1', '频道一', 1, None, 'c1a.jpg', 's1', None, 10, 10, 100)
-        self.db.insert_image('catA', 'ch1', '频道一', 2, None, 'c1b.jpg', 's2', None, 10, 10, 100)
-        self.db.insert_image('catA', 'ch2', '频道二', 3, None, 'c2a.jpg', 's3', None, 10, 10, 100)
+        self._add('c1a.jpg', 1, channel='ch1')
+        self._add('c1b.jpg', 2, channel='ch1')
+        self._add('c2a.jpg', 3, channel='ch2')
         self.db.conn.execute("UPDATE images SET status='trashed' WHERE file_path='c1b.jpg'")
         self.db.conn.commit()
         groups = {g['key']: g['count'] for g in self.db.gallery_groups(group_by='channel')}
@@ -62,8 +65,8 @@ class ActiveScopeTests(unittest.TestCase):
         self.assertEqual(groups.get('ch2'), 1)
 
     def test_channel_health_exclude_trashed(self):
-        self.db.insert_image('catA', 'ch1', '频道一', 1, None, 'a.jpg', 's1', None, 10, 10, 100)
-        self.db.insert_image('catA', 'ch1', '频道一', 2, None, 'b.jpg', 's2', None, 10, 10, 100)
+        self._add('a.jpg', 1, channel='ch1')
+        self._add('b.jpg', 2, channel='ch1')
         self.db.conn.execute("UPDATE images SET status='trashed' WHERE file_path='b.jpg'")
         self.db.conn.commit()
         rows = self.db.channel_health()

@@ -104,7 +104,3 @@ class DownloadLimiter:
                 "limit": self.limits.get(name, 0),
             }
         return usage
-
-    @property
-    def tracked_event_count(self):
-        return sum(map(len, self.events.values()))

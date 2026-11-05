@@ -120,14 +120,3 @@ def today_download_count():
     _mark_degraded()
     with _memory_lock:
         return int(_memory_counts.get(day, 0))
-
-
-def status():
-    """Redis 健康与降级统计：{ok, degraded_count, last_degraded}。"""
-    ok = redis_ok()
-    with _degraded_lock:
-        return {
-            "ok": ok,
-            "degraded_count": _degraded_count,
-            "last_degraded": _degraded_at or "",
-        }
