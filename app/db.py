@@ -12,7 +12,7 @@ log = logging.getLogger("tgcollector")
 # 数据库结构
 # =========================================================
 
-SCHEMA = """
+SCHEMA_TABLES = """
 PRAGMA journal_mode=WAL;
 PRAGMA synchronous=NORMAL;
 PRAGMA temp_store=FILE;
@@ -53,6 +53,41 @@ CREATE TABLE IF NOT EXISTS images (
 
 CREATE TABLE IF NOT EXISTS image_tag_sources (image_id INTEGER NOT NULL, tag TEXT NOT NULL, source TEXT NOT NULL, PRIMARY KEY(image_id,tag,source));
 
+CREATE TABLE IF NOT EXISTS processed (
+    channel_key TEXT NOT NULL,
+
+    message_id INTEGER NOT NULL,
+
+    status TEXT NOT NULL,
+
+    reason TEXT,
+
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    PRIMARY KEY(
+        channel_key,
+        message_id
+    )
+);
+
+CREATE TABLE IF NOT EXISTS channel_cursors (
+    channel_key TEXT PRIMARY KEY,
+    last_message_id INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS deleted_hashes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sha256 TEXT,
+    phash TEXT,
+    dhash TEXT,
+    deleted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+"""
+
+# 索引在表结构迁移（ALTER 补列）之后单独执行：
+# 老库 images 可能缺 status/dhash 等列，先建索引会因列不存在而失败。
+SCHEMA_INDEXES = """
 CREATE INDEX IF NOT EXISTS idx_images_category
 ON images(category);
 
@@ -77,24 +112,6 @@ ON images(status, created_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS idx_images_status_category_created
 ON images(status, category, created_at DESC, id DESC);
 
-
-CREATE TABLE IF NOT EXISTS processed (
-    channel_key TEXT NOT NULL,
-
-    message_id INTEGER NOT NULL,
-
-    status TEXT NOT NULL,
-
-    reason TEXT,
-
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-
-    PRIMARY KEY(
-        channel_key,
-        message_id
-    )
-);
-
 CREATE INDEX IF NOT EXISTS idx_processed_status
 ON processed(status);
 
@@ -106,20 +123,6 @@ ON processed(status, created_at DESC);
 
 CREATE INDEX IF NOT EXISTS idx_tag_sources_tag_image
 ON image_tag_sources(tag, image_id);
-
-CREATE TABLE IF NOT EXISTS channel_cursors (
-    channel_key TEXT PRIMARY KEY,
-    last_message_id INTEGER NOT NULL DEFAULT 0,
-    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE TABLE IF NOT EXISTS deleted_hashes (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    sha256 TEXT,
-    phash TEXT,
-    dhash TEXT,
-    deleted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
 
 CREATE INDEX IF NOT EXISTS idx_deleted_hashes_sha
 ON deleted_hashes(sha256);
@@ -139,14 +142,12 @@ CREATE INDEX IF NOT EXISTS idx_deleted_hashes_dhash_b4 ON deleted_hashes(substr(
 CREATE INDEX IF NOT EXISTS idx_deleted_hashes_dhash_b5 ON deleted_hashes(substr(dhash, 11, 2));
 CREATE INDEX IF NOT EXISTS idx_deleted_hashes_dhash_b6 ON deleted_hashes(substr(dhash, 13, 2));
 CREATE INDEX IF NOT EXISTS idx_deleted_hashes_dhash_b7 ON deleted_hashes(substr(dhash, 15, 2));
-
--- 相似图审查候选与回收站的 DDL 以 migrations.REVIEW_SCHEMA 为唯一来源（拼接在下方）
 """
 
 # 审查候选/回收站 DDL 单一来源：migrations.REVIEW_SCHEMA（similar_review.connect 同样引用它）
 from .migrations import REVIEW_SCHEMA as _REVIEW_DDL  # noqa: E402
 
-SCHEMA = SCHEMA + _REVIEW_DDL
+SCHEMA = SCHEMA_TABLES + _REVIEW_DDL + SCHEMA_INDEXES
 
 
 class Database:
@@ -185,10 +186,12 @@ class Database:
         )
 
         self.conn.executescript(
-            SCHEMA
+            SCHEMA_TABLES + _REVIEW_DDL
         )
 
-        # 幂等迁移：为已有库补充 favorite / tags 列（新库 SCHEMA 中已含）
+        # 幂等迁移：为已有库补充 favorite / tags 列（新库 SCHEMA 中已含）。
+        # 必须在索引创建之前执行：老库 images 缺 status/dhash 等列时，
+        # 引用这些列的索引会因列不存在而建失败。
         try:
             cols = {r[1] for r in self.conn.execute("PRAGMA table_info(images)").fetchall()}
             if "favorite" not in cols:
@@ -213,6 +216,8 @@ class Database:
             # 显式记录再抛出，让启动方（健康检查/日志）第一时间暴露问题。
             log.exception("数据库结构迁移失败：%s", self.path)
             raise
+
+        self.conn.executescript(SCHEMA_INDEXES)
 
         self.conn.commit()
         from .migrations import migrate_review
