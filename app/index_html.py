@@ -3,6 +3,7 @@ INDEX_HTML = """<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0b0d12">
 <meta name="color-scheme" content="dark light">
 <title>TG 工具箱</title>
 <script>
@@ -28,6 +29,8 @@ INDEX_HTML = """<!doctype html>
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 html{scroll-behavior:smooth}
+.skip-link{position:fixed;left:12px;top:-60px;z-index:60;padding:10px 14px;border-radius:10px;background:var(--panel);border:1px solid var(--line);color:var(--text);text-decoration:none;transition:top .15s}
+.skip-link:focus{top:12px}
 body{margin:0;min-height:100vh;color:var(--text);background:
   radial-gradient(circle at 12% 8%,rgba(91,74,40,0.28),transparent 30rem),
   radial-gradient(circle at 90% 92%,rgba(212,160,23,0.10),transparent 32rem),var(--bg);
@@ -141,6 +144,7 @@ body{margin:0;min-height:100vh;color:var(--text);background:
 </style>
 </head>
 <body>
+<a href="#main-content" class="skip-link">跳到主要内容</a>
 <div class="app">
 <aside class="sidebar">
   <div class="side-brand"><div class="brand-mark" aria-hidden="true">TG</div><div><b>TG 工具箱</b><small>图库采集中心</small></div></div>
@@ -162,7 +166,7 @@ body{margin:0;min-height:100vh;color:var(--text);background:
     <button id="themeToggle" class="theme-toggle" type="button" aria-label="切换主题" title="切换深浅主题"><span class="theme-icon">🌙</span></button>
   </div>
 </aside>
-<main class="content">
+<main class="content" id="main-content">
   <div class="hero-title">
     <h1>TG 图片采集中心</h1>
     <p>统一入口 — 浏览图库 · 登录采集账号 · 管理运行状态</p>

@@ -1579,6 +1579,33 @@ def render_junk_page(
     async function refresh(){try{const r=await fetch('/api/status');if(!r.ok)return;const d=await r.json();const info=d.similar_scan||{};const job=(d.background_jobs||[]).find(j=>j.label==='相似图检测');document.getElementById('similar-detection-status').textContent=job&&['queued','running','error'].includes(job.state)?job.detail:(info.detail||'尚未扫描');document.getElementById('similar-detection-time').textContent=info.time||'—';}catch(e){}}
     document.querySelectorAll('[data-library-action]').forEach(b=>b.onclick=async()=>{if(busy)return;busy=true;b.disabled=true;try{const c=await(await fetch('/admin/csrf')).json();const r=await fetch('/admin/library/action',{method:'POST',body:new URLSearchParams({csrf:c.csrf,action:b.dataset.libraryAction})});const d=await r.json();if(!d.ok)throw Error(d.error||'提交失败');document.getElementById('similar-detection-status').textContent='已提交，等待后台任务执行';setTimeout(refresh,1000);}catch(e){document.getElementById('similar-detection-status').textContent=e.message;}finally{busy=false;b.disabled=false;}});setInterval(refresh,15000);refresh();})();
     </script>"""
+    # 缩略图点击查看大图（删除决定前先确认内容；勾选仍用左上角复选框）
+    junk_lightbox_script = """<script>
+    (()=>{
+    const box=document.createElement('div');
+    box.className='junk-lightbox';box.hidden=true;
+    box.setAttribute('role','dialog');box.setAttribute('aria-modal','true');box.setAttribute('aria-label','垃圾图大图查看');
+    box.innerHTML='<button class="jl-close" type="button" aria-label="关闭">×</button><button class="jl-prev" type="button" aria-label="上一张">‹</button><img alt=""><button class="jl-next" type="button" aria-label="下一张">›</button><p class="jl-cap"></p>';
+    document.body.appendChild(box);
+    const img=box.querySelector('img'),cap=box.querySelector('.jl-cap');
+    let cur=0,srcs=[];
+    function show(i){if(!srcs.length)return;cur=(i+srcs.length)%srcs.length;img.src=srcs[cur];cap.textContent=(cur+1)+' / '+srcs.length;box.hidden=false;document.body.style.overflow='hidden';}
+    function hide(){box.hidden=true;img.src='';document.body.style.overflow='';}
+    function collect(){srcs=Array.prototype.map.call(document.querySelectorAll('.junk-thumb img'),function(im){return im.src;});}
+    document.addEventListener('click',function(e){
+      if(e.target.closest('.junk-lightbox'))return;
+      const im=e.target.closest('.junk-thumb img');
+      if(!im)return;
+      e.preventDefault();collect();
+      const i=srcs.indexOf(im.src);show(i<0?0:i);
+    });
+    box.querySelector('.jl-close').onclick=hide;
+    box.querySelector('.jl-prev').onclick=function(){show(cur-1);};
+    box.querySelector('.jl-next').onclick=function(){show(cur+1);};
+    box.addEventListener('click',function(e){if(e.target===box)hide();});
+    document.addEventListener('keydown',function(e){if(box.hidden)return;if(e.key==='Escape')hide();if(e.key==='ArrowLeft')show(cur-1);if(e.key==='ArrowRight')show(cur+1);});
+    })();
+    </script>"""
     similar = (status or {}).get('similar_scan') or {}
     similar_detail = _html.escape(str(similar.get('detail') or '尚未扫描'))
     similar_time = _html.escape(str(similar.get('time') or '—'))
@@ -1941,7 +1968,8 @@ def render_junk_page(
   }})();
   </script>
 
-{detection_script}"""
+{detection_script}
+{junk_lightbox_script}"""
     return render_shell(
         title="图库检测 · TG 图库控制台",
         heading="TG 图库控制台",

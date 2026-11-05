@@ -584,3 +584,15 @@ button:disabled{cursor:not-allowed;opacity:.55}
   .hero .brand p{font-size:12px;max-width:100%}
   .hero .brand-mark{width:38px;height:38px;border-radius:12px}
 }
+
+
+/* ── 垃圾图检测：缩略图大图查看 ─────────────────── */
+.junk-lightbox{position:fixed;inset:0;z-index:120;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:rgba(5,7,12,.92);padding:28px}
+.junk-lightbox[hidden]{display:none}
+.junk-lightbox img{max-width:min(1100px,94vw);max-height:78vh;object-fit:contain;border-radius:10px;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+.junk-lightbox .jl-cap{color:rgba(255,255,255,.72);font-size:.8rem;margin:0}
+.junk-lightbox button{position:absolute;width:40px;height:40px;display:grid;place-items:center;border-radius:50%;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.12);color:#fff;font-size:1.15rem;cursor:pointer;transition:background .15s}
+.junk-lightbox button:hover{background:rgba(255,255,255,.26)}
+.junk-lightbox .jl-close{top:18px;right:18px}
+.junk-lightbox .jl-prev{left:18px;top:50%;transform:translateY(-50%)}
+.junk-lightbox .jl-next{right:18px;top:50%;transform:translateY(-50%)}

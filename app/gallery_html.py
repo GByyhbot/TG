@@ -29,6 +29,8 @@ button,input,select{font:inherit}
 .page-backdrop::after{content:"";position:absolute;inset:0;background:linear-gradient(135deg,rgba(8,10,15,.4),rgba(8,10,15,.16)),linear-gradient(to bottom,rgba(8,10,15,.04),rgba(8,10,15,.3));backdrop-filter:blur(1px)}
 [data-theme="light"] .page-backdrop::after{background:linear-gradient(135deg,rgba(255,255,255,.25),rgba(255,255,255,.1)),linear-gradient(to bottom,rgba(255,255,255,.02),rgba(255,255,255,.18))}
 .page-backdrop.visible{opacity:.96}
+.skip-link{position:fixed;left:12px;top:-60px;z-index:130;padding:10px 14px;border-radius:10px;background:var(--panel);border:1px solid var(--line);color:var(--text);text-decoration:none;transition:top .15s}
+.skip-link:focus{top:12px}
 .shell{position:relative;z-index:1;display:flex;flex-direction:column;width:min(2400px,calc(100% - 32px));min-height:100svh;margin:0 auto;padding:18px 0 92px}
 header{display:flex;justify-content:space-between;align-items:center;gap:18px;margin-bottom:12px}
 .brand{display:flex;align-items:center;gap:14px}
@@ -170,6 +172,22 @@ input:focus,select:focus{border-color:rgba(241,196,83,.7);box-shadow:0 0 0 3px r
 .lightbox-play:hover{background:rgba(255,255,255,.25)}
 .lightbox-full{width:38px;height:38px;display:grid;place-items:center;color:#fff;border:1px solid rgba(255,255,255,.25);border-radius:50%;background:rgba(255,255,255,.12);cursor:pointer;font-size:1rem;transition:background .15s}
 .lightbox-full:hover{background:rgba(255,255,255,.25)}
+.lightbox-fav{width:38px;height:38px;display:grid;place-items:center;color:#fff;border:1px solid rgba(255,255,255,.25);border-radius:50%;background:rgba(255,255,255,.12);cursor:pointer;font-size:1.05rem;transition:background .15s}
+.lightbox-fav:hover{background:rgba(255,255,255,.25)}
+.lightbox-fav.on{color:#ffd43b;border-color:rgba(255,212,59,.6)}
+
+/* 轻提示 toast（替代 alert） */
+.toast-box{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);z-index:120;display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none}
+.toast{max-width:min(420px,90vw);padding:10px 16px;border-radius:11px;font-size:.86rem;line-height:1.45;box-shadow:0 10px 32px rgba(0,0,0,.35);animation:toast-in .18s ease-out;word-break:break-all}
+.toast.success{background:rgba(38,142,90,.94);color:#fff}
+.toast.error{background:rgba(196,60,60,.94);color:#fff}
+.toast.info{background:rgba(38,46,64,.94);color:#fff}
+.toast.out{opacity:0;transition:opacity .3s}
+@keyframes toast-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+
+/* 返回顶部 */
+.back-top{position:fixed;right:22px;bottom:84px;z-index:110;width:42px;height:42px;border-radius:50%;border:1px solid var(--line);background:var(--panel);color:var(--text);font-size:1.1rem;cursor:pointer;box-shadow:0 8px 24px rgba(0,0,0,.28);backdrop-filter:blur(10px);transition:opacity .15s,transform .15s}
+.back-top:hover{transform:translateY(-2px);border-color:var(--accent)}
 
 
 @media(max-width:760px){.shell{width:min(620px,calc(100% - 18px));padding:14px 0}header{margin-bottom:12px;align-items:flex-start;flex-direction:column}.header-actions{width:100%;gap:6px;flex-wrap:nowrap;justify-content:flex-start;overflow-x:auto;scrollbar-width:none}.header-actions::-webkit-scrollbar{display:none}.home-link{padding:7px 9px;flex:none}.auth-badge{flex:none}.image-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.image-card{border-radius:11px}.album-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.category-bar{flex-wrap:wrap}.category-bar .category-tabs,.category-bar .tab-scroll-btn{order:1}.category-bar .category-tabs{flex-basis:calc(100% - 76px)}.category-bar .filter-toggle,.category-bar .view-toggle{order:2}.filter-panel{grid-template-columns:1fr 1fr}.gallery-tools{align-items:stretch}.gallery-search{flex:1 1 0;width:auto;max-width:none}.gallery-search input{min-width:0}.gallery-search button{display:none}.gallery-search-clear{padding-inline:10px}.lightbox-bottom{width:calc(100% - 32px);justify-content:center}}
@@ -295,8 +313,9 @@ header{margin-bottom:8px;gap:12px}
 </style>
 </head>
 <body>
+<a href="#main-content" class="skip-link">跳到主要内容</a>
 <div id="pageBackdrop" class="page-backdrop" aria-hidden="true"></div>
-<div id="lightbox" class="lightbox" hidden>
+<div id="lightbox" class="lightbox" role="dialog" aria-modal="true" aria-label="图片查看" hidden>
 <button class="lightbox-close" onclick="closeLightbox()" aria-label="关闭">&times;</button>
 <button class="lightbox-nav prev" id="lightboxPrev" onclick="navLightbox(-1)" aria-label="上一张">&lsaquo;</button>
 <button class="lightbox-nav next" id="lightboxNext" onclick="navLightbox(1)" aria-label="下一张">&rsaquo;</button>
@@ -305,10 +324,11 @@ header{margin-bottom:8px;gap:12px}
 <button class="lightbox-play" id="lightboxPlay" onclick="toggleAutoplay()" title="自动播放" aria-label="自动播放">&#9654;</button>
 <div id="lightboxInfo" class="lightbox-info"></div>
 <span id="lightboxCounter" class="lightbox-counter"></span>
+<button class="lightbox-fav" id="lightboxFav" onclick="toggleLightboxFav()" title="收藏 (F)" aria-label="收藏">&#9734;</button>
 <button class="lightbox-full" id="lightboxFull" onclick="toggleFullscreen()" title="全屏" aria-label="全屏">&#9974;</button>
 </div>
 </div>
-<main class="shell">
+<main class="shell" id="main-content">
 <header>
 <div class="brand">
 <div class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="3"></rect><circle cx="9" cy="10" r="2"></circle><path d="m5 18 4.4-4.3a2 2 0 0 1 2.8 0l1.4 1.4 1.2-1.2a2 2 0 0 1 2.8 0L20 16.3"></path></svg></div>
@@ -381,10 +401,14 @@ header{margin-bottom:8px;gap:12px}
 <button id="selToggle" class="sel-toggle-btn" type="button" title="选择图片">选择</button>
 <span id="selCount" class="sel-count">已选 0 张</span>
 <div class="sel-actions" id="selActions" hidden>
-<button id="selDelete" class="sel-delete-btn" type="button">删除选中</button> 
+<button id="selDelete" class="sel-delete-btn" type="button">删除选中</button>
+<button id="selFav" class="sel-tag-btn" type="button" title="收藏选中图片">★ 收藏</button>
+<button id="selUnfav" class="sel-tag-btn" type="button" title="取消收藏选中图片">☆ 取消收藏</button>
 <button id="selDelTag" class="sel-tag-btn" type="button">删除标签</button> <button id="selTag" class="sel-tag-btn" type="button">添加标签</button> <button id="selCancel" class="sel-cancel-btn" type="button">取消</button>
 </div>
 </div>
+<button id="backTop" class="back-top" type="button" title="返回顶部" aria-label="返回顶部" hidden>&uarr;</button>
+<div id="toastBox" class="toast-box" aria-live="polite"></div>
 
 </main>
 <script>
@@ -405,12 +429,16 @@ var filterChannel=$('filterChannel'),filterMinW=$('filterMinW'),filterMaxW=$('fi
 var filterApply=$('filterApply'),filterReset=$('filterReset'),activeFilters=$('activeFilters');
 var albumGrid=$('albumGrid'),viewGridBtn=$('viewGridBtn'),viewAlbumBtn=$('viewAlbumBtn');
 var gallerySearch=$('gallerySearch'),gallerySearchButton=$('gallerySearchButton'),gallerySearchClear=$('gallerySearchClear'),searchTimer=null;
-function applySearch(){clearTimeout(searchTimer);currentSearch=gallerySearch.value.trim();gallerySearchClear.hidden=!currentSearch;updateFilterCount();if(currentView==='album')loadAlbums();else loadImages(true);}
+function applySearch(){clearTimeout(searchTimer);currentSearch=gallerySearch.value.trim();gallerySearchClear.hidden=!currentSearch;updateFilterCount();syncUrl();if(currentView==='album')loadAlbums();else loadImages(true);}
 gallerySearchButton.onclick=applySearch;
 gallerySearchClear.onclick=function(){gallerySearch.value='';applySearch();gallerySearch.focus();};
 gallerySearch.addEventListener('keydown',function(event){if(event.key==='Enter'){event.preventDefault();applySearch();}});
 gallerySearch.addEventListener('input',function(){clearTimeout(searchTimer);searchTimer=setTimeout(applySearch,350);});
 function fmtBytes(b){if(!Number.isFinite(b)||b<0)return'\u2014';if(b===0)return'0 B';var u=['B','KB','MB','GB','TB'];var i=Math.min(Math.floor(Math.log(b)/Math.log(1024)),u.length-1);var v=b/Math.pow(1024,i);return(v>=100||i===0?v.toFixed(0):v>=10?v.toFixed(1):v.toFixed(2))+' '+u[i];}
+// 轻提示（替代 alert）：success/error/info 三种，3 秒自动消失
+function notify(msg,kind){var box=$('toastBox');if(!box){alert(msg);return;}var t=document.createElement('div');t.className='toast '+(kind||'info');t.textContent=msg;box.append(t);setTimeout(function(){t.classList.add('out');setTimeout(function(){t.remove();},300);},3000);}
+// 筛选状态同步到 URL：刷新/分享不丢状态
+function syncUrl(){try{var f=currentFilters();var p=new URLSearchParams();if(f.category)p.set('category',f.category);if(f.tag)p.set('tag',f.tag);if(f.favorite)p.set('fav','1');if(f.untagged)p.set('untagged','1');if(f.q)p.set('q',f.q);if(f.channel)p.set('channel',f.channel);if(f.min_width)p.set('min_w',f.min_width);if(f.max_width)p.set('max_w',f.max_width);if(f.min_height)p.set('min_h',f.min_height);if(f.max_height)p.set('max_h',f.max_height);if(f.ratio)p.set('ratio',f.ratio);if(f.date_from)p.set('from',f.date_from);if(f.date_to)p.set('to',f.date_to);var s=p.toString();history.replaceState(null,'',location.pathname+(s?'?'+s:''));}catch(_){}}
 function setAuthBadge(state){var el=document.getElementById('authBadge');if(!el)return;if(state==='ok'){el.textContent='会话已认证';el.className='auth-badge auth-ok';}else if(state==='no'){el.textContent='未登录 · 去登录';el.className='auth-badge auth-no';el.onclick=function(){location.href='/admin';};}else{el.textContent='…';el.className='auth-badge auth-unknown';}}
 async function api(path,params,options){var u=path,q=[];for(var k in params||{}){q.push(encodeURIComponent(k)+'='+encodeURIComponent(params[k]));}var sk='';try{sk=sessionStorage.getItem('tg-api-key')||'';}catch(_){sk='';}if(sk)q.push('key='+encodeURIComponent(sk));if(q.length)u+='?'+q.join('&');var r=await fetch(u,options);if(!r.ok){var d=await r.json().catch(function(){return{detail:r.statusText}});throw new Error(d.detail||d.msg||'请求失败');}return r.json();}
 function buildTabs(cats){tabs.hidden=false;catScrollL.hidden=false;catScrollR.hidden=false;tabs.replaceChildren();var favBtn=document.createElement('button');favBtn.id='favTab';favBtn.className='category-tab fav-tab';favBtn.textContent='\u2605 收藏';favBtn.onclick=function(){favOnly=!favOnly;toggleFavTab();};tabs.append(favBtn);var untagBtn=document.createElement('button');untagBtn.className='category-tab';untagBtn.id='untaggedTab';untagBtn.textContent='未标注';untagBtn.onclick=function(){untaggedOnly=!untaggedOnly;toggleUntaggedTab();};tabs.append(untagBtn);
@@ -440,7 +468,7 @@ function buildTagTabs(tags){
 }
 function switchTag(tag){
   var i=currentTags.indexOf(tag);if(i>=0)currentTags.splice(i,1);else currentTags.push(tag);
-  buildTagTabs(tagList);
+  buildTagTabs(tagList);syncUrl();
   if(currentView==='album')loadAlbums();else loadImages(true);
 }
 async function loadTagTabs(){
@@ -451,30 +479,52 @@ async function loadTagTabs(){
     buildTagTabs(tagList);
   }catch(e){if(tagBar)tagBar.hidden=true;}
 }
-function toggleFavTab(){var el=document.getElementById('favTab');if(el)el.classList.toggle('active',favOnly);loadImages(true);}
-function toggleUntaggedTab(){var el=document.getElementById('untaggedTab');if(el)el.classList.toggle('active',untaggedOnly);loadImages(true);}
+function toggleFavTab(){var el=document.getElementById('favTab');if(el)el.classList.toggle('active',favOnly);syncUrl();loadImages(true);}
+function toggleUntaggedTab(){var el=document.getElementById('untaggedTab');if(el)el.classList.toggle('active',untaggedOnly);syncUrl();loadImages(true);}
 function updateActiveTab(cat){Array.from(tabs.children).forEach(function(b){
   if(b.id==='favTab'){b.classList.toggle('active',favOnly);return;}
   if(b.id==='untaggedTab'){b.classList.toggle('active',untaggedOnly);return;}
   b.classList.toggle('active',b.dataset.cat===cat);
 });}
 function currentFilters(){var f={category:currentCat};var q=currentSearch.trim();if(q)f.q=q;if(filterChannel.value)f.channel=filterChannel.value;if(filterMinW.value)f.min_width=filterMinW.value;if(filterMaxW.value)f.max_width=filterMaxW.value;if(filterMinH.value)f.min_height=filterMinH.value;if(filterMaxH.value)f.max_height=filterMaxH.value;if(filterRatio.value)f.ratio=filterRatio.value;if(filterDateFrom.value)f.date_from=filterDateFrom.value;if(filterDateTo.value)f.date_to=filterDateTo.value;if(favOnly)f.favorite=1;if(untaggedOnly)f.untagged=1;if(currentTags.length)f.tag=currentTags.join(',');return f;}
-function updateFilterCount(){var f=currentFilters();var n=0;['q','channel','min_width','max_width','min_height','max_height','ratio','date_from','date_to'].forEach(function(k){if(f[k])n++;});activeFilterCount=n;if(n>0){filterBadge.hidden=false;filterBadge.textContent=n;filterToggle.classList.add('active');}else{filterBadge.hidden=true;filterToggle.classList.remove('active');}renderActiveChips();}
+function updateFilterCount(){var f=currentFilters();var n=0;['q','channel','min_width','max_width','min_height','max_height','ratio','date_from','date_to','favorite','untagged','tag'].forEach(function(k){if(f[k])n++;});activeFilterCount=n;if(n>0){filterBadge.hidden=false;filterBadge.textContent=n;filterToggle.classList.add('active');}else{filterBadge.hidden=true;filterToggle.classList.remove('active');}renderActiveChips();}
 function renderActiveChips(){var f=currentFilters();var chips=[];if(f.q)chips.push({label:'搜索: '+f.q,key:'q'});if(f.channel)chips.push({label:'频道: '+f.channel,key:'channel'});var dims=[];if(f.min_width)dims.push('宽≥'+f.min_width);if(f.max_width)dims.push('宽≤'+f.max_width);if(f.min_height)dims.push('高≥'+f.min_height);if(f.max_height)dims.push('高≤'+f.max_height);if(dims.length)chips.push({label:dims.join(' '),key:'dims'});var ratios={landscape:'横图',portrait:'竖图',square:'方形'};if(f.ratio)chips.push({label:'比例: '+(ratios[f.ratio]||f.ratio),key:'ratio'});var dates=[];if(f.date_from)dates.push('从 '+f.date_from);if(f.date_to)dates.push('至 '+f.date_to);if(dates.length)chips.push({label:dates.join(' '),key:'dates'});if(f.tag)chips.push({label:'标签: '+f.tag,key:'tag'});activeFilters.replaceChildren();if(!chips.length){activeFilters.hidden=true;return;}activeFilters.hidden=false;chips.forEach(function(c){var chip=document.createElement('span');chip.className='filter-chip';chip.textContent=c.label;var btn=document.createElement('button');btn.type='button';btn.innerHTML='&times;';btn.title='移除该条件';btn.onclick=function(){removeChip(c.key);};chip.append(btn);activeFilters.append(chip);});}
-function removeChip(key){if(key==='q'){currentSearch='';gallerySearch.value='';gallerySearchClear.hidden=true;}else if(key==='channel'){filterChannel.value='';}else if(key==='dims'){filterMinW.value='';filterMaxW.value='';filterMinH.value='';filterMaxH.value='';}else if(key==='ratio'){filterRatio.value='';}else if(key==='dates'){filterDateFrom.value='';filterDateTo.value='';}else if(key==='tag'){currentTags=[];if(typeof buildTagTabs==='function')buildTagTabs(tagList);}updateFilterCount();loadImages(true);}
-function renderItems(items){if(!items.length)return;items.forEach(function(item){var card=document.createElement('div');card.className='image-card loading'+(item.favorite?' faved':'');var img=document.createElement('img');img.loading='lazy';img.src=item.thumbnail_url||item.url;img.alt=item.filename||'';img.onload=function(){card.classList.remove('loading');};img.onerror=function(){card.classList.remove('loading');card.innerHTML='<span style="color:var(--muted);font-size:.7rem">加载失败</span>';};card.dataset.id=String(item.id);card._item=item;card.onclick=function(){if(selMode){toggleSel(item,card);}else{openLightbox(allItems.indexOf(item));}};var favBtn=document.createElement('button');favBtn.className='fav-btn'+(item.favorite?' on':'');favBtn.title=item.favorite?'取消收藏':'收藏';favBtn.textContent=item.favorite?'\u2605':'\u2606';favBtn.onclick=function(ev){ev.stopPropagation();toggleFav(item,card,favBtn);};var meta=document.createElement('div');meta.className='card-meta';var dims='';if(item.width&&item.height)dims=item.width+'×'+item.height+' · ';meta.textContent=dims+(item.channel||'');var tagBtn=document.createElement('button');tagBtn.className='tag-btn';tagBtn.title='编辑标签';tagBtn.textContent='✎';tagBtn.onclick=function(ev){ev.stopPropagation();openTagModal(item,card);};card.append(img,favBtn,tagBtn,meta);refreshCardTags(card,item);grid.append(card);});}
+function removeChip(key){if(key==='q'){currentSearch='';gallerySearch.value='';gallerySearchClear.hidden=true;}else if(key==='channel'){filterChannel.value='';}else if(key==='dims'){filterMinW.value='';filterMaxW.value='';filterMinH.value='';filterMaxH.value='';}else if(key==='ratio'){filterRatio.value='';}else if(key==='dates'){filterDateFrom.value='';filterDateTo.value='';}else if(key==='tag'){currentTags=[];if(typeof buildTagTabs==='function')buildTagTabs(tagList);}updateFilterCount();syncUrl();loadImages(true);}
+function renderItems(items){if(!items.length)return;items.forEach(function(item){var card=document.createElement('div');card.className='image-card loading'+(item.favorite?' faved':'');var img=document.createElement('img');img.loading='lazy';img.src=item.thumbnail_url||item.url;img.alt=item.filename||'';img.onload=function(){card.classList.remove('loading');};img.onerror=function(){card.classList.remove('loading');card.innerHTML='<span style="color:var(--muted);font-size:.7rem">加载失败</span>';};card.dataset.id=String(item.id);card._item=item;card.tabIndex=0;card.setAttribute('role','button');card.setAttribute('aria-label',(item.filename||'图片')+(item.favorite?'（已收藏）':''));card.onclick=function(){if(selMode){toggleSel(item,card);}else{openLightbox(allItems.indexOf(item));}};card.onkeydown=function(ev){if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();card.click();}};var favBtn=document.createElement('button');favBtn.className='fav-btn'+(item.favorite?' on':'');favBtn.title=item.favorite?'取消收藏':'收藏';favBtn.setAttribute('aria-label',favBtn.title);favBtn.textContent=item.favorite?'\u2605':'\u2606';favBtn.onclick=function(ev){ev.stopPropagation();toggleFav(item,card,favBtn);};var meta=document.createElement('div');meta.className='card-meta';var dims='';if(item.width&&item.height)dims=item.width+'×'+item.height+' · ';meta.textContent=dims+(item.channel||'');var tagBtn=document.createElement('button');tagBtn.className='tag-btn';tagBtn.title='编辑标签';tagBtn.setAttribute('aria-label','编辑标签');tagBtn.textContent='✎';tagBtn.onclick=function(ev){ev.stopPropagation();openTagModal(item,card);};card.append(img,favBtn,tagBtn,meta);refreshCardTags(card,item);grid.append(card);});}
 var _tagModalEl=null;
 function openTagModal(item,card){if(!_tagModalEl)buildTagModal();_tagModalEl.querySelector('input').value='';_tagModalEl.querySelector('.tm-title').textContent='编辑标签 #'+item.id;_tagModalEl._item=item;_tagModalEl._card=card;_tagModalEl._batch=false;_tagModalEl._mode='set';renderTmCurrent(item.tags);_tagModalEl.classList.add('open');setTimeout(function(){_tagModalEl.querySelector('input').focus();},30);}
 function openSelTagModal(){if(!_tagModalEl)buildTagModal();_tagModalEl.querySelector('.tm-title').textContent='批量添加标签（已选 '+selSet.size+' 张）';_tagModalEl.querySelector('input').value='';_tagModalEl._batchIds=Array.from(selSet);_tagModalEl._batch=true;_tagModalEl.classList.add('open');var inp=_tagModalEl.querySelector('input');setTimeout(function(){inp.focus();},30);}
 function renderTmCurrent(tags){var box=_tagModalEl.querySelector('.tm-current');if(!box)return;box.innerHTML='';var parts=String(tags||'').split(',').map(function(s){return s.trim();}).filter(Boolean);if(!parts.length){box.style.display='none';return;}box.style.display='';var label=document.createElement('span');label.className='tm-cur-label';label.textContent='当前标签：';box.append(label);parts.forEach(function(t){var c=document.createElement('span');c.className='tm-chip';c.textContent=t;var x=document.createElement('button');x.className='tm-chip-x';x.type='button';x.textContent='×';x.title='删除标签 '+t;x.onclick=function(ev){ev.stopPropagation();removeSingleTag(t);};c.append(x);box.append(c);});}
-function removeSingleTag(tag){var item=_tagModalEl._item;if(!item)return;postTags({id:item.id,tags:tag,mode:'remove'}).then(function(d){item.tags=d.data.tags||'';renderTmCurrent(item.tags);if(_tagModalEl._card)refreshCardTags(_tagModalEl._card,item);}).catch(function(e){alert('删除标签失败：'+e.message);});}
+function removeSingleTag(tag){var item=_tagModalEl._item;if(!item)return;postTags({id:item.id,tags:tag,mode:'remove'}).then(function(d){item.tags=d.data.tags||'';renderTmCurrent(item.tags);if(_tagModalEl._card)refreshCardTags(_tagModalEl._card,item);}).catch(function(e){notify('删除标签失败：'+e.message,'error');});}
 function openSelDelTagModal(){if(!_tagModalEl)buildTagModal();_tagModalEl.querySelector('.tm-title').textContent='批量删除标签（已选 '+selSet.size+' 张）';_tagModalEl.querySelector('input').value='';_tagModalEl._batchIds=Array.from(selSet);_tagModalEl._batch=true;_tagModalEl._mode='remove';var box=_tagModalEl.querySelector('.tm-current');if(box)box.style.display='none';_tagModalEl.classList.add('open');var inp=_tagModalEl.querySelector('input');setTimeout(function(){inp.focus();},30);}
 function galleryWrite(path,payload){return fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-Requested-With':'XMLHttpRequest'},body:JSON.stringify(payload)}).then(async function(r){var d=await r.json();if(!r.ok)throw new Error(d.detail||'操作失败');return d;});}
 function postTags(payload){return galleryWrite('/api/gallery/tags',payload);}
-function buildTagModal(){_tagModalEl=document.createElement('div');_tagModalEl.className='tag-modal';_tagModalEl.innerHTML='<div class="tag-modal-box"><h4 class="tm-title">编辑标签</h4><p class="tm-hint">逗号分隔多个标签，如：黑丝,美乳</p><div class="tm-current"></div><input type="text" placeholder="输入标签，逗号分隔"><div class="tm-actions"><button class="tm-cancel">取消</button><button class="tm-save">保存</button></div></div>';_tagModalEl.querySelector('.tm-cancel').onclick=function(){_tagModalEl.classList.remove('open');};_tagModalEl.onclick=function(ev){if(ev.target===_tagModalEl)_tagModalEl.classList.remove('open');};_tagModalEl.querySelector('.tm-save').onclick=function(){var saveBtn=_tagModalEl.querySelector('.tm-save');var mode=_tagModalEl._mode||'set';var val=_tagModalEl.querySelector('input').value.split(',').map(function(s){return s.trim();}).filter(Boolean).join(',');if(!val){_tagModalEl.classList.remove('open');return;}if(_tagModalEl._batch){var ids=_tagModalEl._batchIds;if(!ids.length){_tagModalEl.classList.remove('open');return;}saveBtn.disabled=true;saveBtn.textContent='处理中...';Promise.all(ids.map(function(id){return postTags({id:id,tags:val,mode:mode});})).then(function(){saveBtn.disabled=false;saveBtn.textContent='保存';_tagModalEl._batch=false;_tagModalEl._mode='set';_tagModalEl.classList.remove('open');alert(mode==='remove'?'已为 '+ids.length+' 张图片删除标签':'已为 '+ids.length+' 张图片添加标签');setSelMode(false);loadImages(true);}).catch(function(e){saveBtn.disabled=false;saveBtn.textContent='保存';alert('操作失败：'+e.message);});return;}var item=_tagModalEl._item,card=_tagModalEl._card;postTags({id:item.id,tags:val,mode:mode}).then(function(d){item.tags=d.data.tags||'';refreshCardTags(card,item);_tagModalEl.classList.remove('open');}).catch(function(e){alert('操作失败：'+e.message);});};document.body.appendChild(_tagModalEl);}
+function buildTagModal(){_tagModalEl=document.createElement('div');_tagModalEl.className='tag-modal';_tagModalEl.innerHTML='<div class="tag-modal-box"><h4 class="tm-title">编辑标签</h4><p class="tm-hint">逗号分隔多个标签，如：黑丝,美乳</p><div class="tm-current"></div><input type="text" placeholder="输入标签，逗号分隔"><div class="tm-actions"><button class="tm-cancel">取消</button><button class="tm-save">保存</button></div></div>';_tagModalEl.querySelector('.tm-cancel').onclick=function(){_tagModalEl.classList.remove('open');};_tagModalEl.onclick=function(ev){if(ev.target===_tagModalEl)_tagModalEl.classList.remove('open');};_tagModalEl.querySelector('.tm-save').onclick=function(){var saveBtn=_tagModalEl.querySelector('.tm-save');var mode=_tagModalEl._mode||'set';var val=_tagModalEl.querySelector('input').value.split(',').map(function(s){return s.trim();}).filter(Boolean).join(',');if(!val){_tagModalEl.classList.remove('open');return;}if(_tagModalEl._batch){var ids=_tagModalEl._batchIds;if(!ids.length){_tagModalEl.classList.remove('open');return;}saveBtn.disabled=true;saveBtn.textContent='处理中...';Promise.all(ids.map(function(id){return postTags({id:id,tags:val,mode:mode});})).then(function(){saveBtn.disabled=false;saveBtn.textContent='保存';_tagModalEl._batch=false;_tagModalEl._mode='set';_tagModalEl.classList.remove('open');notify(mode==='remove'?'已为 '+ids.length+' 张图片删除标签':'已为 '+ids.length+' 张图片添加标签','success');setSelMode(false);loadImages(true);}).catch(function(e){saveBtn.disabled=false;saveBtn.textContent='保存';notify('操作失败：'+e.message,'error');});return;}var item=_tagModalEl._item,card=_tagModalEl._card;postTags({id:item.id,tags:val,mode:mode}).then(function(d){item.tags=d.data.tags||'';refreshCardTags(card,item);_tagModalEl.classList.remove('open');}).catch(function(e){notify('操作失败：'+e.message,'error');});};document.body.appendChild(_tagModalEl);}
 function refreshCardTags(card,item){var old=card.querySelector('.card-tags');if(old)old.remove();if(!item.tags)return;var tg=document.createElement('div');tg.className='card-tags';item.tags.split(',').forEach(function(t){if(!t)return;var s=document.createElement('span');s.className='card-tag';s.textContent=t;s.onclick=function(ev){ev.stopPropagation();gallerySearch.value=t;applySearch();};tg.append(s);});card.append(tg);}
-function toggleFav(item,card,btn){var fav=item.favorite?0:1;galleryWrite('/api/gallery/favorite',{id:item.id,favorite:fav}).then(function(){item.favorite=fav;if(btn){btn.classList.toggle('on',!!fav);btn.textContent=fav?'\u2605':'\u2606';btn.title=fav?'取消收藏':'收藏';}if(card)card.classList.toggle('faved',!!fav);if(favOnly&&!fav){if(card)card.remove();}}).catch(function(e){alert('操作失败: '+e.message);});}
-var selMode=false,selSet=new Set(),selToggle=$('selToggle'),selBar=$('selBar'),selCount=$('selCount'),selDelete=$('selDelete'),selCancel=$('selCancel'),selTag=$('selTag'),selDelTag=$('selDelTag');
+function toggleFav(item,card,btn){var fav=item.favorite?0:1;galleryWrite('/api/gallery/favorite',{id:item.id,favorite:fav}).then(function(){item.favorite=fav;if(btn){btn.classList.toggle('on',!!fav);btn.textContent=fav?'\u2605':'\u2606';btn.title=fav?'取消收藏':'收藏';}if(card)card.classList.toggle('faved',!!fav);if(favOnly&&!fav){if(card)card.remove();}}).catch(function(e){notify('操作失败: '+e.message,'error');});}
+var selMode=false,selSet=new Set(),selToggle=$('selToggle'),selBar=$('selBar'),selCount=$('selCount'),selDelete=$('selDelete'),selCancel=$('selCancel'),selTag=$('selTag'),selDelTag=$('selDelTag'),selFav=$('selFav'),selUnfav=$('selUnfav');
+async function batchFavorite(fav){
+  if(!selSet.size)return;
+  var ids=Array.from(selSet);
+  selFav.disabled=selUnfav.disabled=true;
+  var ok=0;
+  try{
+    await Promise.all(ids.map(function(id){
+      return galleryWrite('/api/gallery/favorite',{id:id,favorite:fav}).then(function(){ok++;});
+    }));
+    // 同步卡片与数据状态
+    Array.from(grid.children).forEach(function(c){
+      var it=c._item;
+      if(it&&selSet.has(it.id)){it.favorite=fav;c.classList.toggle('faved',!!fav);var b=c.querySelector('.fav-btn');if(b){b.classList.toggle('on',!!fav);b.textContent=fav?'★':'☆';b.title=fav?'取消收藏':'收藏';}}
+    });
+    notify('已'+(fav?'收藏':'取消收藏')+' '+ok+' 张','success');
+    if(favOnly&&!fav){Array.from(grid.children).forEach(function(c){var it=c._item;if(it&&selSet.has(it.id))c.remove();});}
+    setSelMode(false);
+  }catch(e){notify('批量收藏失败：'+e.message,'error');}
+  finally{selFav.disabled=selUnfav.disabled=false;}
+}
+if(selFav)selFav.addEventListener('click',function(){batchFavorite(1);});
+if(selUnfav)selUnfav.addEventListener('click',function(){batchFavorite(0);});
 function setSelMode(on){selMode=on;if(!on)selSet.clear();document.body.classList.toggle('sel-mode',on);if(selBar)selBar.hidden=false;var sa=document.getElementById('selActions');if(sa)sa.hidden=!on;if(selToggle){selToggle.classList.toggle('active',on);selToggle.textContent=on?'完成':'选择';}updateSelCount();if(!on)Array.from(grid.children).forEach(function(c){c.classList.remove('sel');});}
 function toggleSel(item,card){if(selSet.has(item.id)){selSet.delete(item.id);card.classList.remove('sel');}else{selSet.add(item.id);card.classList.add('sel');}updateSelCount();}
 function updateSelCount(){if(selCount)selCount.textContent='已选 '+selSet.size+' 张';}
@@ -487,8 +537,8 @@ grid.addEventListener('pointerdown',gridPDown);grid.addEventListener('pointermov
 document.addEventListener('click',function(ev){if(justDragged){ev.stopPropagation();ev.preventDefault();justDragged=false;}},true);
 if(selToggle)selToggle.addEventListener('click',function(){setSelMode(!selMode);});
 if(selCancel)selCancel.addEventListener('click',function(){setSelMode(false);});
-if(selTag)selTag.addEventListener('click',function(){if(!selSet.size){alert('请先选择图片');return;}openSelTagModal();});
-if(selDelTag)selDelTag.addEventListener('click',function(){if(!selSet.size){alert('请先选择图片');return;}openSelDelTagModal();});
+if(selTag)selTag.addEventListener('click',function(){if(!selSet.size){notify('请先选择图片','info');return;}openSelTagModal();});
+if(selDelTag)selDelTag.addEventListener('click',function(){if(!selSet.size){notify('请先选择图片','info');return;}openSelDelTagModal();});
 if(selDelete)selDelete.addEventListener('click',function(){
   if(!selSet.size)return;
   var ids=Array.from(selSet);
@@ -497,9 +547,9 @@ if(selDelete)selDelete.addEventListener('click',function(){
   (function(){var sk='';try{sk=sessionStorage.getItem('tg-api-key')||'';}catch(_){sk='';}return fetch('/api/gallery/delete'+(sk?'?key='+encodeURIComponent(sk):''),{method:'POST',headers:{'Content-Type':'application/json','X-Requested-With':'XMLHttpRequest'},body:JSON.stringify({ids:ids})});})()
   .then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json();})
   .then(function(d){selDelete.disabled=false;selDelete.textContent='删除选中';
-    if(d.data&&d.data.ok&&d.data.ok.length){var okSet=new Set(d.data.ok.map(String));allItems=allItems.filter(function(it){return !okSet.has(String(it.id));});Array.from(grid.children).forEach(function(c){var id=c.dataset.id;if(id&&okSet.has(id))c.remove();});setSelMode(false);alert('已删除 '+d.data.ok.length+' 张'+(d.data.failed&&d.data.failed.length?('，失败 '+d.data.failed.length+' 张'):''));}
-    else{alert('删除失败');}
-  }).catch(function(e){selDelete.disabled=false;selDelete.textContent='删除选中';alert('操作失败: '+e.message);});
+    if(d.data&&d.data.ok&&d.data.ok.length){var okSet=new Set(d.data.ok.map(String));allItems=allItems.filter(function(it){return !okSet.has(String(it.id));});Array.from(grid.children).forEach(function(c){var id=c.dataset.id;if(id&&okSet.has(id))c.remove();});setSelMode(false);notify('已删除 '+d.data.ok.length+' 张'+(d.data.failed&&d.data.failed.length?('，失败 '+d.data.failed.length+' 张'):''),'success');}
+    else{notify('删除失败','error');}
+  }).catch(function(e){selDelete.disabled=false;selDelete.textContent='删除选中';notify('操作失败: '+e.message,'error');});
 });
 function renderAlbums(groups){albumGrid.replaceChildren();grid.hidden=true;albumGrid.hidden=false;if(!groups.length){albumGrid.innerHTML='<p class="grid-empty">没有匹配的相册</p>';return;}groups.forEach(function(g){var card=document.createElement('div');card.className='album-card';card.onclick=function(){enterAlbum(g);};var cover=document.createElement('div');cover.className='album-cover';var img=document.createElement('img');img.loading='lazy';img.src=g.cover;img.alt=g.name;img.onerror=function(){cover.innerHTML='<div style="display:grid;place-items:center;height:100%;color:var(--muted);font-size:.8rem">无封面</div>';};cover.append(img);var badge=document.createElement('span');badge.className='count-badge';badge.textContent=g.count+' 张';cover.append(badge);var info=document.createElement('div');info.className='album-info';var name=document.createElement('strong');name.textContent=g.name;var sub=document.createElement('small');sub.textContent=g.group_by==='date'?'按日期':'来源频道';info.append(name,sub);card.append(cover,info);albumGrid.append(card);});}
 function enterAlbum(g){if(g.group_by==='date'){filterDateFrom.value=g.key;filterDateTo.value=g.key;}else{filterChannel.value=g.key;}updateFilterCount();setView('grid');loadImages(true);}
@@ -544,10 +594,10 @@ async function loadImages(reset){
   }finally{if(requestId===imageRequestId)loading=false;}
 }
 function loadNext(){if(!loading&&!noMore)loadImages(false);}
-function switchCategory(cat){currentCat=cat;updateActiveTab(cat);updateFilterMeta();if(favOnly){loadImages(true);}else if(currentView==='album'){loadAlbums();}else{loadImages(true);}}
+function switchCategory(cat){currentCat=cat;updateActiveTab(cat);updateFilterMeta();syncUrl();if(favOnly){loadImages(true);}else if(currentView==='album'){loadAlbums();}else{loadImages(true);}}
 var metaRequestId=0;
 async function updateFilterMeta(){var requestId=++metaRequestId;try{var d=await api('/api/gallery/meta',{category:currentCat});if(requestId!==metaRequestId)return;var prev=filterChannel.value;filterChannel.replaceChildren();var o0=document.createElement('option');o0.value='';o0.textContent='全部频道';filterChannel.append(o0);(d.channels||[]).forEach(function(c){var o=document.createElement('option');o.value=c.key;o.textContent=c.name+' ('+c.count+')';filterChannel.append(o);});if(prev)filterChannel.value=prev;if(d.date_min){filterDateFrom.min=d.date_min;filterDateFrom.max=d.date_max;filterDateTo.min=d.date_min;filterDateTo.max=d.date_max;}}catch(_){}}
-function openLightbox(idx){lightboxIdx=idx;var item=allItems[idx];if(!item)return;lbImg.src=item.url;lbInfo.textContent=(item.category||'')+' · '+(item.channel||'');lbInfo.title=(item.filename||'');lbCounter.textContent=(idx+1)+' / '+allItems.length;lb.hidden=false;lbPrev.style.visibility=idx>0?'visible':'hidden';lbNext.style.visibility=idx<allItems.length-1?'visible':'hidden';document.body.style.overflow='hidden';if(autoplay)startAutoplay();}
+function openLightbox(idx){lightboxIdx=idx;var item=allItems[idx];if(!item)return;lbImg.src=item.url;lbInfo.textContent=(item.category||'')+' · '+(item.channel||'');lbInfo.title=(item.filename||'');lbCounter.textContent=(idx+1)+' / '+allItems.length;updateLightboxFav();lb.hidden=false;lbPrev.style.visibility=idx>0?'visible':'hidden';lbNext.style.visibility=idx<allItems.length-1?'visible':'hidden';document.body.style.overflow='hidden';if(autoplay)startAutoplay();}
 function closeLightbox(){lb.hidden=true;lbImg.src='';lbInfo.textContent='';lbCounter.textContent='';lightboxIdx=-1;document.body.style.overflow='';stopAutoplay();lbPlay.textContent='\u25B6';}
 function navLightbox(dir){var n=lightboxIdx+dir;if(n>=0&&n<allItems.length)openLightbox(n);}
 function startAutoplay(){stopAutoplay();if(autoplay&&allItems.length>1)autoplayTimer=setTimeout(function(){navLightbox(1);},4000);}
@@ -555,20 +605,23 @@ function stopAutoplay(){clearTimeout(autoplayTimer);autoplayTimer=null;}
 function toggleAutoplay(){autoplay=!autoplay;lbPlay.textContent=autoplay?'\u275A\u275A':'\u25B6';lbPlay.title=autoplay?'暂停播放':'自动播放';if(autoplay)startAutoplay();else stopAutoplay();}
 function toggleFullscreen(){if(document.fullscreenElement){document.exitFullscreen().catch(function(){});}else{document.documentElement.requestFullscreen().catch(function(){});}}
 lb.onclick=function(e){if(e.target===lb)closeLightbox();};
-document.addEventListener('keydown',function(e){if(e.key==='Escape')closeLightbox();if(e.key==='ArrowLeft'&&!lb.hidden)navLightbox(-1);if(e.key==='ArrowRight'&&!lb.hidden)navLightbox(1);if(e.key===' '&&!lb.hidden){e.preventDefault();toggleAutoplay();}});
+document.addEventListener('keydown',function(e){if(e.key==='Escape')closeLightbox();if(e.key==='ArrowLeft'&&!lb.hidden)navLightbox(-1);if(e.key==='ArrowRight'&&!lb.hidden)navLightbox(1);if((e.key==='f'||e.key==='F')&&!lb.hidden){e.preventDefault();toggleLightboxFav();}if(e.key===' '&&!lb.hidden){e.preventDefault();toggleAutoplay();}});
 loadMoreBtn.addEventListener('click',function(){if(!loading&&!noMore)loadImages(false);});
 if('IntersectionObserver' in window){
   var io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting&&!loading&&!noMore)loadNext();});},{rootMargin:'700px 0px'});
   io.observe(loadMoreBtn);
 }
+var backTop=$('backTop');
+window.addEventListener('scroll',function(){if(backTop)backTop.hidden=window.scrollY<800;},{passive:true});
+if(backTop)backTop.addEventListener('click',function(){window.scrollTo({top:0,behavior:'smooth'});});
 catScrollL.addEventListener('click',function(){tabs.scrollBy({left:-260,behavior:'smooth'});});
 catScrollR.addEventListener('click',function(){tabs.scrollBy({left:260,behavior:'smooth'});});
 tagScrollL.addEventListener('click',function(){tagTabs.scrollBy({left:-260,behavior:'smooth'});});
 tagScrollR.addEventListener('click',function(){tagTabs.scrollBy({left:260,behavior:'smooth'});});
 
 filterToggle.addEventListener('click',function(){filterPanel.classList.toggle('open');});
-filterApply.addEventListener('click',function(){updateFilterCount();filterPanel.classList.remove('open');loadImages(true);});
-filterReset.addEventListener('click',function(){filterChannel.value='';filterMinW.value='';filterMaxW.value='';filterMinH.value='';filterMaxH.value='';filterRatio.value='';filterDateFrom.value='';filterDateTo.value='';updateFilterCount();filterPanel.classList.remove('open');loadImages(true);});
+filterApply.addEventListener('click',function(){updateFilterCount();syncUrl();filterPanel.classList.remove('open');loadImages(true);});
+filterReset.addEventListener('click',function(){filterChannel.value='';filterMinW.value='';filterMaxW.value='';filterMinH.value='';filterMaxH.value='';filterRatio.value='';filterDateFrom.value='';filterDateTo.value='';updateFilterCount();syncUrl();filterPanel.classList.remove('open');loadImages(true);});
 viewGridBtn.addEventListener('click',function(){if(currentView!=='grid')setView('grid');});
 viewAlbumBtn.addEventListener('click',function(){if(currentView!=='album')setView('album');});
 function setBgMsg(t,k){bgMsg.textContent=t;bgMsg.className='hint '+(k||'');}
@@ -583,7 +636,9 @@ function setSettingsOpen(o){bgSettings.hidden=!o;settingsToggle.setAttribute('ar
 settingsToggle.onclick=function(e){e.stopPropagation();setSettingsOpen(bgSettings.hidden);};
 bgSettings.onclick=function(e){e.stopPropagation();};
 document.addEventListener('click',function(){setSettingsOpen(false);});
-var lbPlay=$('lightboxPlay'),lbCounter=$('lightboxCounter');
+var lbPlay=$('lightboxPlay'),lbCounter=$('lightboxCounter'),lbFav=$('lightboxFav');
+function updateLightboxFav(){var item=allItems[lightboxIdx];if(lbFav&&item){lbFav.textContent=item.favorite?'★':'☆';lbFav.classList.toggle('on',!!item.favorite);lbFav.title=item.favorite?'取消收藏 (F)':'收藏 (F)';}}
+function toggleLightboxFav(){var item=allItems[lightboxIdx];if(!item)return;var fav=item.favorite?0:1;galleryWrite('/api/gallery/favorite',{id:item.id,favorite:fav}).then(function(){item.favorite=fav;updateLightboxFav();var card=Array.from(grid.children).find(function(c){return c._item===item;});if(card){card.classList.toggle('faved',!!fav);var b=card.querySelector('.fav-btn');if(b){b.classList.toggle('on',!!fav);b.textContent=fav?'★':'☆';}}notify(fav?'已收藏':'已取消收藏','success');}).catch(function(e){notify('操作失败: '+e.message,'error');});}
 async function loadCategories(){try{var d=await api('/api/stats/analytics',{days:14});var cats=d.categories;bgCat.replaceChildren();bgCat.add(new Option('全部分类',''));cats.forEach(function(c){bgCat.add(new Option(c.name+' \u00b7 '+c.count.toLocaleString()+'张 \u00b7 '+fmtBytes(c.size_bytes),c.name));});bgCat.disabled=false;buildTabs(cats);updateFilterMeta();if(cats.length>0){if(!currentCat){switchCategory('');}else{updateActiveTab(currentCat);if(currentView==='album')loadAlbums();else loadImages(true);}}else{grid.innerHTML='<p class="grid-empty">图库中还没有分类</p>';gridFooter.hidden=true;}setBgMsg(cats.length+' 个分类已加载','success');var saved=sessionStorage.getItem('gallery-bg-cat');if(saved&&cats.some(function(c){return c.name===saved;})){bgCat.value=saved;randomBg(false);}}catch(e){setBgMsg(e.message,'error');var m=e.message||'';if(/登录|API Key/.test(m)){setAuthBadge('no');grid.innerHTML='<p class="grid-empty">需要登录：<a href="/admin">前往管理控制台登录</a> 后即可浏览图库</p>';}else{grid.innerHTML='<p class="grid-empty">加载失败: '+m+'</p>';}gridFooter.hidden=true;}}
 // 支持 URL 参数直达分类：/gallery?category=coser
 var urlCat=(new URLSearchParams(location.search)).get("category")||"";
@@ -593,7 +648,18 @@ var urlFav=(new URLSearchParams(location.search)).get("fav")==="1";
 var urlUntag=(new URLSearchParams(location.search)).get("untagged")==="1";
 if(urlFav)favOnly=true;
 if(urlUntag)untaggedOnly=true;
-window.openLightbox=openLightbox;window.closeLightbox=closeLightbox;window.navLightbox=navLightbox;window.toggleAutoplay=toggleAutoplay;window.toggleFullscreen=toggleFullscreen;
+// 恢复完整筛选状态（搜索/频道/尺寸/比例/日期）
+(function(){var q=new URLSearchParams(location.search);var v;
+if(v=q.get("q")){currentSearch=v;gallerySearch.value=v;gallerySearchClear.hidden=false;}
+if(v=q.get("channel"))filterChannel.value=v;
+if(v=q.get("min_w"))filterMinW.value=v;
+if(v=q.get("max_w"))filterMaxW.value=v;
+if(v=q.get("min_h"))filterMinH.value=v;
+if(v=q.get("max_h"))filterMaxH.value=v;
+if(v=q.get("ratio"))filterRatio.value=v;
+if(v=q.get("from"))filterDateFrom.value=v;
+if(v=q.get("to"))filterDateTo.value=v;})();
+window.openLightbox=openLightbox;window.closeLightbox=closeLightbox;window.navLightbox=navLightbox;window.toggleAutoplay=toggleAutoplay;window.toggleFullscreen=toggleFullscreen;window.toggleLightboxFav=toggleLightboxFav;
 loadTagTabs();
 loadCategories();
 })();
