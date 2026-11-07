@@ -33,11 +33,17 @@ h1{margin:0;font-size:1.4rem;letter-spacing:.03em}
 .qr-wrap img{max-width:240px;border-radius:14px;border:1px solid var(--line)}
 .qr-status{margin-top:16px;font-size:.9rem}
 .field{margin-bottom:18px}
-label{display:block;margin-bottom:8px;color:#d8d9de;font-size:.86rem}
+label{display:block;margin-bottom:8px;color:var(--muted);font-size:.86rem}
 input{width:100%;height:46px;border:1px solid var(--line);border-radius:13px;padding:0 14px;color:var(--text);background:rgba(255,255,255,.045);outline:none;transition:border-color .15s,background .15s}
 input:focus{border-color:var(--accent);background:rgba(255,255,255,.09)}
 button{display:inline-flex;align-items:center;justify-content:center;gap:7px;width:100%;padding:13px 18px;border:1px solid var(--line);border-radius:13px;color:var(--text);background:rgba(255,255,255,.07);font-weight:640;cursor:pointer;transition:background .12s,border-color .12s}
 button:hover{background:rgba(255,255,255,.13)}
+[data-theme="light"] .panel{background:rgba(255,255,255,.88);box-shadow:0 24px 80px rgba(24,35,66,.12)}
+[data-theme="light"] input{background:rgba(255,255,255,.7)}
+[data-theme="light"] input:focus{background:#fff}
+[data-theme="light"] button{background:rgba(16,23,42,.04)}
+[data-theme="light"] button:hover{background:rgba(16,23,42,.09)}
+[data-theme="light"] .tab:hover:not(.active){background:rgba(16,23,42,.05)}
 button:active{transform:scale(.98)}
 button:disabled{opacity:.4;pointer-events:none}
 .btn-primary{color:#fff;border-color:transparent;background:linear-gradient(145deg,var(--accent-strong),#ce952b)}

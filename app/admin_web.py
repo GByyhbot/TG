@@ -91,10 +91,14 @@ LOGIN_HTML = """<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark">
+<meta name="color-scheme" content="dark light">
 <title>登录 · TG 图库控制台</title>
+<script>
+(function(){try{var s=localStorage.getItem('tg-theme');if(!s){s=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}document.documentElement.dataset.theme=s;}catch(_){}})();
+</script>
 <style>
 :root{--bg:#0b0d12;--panel:rgba(24,27,36,0.82);--line:rgba(255,255,255,0.09);--text:#f6f4ee;--muted:#9da3b2;--accent:#f1c453;--accent2:#ffd978;--err:#ff8585;--radius:22px}
+[data-theme="light"]{--bg:#f5f5f7;--panel:rgba(255,255,255,0.9);--line:rgba(0,0,0,0.08);--text:#1d1d1f;--muted:#6e6e73;--accent:#d4a017;--accent2:#c8920a;--err:#d33f49}
 *{box-sizing:border-box}
 body{margin:0;min-height:100vh;color:var(--text);background:radial-gradient(circle at 12% 10%,rgba(91,74,40,0.32),transparent 34rem),radial-gradient(circle at 88% 90%,rgba(45,78,148,0.24),transparent 34rem),var(--bg);font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif;display:flex;align-items:center;justify-content:center;padding:24px}
 .login-card{width:min(400px,100%);padding:40px 36px 32px;border:1px solid var(--line);border-radius:var(--radius);background:var(--panel);box-shadow:0 24px 80px rgba(0,0,0,0.3);backdrop-filter:blur(18px)}
@@ -106,6 +110,9 @@ body{margin:0;min-height:100vh;color:var(--text);background:radial-gradient(circ
 .field label{display:block;font-size:.82rem;color:var(--muted);margin-bottom:7px}
 .field input{width:100%;padding:12px 14px;font-size:.95rem;color:var(--text);background:rgba(255,255,255,.05);border:1px solid var(--line);border-radius:12px;outline:none;transition:border-color .15s}
 .field input:focus{border-color:var(--accent)}
+[data-theme="light"] body{background:linear-gradient(135deg,rgba(212,160,23,.06),transparent 28rem),linear-gradient(225deg,rgba(10,143,91,.05),transparent 28rem),var(--bg)}
+[data-theme="light"] .login-card{box-shadow:0 24px 80px rgba(24,35,66,.12)}
+[data-theme="light"] .field input{background:rgba(255,255,255,.65)}
 .btn{width:100%;padding:12px;font-size:.98rem;font-weight:600;color:#17130a;background:linear-gradient(145deg,var(--accent2),#e6b13f);border:0;border-radius:12px;cursor:pointer;transition:filter .15s,transform .15s}
 .btn:hover{filter:brightness(1.06);transform:translateY(-1px)}
 .error{margin:14px 0 0;padding:10px 12px;font-size:.82rem;color:var(--err);background:rgba(255,133,133,.1);border:1px solid rgba(255,133,133,.25);border-radius:10px;display:none}
@@ -121,7 +128,7 @@ body{margin:0;min-height:100vh;color:var(--text);background:radial-gradient(circ
     <div class="field"><label for="username">用户名</label><input id="username" name="username" type="text" autocomplete="username" required autofocus></div>
     <div class="field"><label for="password">密码</label><input id="password" name="password" type="password" autocomplete="current-password" required></div>
     <button class="btn" type="submit">登 录</button>
-    <div class="error" id="error">__ERROR__</div>
+    <div class="error" id="error" role="alert">__ERROR__</div>
   </form>
   <div class="foot"><a href="/">返回门户</a></div>
 </div>

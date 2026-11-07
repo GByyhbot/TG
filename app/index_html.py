@@ -19,12 +19,12 @@ INDEX_HTML = """<!doctype html>
 :root{
   --bg:#0b0d12; --panel:rgba(24,27,36,0.8); --panel-solid:#181b24; --line:rgba(255,255,255,0.09);
   --text:#f6f4ee; --muted:#9da3b2; --accent:#f1c453; --accent-strong:#ffd978;
-  --success:#3ddc84; --danger:#ff5a5a; --radius:20px;
+  --success:#3ddc84; --danger:#ff5a5a; --warning:#f5a623; --radius:20px;
 }
 [data-theme="light"]{
   --bg:#f5f5f7; --panel:rgba(255,255,255,.92); --panel-solid:#fff; --line:rgba(0,0,0,.08);
   --text:#1d1d1f; --muted:#6e6e73; --accent:#d4a017; --accent-strong:#b78a0a;
-  --success:#0a8f5b; --danger:#d33f49;
+  --success:#0a8f5b; --danger:#d33f49; --warning:#8a5300;
 }
 *{box-sizing:border-box}
 [hidden]{display:none!important}
@@ -87,8 +87,8 @@ body{margin:0;min-height:100vh;color:var(--text);background:
 .card-status.ok i{background:var(--success);box-shadow:0 0 8px rgba(61,220,132,.5)}
 .card-status.err{color:var(--danger)}
 .card-status.err i{background:var(--danger);box-shadow:0 0 8px rgba(255,90,90,.45)}
-.card-status.warn{color:#f5a623}
-.card-status.warn i{background:#f5a623;box-shadow:0 0 8px rgba(245,166,35,.5)}
+.card-status.warn{color:var(--warning)}
+.card-status.warn i{background:var(--warning);box-shadow:0 0 8px rgba(245,166,35,.5)}
 [data-theme="light"] .card-status.ok{color:var(--success)}
 [data-theme="light"] .card-status.err{color:var(--danger)}
 .card-arrow{color:var(--muted);font-size:1.15rem;flex:none;transition:transform .15s}
@@ -210,7 +210,7 @@ body{margin:0;min-height:100vh;color:var(--text);background:
 (function(){
 var themeToggle=document.getElementById("themeToggle");
 var themeIcon=themeToggle.querySelector(".theme-icon");
-function updateThemeIcon(){var d=document.documentElement.dataset.theme==="dark";themeIcon.textContent=d?"☀":"☾";}
+function updateThemeIcon(){var d=document.documentElement.dataset.theme==="dark";themeIcon.textContent=d?"☀":"🌙";}
 updateThemeIcon();
 themeToggle.addEventListener("click",function(){
   var n=document.documentElement.dataset.theme==="dark"?"light":"dark";

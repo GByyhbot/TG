@@ -32,6 +32,8 @@ button,input,select{font:inherit}
 .skip-link{position:fixed;left:12px;top:-60px;z-index:130;padding:10px 14px;border-radius:10px;background:var(--panel);border:1px solid var(--line);color:var(--text);text-decoration:none;transition:top .15s}
 .skip-link:focus{top:12px}
 .shell{position:relative;z-index:1;display:flex;flex-direction:column;width:min(2400px,calc(100% - 32px));min-height:100svh;margin:0 auto;padding:18px 0 92px}
+body.sel-mode .shell{padding-bottom:150px}
+@media(max-width:640px){body.sel-mode .shell{padding-bottom:210px}}
 header{display:flex;justify-content:space-between;align-items:center;gap:18px;margin-bottom:12px}
 .brand{display:flex;align-items:center;gap:14px}
 .mark{display:grid;place-items:center;width:38px;height:38px;border-radius:12px;color:#17130a;background:linear-gradient(145deg,var(--accent-strong),#ce952b);box-shadow:0 10px 28px rgba(223,169,54,.2)}

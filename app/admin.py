@@ -836,8 +836,8 @@ def render_export_page(
     </div>
     <div class="section-head" style="margin-top:8px"><div><span class="eyebrow">CATEGORIES</span><h2>分类清单</h2><p>共 {len(categories or [])} 个分类，图片 {total:,} 张，占用 {total_bytes / 1048576:.1f} MB。</p></div></div>
     <div style="overflow-x:auto">
-      <table class="stat-table" style="width:100%;border-collapse:collapse;table-layout:fixed">
-        <thead><tr><th style="text-align:left;padding:10px;width:45%">分类</th><th style="text-align:right;padding:10px;width:25%">图片数</th><th style="text-align:right;padding:10px;width:30%">占用</th></tr></thead>
+      <table style="table-layout:fixed">
+        <thead><tr><th style="width:45%">分类</th><th style="text-align:right;width:25%">图片数</th><th style="text-align:right;width:30%">占用</th></tr></thead>
         <tbody>{rows_block}</tbody>
       </table>
     </div>
@@ -1079,9 +1079,9 @@ def render_ai_queue(queue):
         ('missing', '原图缺失'), ('failed', '推理失败')))
     detail = html.escape(str(queue.get('reason') or '新图自动入队，成功记录不重复推理'))
     error = html.escape(str(queue.get('last_error') or '无'))
-    return (f'<div class="card"><h3>AI 队列：{state}</h3><p>{counts}</p>'
+    return (f'<section class="ai-queue-card"><h3>AI 队列：{state}</h3><p>{counts}</p>'
             f'<p>{detail}<br>下次重试：{next_text}<br>最近失败原因：{error}</p>'
-            '<small>重试计数包含失败和缺失项；已暂停时不会执行到期任务。</small></div>')
+            '<small>重试计数包含失败和缺失项；已暂停时不会执行到期任务。</small></section>')
 
 
 def render_ai_classify_page(
@@ -1155,9 +1155,8 @@ def render_ai_classify_page(
     res_progress = ""
     if res_running and res_total:
         res_progress = (
-            f'<div style="height:8px;background:var(--fill-track);border-radius:4px;overflow:hidden;'
-            f'max-width:480px;margin-top:10px"><div style="height:100%;width:{res_pct}%;'
-            f'background:var(--primary);transition:width .3s"></div></div>'
+            f'<div class="prog-bar" style="max-width:480px;margin-top:10px">'
+            f'<div class="prog-fill" style="width:{res_pct}%"></div></div>'
         )
     has_run = bool(ai_result.get("scanned")) or (raw_time not in ("", "-")) or (raw_detail not in ("", "尚未运行"))
     res_btn_disabled = " disabled" if res_running else ""
@@ -1373,18 +1372,18 @@ def render_ai_classify_page(
 
       <div class="field ai-table-wrap">
         <table class="ai-label-table">
-          <tr style="background:var(--card-color)">
-            <th style="text-align:left;padding:6px;width:18%">标签名</th>
-            <th style="text-align:left;padding:6px;width:52%">CLIP 识别词</th>
-            <th style="text-align:left;padding:6px;width:14%">严格阈值</th>
-            <th style="text-align:left;padding:6px;width:16%">操作</th>
+          <tr>
+            <th style="width:18%">标签名</th>
+            <th style="width:52%">CLIP 识别词</th>
+            <th style="width:14%">严格阈值</th>
+            <th style="width:16%">操作</th>
           </tr>
           {label_rows}
           <tr>
-            <td style="padding:6px"><input type="text" name="new_label_name" placeholder="新标签名" style="width:100%"></td>
+            <td><input type="text" name="new_label_name" placeholder="新标签名" style="width:100%"></td>
             <td><textarea class="ai-prompt" name="new_label_prompt" rows="2" placeholder="具体描述人物、服装、颜色与可见特征"></textarea></td>
             <td><input class="ai-threshold" type="number" step="0.01" min="0" max="1" name="new_label_threshold" placeholder="全局"></td>
-            <td style="padding:6px"><span style="color:var(--text-secondary);font-size:12px">填这三格保存即新增</span></td>
+            <td><span style="color:var(--text-secondary);font-size:12px">填这三格保存即新增</span></td>
           </tr>
         </table>
       </div>
@@ -1754,7 +1753,7 @@ def render_junk_page(
 
       <div class="table-wrap output-table">
 
-        <table class="data-table"><thead><tr><th>删除记录</th></tr></thead><tbody id="junk-log-body">{log_block}</tbody></table>
+        <table><thead><tr><th>删除记录</th></tr></thead><tbody id="junk-log-body">{log_block}</tbody></table>
 
       </div>
 
