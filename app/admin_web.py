@@ -469,20 +469,25 @@ def build_admin_router(server):
             return login_resp
         try:
             db = server._db()
-            rows = db.export_rows() if db else []
-            import io
-            import csv as _csv
-            buf = io.StringIO()
-            writer = _csv.writer(buf)
-            writer.writerow(["id", "category", "channel_key", "channel_title", "file_path", "width", "height", "size_bytes", "sha256", "phash", "tags", "favorite", "message_id", "message_date", "created_at"])
-            for r in rows:
-                writer.writerow([
-                    r["id"], r["category"], r["channel_key"], r["channel_title"],
-                    r["file_path"], r["width"], r["height"], r["size_bytes"],
-                    r["sha256"], r["phash"], r["tags"], r["favorite"],
-                    r["message_id"], r["message_date"], r["created_at"],
-                ])
-            content = "\ufeff" + buf.getvalue()
+
+            def _build_csv():
+                rows = db.export_rows() if db else []
+                import io
+                import csv as _csv
+                buf = io.StringIO()
+                writer = _csv.writer(buf)
+                writer.writerow(["id", "category", "channel_key", "channel_title", "file_path", "width", "height", "size_bytes", "sha256", "phash", "tags", "favorite", "message_id", "message_date", "created_at"])
+                for r in rows:
+                    writer.writerow([
+                        r["id"], r["category"], r["channel_key"], r["channel_title"],
+                        r["file_path"], r["width"], r["height"], r["size_bytes"],
+                        r["sha256"], r["phash"], r["tags"], r["favorite"],
+                        r["message_id"], r["message_date"], r["created_at"],
+                    ])
+                return buf.getvalue()
+
+            # 全表读取 + CSV 拼装在线程池执行，避免大库阻塞 webapi 事件循环
+            content = "\ufeff" + (await asyncio.to_thread(_build_csv))
             return _secured(Response(
                 content=content,
                 media_type="text/csv; charset=utf-8",
@@ -1102,9 +1107,13 @@ def build_admin_router(server):
                 scan_data=_junk.load_scan(server.data_dir),
                 junk_log=_junk.junk_log_lines(server.data_dir),
                 deleted_count=_junk.junk_deleted_count(server.data_dir),
-                db_total=(server.db_callback().count_active_images() if server.db_callback else 0),
+                db_total=(await asyncio.to_thread(
+                    lambda: server.db_callback().count_active_images() if server.db_callback else 0
+                )),
                 kept_count=_junk.scan_counts(server.data_dir)["kept"],
-                unscanned=(server.db_callback().unscanned_count() if server.db_callback else 0),
+                unscanned=(await asyncio.to_thread(
+                    lambda: server.db_callback().unscanned_count() if server.db_callback else 0
+                )),
                 pending_items=_junk_pending_items(_junk.load_scan(server.data_dir)),
                 message=message,
                 error=error,
@@ -1250,11 +1259,19 @@ def build_admin_router(server):
             result = {}
             for kind in ('candidates', 'trash'):
                 items = review.list_items(server.data_dir, kind)
-                for item in items:
-                    for key in ('drop_id', 'keep_id', 'image_id'):
-                        if key in item:
-                            row = db.get_image_full(item[key])
-                            item[key + '_info'] = {k: row.get(k) for k in ('width','height','size_bytes','favorite','status')} if row else {}
+                # 一趟 IN 查询批量取整行，替代逐项 get_image_full N+1
+                id_keys = [
+                    (idx, key, item[key])
+                    for idx, item in enumerate(items)
+                    for key in ('drop_id', 'keep_id', 'image_id')
+                    if key in item
+                ]
+                rows = db.get_images_full([i[2] for i in id_keys]) if (id_keys and db) else {}
+                for idx, key, image_id in id_keys:
+                    row = rows.get(image_id)
+                    items[idx][key + '_info'] = {
+                        k: row.get(k) for k in ('width','height','size_bytes','favorite','status')
+                    } if row else {}
                 result[kind] = items
             return result
         return _secured(JSONResponse(await asyncio.to_thread(listing)))
@@ -1323,7 +1340,7 @@ def build_admin_router(server):
         try:
             _dbc = server.db_callback() if server.db_callback else None
             if _dbc is not None:
-                db_total = int(_dbc.count_active_images() or 0)
+                db_total = int((await asyncio.to_thread(_dbc.count_active_images)) or 0)
         except Exception:
             pass
         pct = min(100, (scanned * 100 // total) if total else 0)
@@ -1333,7 +1350,7 @@ def build_admin_router(server):
         try:
             _dbc2 = server.db_callback() if server.db_callback else None
             if _dbc2 is not None:
-                _unscanned = int(_dbc2.unscanned_count() or 0)
+                _unscanned = int((await asyncio.to_thread(_dbc2.unscanned_count)) or 0)
         except Exception:
             pass
         return _secured(JSONResponse(content={

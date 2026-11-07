@@ -1988,6 +1988,10 @@ class AdminServer:
         self.config_path = Path(config_path)
         self.backup_dir = Path(data_dir) / "config-backups"
         self.loop = loop
+        # 运行状态快照 TTL 缓存：快照含全图库扫描与多次 DB 查询，且经
+        # _run_async 阻塞 webapi 事件循环；管理台每渲染一页取一次，
+        # 缓存 10s 可消除连环阻塞，并让 /healthz 不再放大该开销。
+        self._status_cache = {"ts": None, "data": None}
         self.reload_callback = reload_callback
         self.status_callback = status_callback
         self.action_callback = action_callback
@@ -2378,15 +2382,23 @@ class AdminServer:
             self.loop,
         )
         return future.result(timeout=60)
-    def _status(self):
+    def _status(self, max_age=10.0):
+        """运行状态快照（TTL 缓存 max_age 秒，默认 10s）。调用方只读，不得修改返回值。"""
+        now = time.monotonic()
+        cached = self._status_cache
+        if cached["ts"] is not None and now - cached["ts"] <= max_age:
+            return cached["data"]
         try:
-            return self._run_async(self.status_callback) or {}
+            data = self._run_async(self.status_callback) or {}
         except Exception as error:
             log.exception("读取运行状态失败")
-            return {
+            data = {
                 "healthy": False,
                 "status_error": str(error),
             }
+        cached["ts"] = now
+        cached["data"] = data
+        return data
     def _db(self):
         """获取数据库句柄（用于导出等只读操作）。"""
         if not self.db_callback:
@@ -2397,6 +2409,10 @@ class AdminServer:
             log.exception("读取数据库句柄失败")
             return None
     def _health(self):
+        # 优先复用 _status 的 TTL 缓存，healthcheck 不再每次穿透到主事件循环
+        cached = self._status_cache
+        if cached["ts"] is not None and cached["data"]:
+            return cached["data"]
         try:
             callback = self.health_callback or self.status_callback
             return self._run_async(callback) or {}

@@ -299,6 +299,32 @@ def _media_sub(category, file_path):
     return f"{quote(str(category), safe='')}/{quote(fp, safe='')}"
 
 
+_MEDIA_POOL_CACHE = {"ts": 0.0, "pool": []}
+_MEDIA_POOL_TTL = 60.0
+
+
+def _media_pool():
+    """全库 (category, filename) 池，60s TTL 缓存。
+
+    目录全量枚举在 NAS 上对数万文件是重 IO，且被 /api/random 与
+    /api/wallpaper 每请求触发；缓存 + 线程池执行避免阻塞事件循环。
+    同步阻塞函数，调用方需放线程池。"""
+    now = time.time()
+    if now - _MEDIA_POOL_CACHE["ts"] > _MEDIA_POOL_TTL or not _MEDIA_POOL_CACHE["pool"]:
+        pool = []
+        try:
+            dirs = sorted(d for d in LIBRARY_DIR.iterdir() if d.is_dir() and not d.name.startswith("."))
+        except OSError:
+            dirs = []
+        for d in dirs:
+            for fn in _image_files(d):
+                pool.append((d.name, fn))
+        if pool:
+            _MEDIA_POOL_CACHE["ts"] = now
+            _MEDIA_POOL_CACHE["pool"] = pool
+    return _MEDIA_POOL_CACHE["pool"]
+
+
 @web_app.middleware('http')
 async def protect_media(request: Request, call_next):
     path = request.url.path
@@ -586,22 +612,18 @@ async def api_random(
             raise HTTPException(status_code=404, detail="分类不存在")
         folders = [folder]
     else:
-        try:
-            dirs = sorted(d for d in LIBRARY_DIR.iterdir() if d.is_dir() and not d.name.startswith("."))
-        except OSError:
-            dirs = []
-        for d in random.sample(dirs, len(dirs)):
-            if d.name in exclude_set:
-                continue
-            if _image_files(d):
-                folders.append(d)
-        if not folders:
+        pool = await asyncio.to_thread(_media_pool)
+        if exclude_set:
+            pool = [p for p in pool if p[0] not in exclude_set]
+        if not pool:
             raise HTTPException(status_code=404, detail="图库中没有图片")
+        # 保持「先均匀选目录、再选其中文件」的原有分布语义
+        by_dir = {}
+        for cat, fn in pool:
+            by_dir.setdefault(cat, []).append(fn)
+        chosen_dir = random.choice(list(by_dir))
+        pool = [(chosen_dir, fn) for fn in by_dir[chosen_dir]]
 
-    pool = []
-    for folder in folders:
-        for fn in _image_files(folder):
-            pool.append((folder.name, fn))
     if not pool:
         raise HTTPException(status_code=404, detail="分类没有图片")
 
@@ -632,14 +654,7 @@ async def api_wallpaper(request: Request = None):
     ip = request.client.host if request and request.client else "unknown"
     if _rate_limit(ip, 30, 60):
         raise HTTPException(status_code=429, detail="请求过于频繁，请稍后再试。")
-    try:
-        dirs = sorted(d for d in LIBRARY_DIR.iterdir() if d.is_dir() and not d.name.startswith("."))
-    except OSError:
-        dirs = []
-    pool = []
-    for d in dirs:
-        for fn in _image_files(d):
-            pool.append((d.name, fn))
+    pool = await asyncio.to_thread(_media_pool)
     if not pool:
         raise HTTPException(status_code=404, detail="图库中没有图片")
     cat, fn = random.choice(pool)

@@ -64,6 +64,52 @@ class HashesMatchBandTests(unittest.TestCase):
                 (tph, tdh),
             )
 
+    def test_band_recall_equals_bruteforce_threshold12(self):
+        """16×4-bit band 召回在阈值 12 下与穷举完全一致（含 8~12 bit 近邻）。"""
+        stored = [(rand_hash(self.rnd), rand_hash(self.rnd)) for _ in range(120)]
+        for i, (ph, dh) in enumerate(stored, 1):
+            self._add(i, ph, dh)
+        targets = [(rand_hash(self.rnd), rand_hash(self.rnd)) for _ in range(150)]
+        for _ in range(150):
+            ph, dh = stored[self.rnd.randrange(len(stored))]
+            targets.append((flip_bits(ph, self.rnd.randint(0, 12), self.rnd),
+                            flip_bits(dh, self.rnd.randint(0, 12), self.rnd)))
+        for tph, tdh in targets:
+            self.assertEqual(
+                self.db.hashes_match(tph, tdh, 12, 12),
+                self._brute(tph, tdh, 12, 12),
+                (tph, tdh),
+            )
+
+    def test_band_recall_spread_distance8(self):
+        """距离 8 且每个 4-bit band 至多翻 1 bit（旧 8×8-bit band 全不同）：
+        新 16×4-bit band 召回必须命中，且阈值内不误报。"""
+        self._add(1, '0000000000000000', '0000000000000000')
+        target = '1010101010101010'  # 8 个 hex 字符各翻 1 bit，dHash 距离 = 8
+        self.assertTrue(self.db.hashes_match(
+            '0000000000000000', target, 15, 8))
+        self.assertFalse(self.db.hashes_match(
+            '0000000000000000', target, 15, 7))
+
+    def test_band_recall_distance12_no_shared_two_char_band(self):
+        """距离 12：12 个 hex 字符各翻 1 bit（旧 2 字符 band 全不同），
+        4 个 4-bit band 仍相同 => 召回命中。"""
+        self._add(1, '0000000000000000', '0000000000000000')
+        target = '1111111111110000'  # 12 个 hex 字符各翻 1 bit，dHash 距离 = 12
+        self.assertEqual(hamming_distance('0' * 16, target), 12)
+        self.assertTrue(self.db.hashes_match(
+            '0000000000000000', target, 15, 12))
+
+    def test_band_recall_beyond15_falls_back(self):
+        """阈值 >15 回退全表：距离 16（每 band 各翻 1 bit）在 15/15 下不命中，
+        在 16/16 下经全表回退命中。"""
+        self._add(1, '0000000000000000', '0000000000000000')
+        target = '1111111111111111'  # 16 个 hex 字符各翻 1 bit，距离 = 16
+        self.assertFalse(self.db.hashes_match(
+            '0000000000000000', target, 15, 15))
+        self.assertTrue(self.db.hashes_match(
+            '0000000000000000', target, 16, 16))
+
     def test_near_duplicate_detected(self):
         self._add(1, '0000000000000000', '0000000000000000')
         # phash 距离 4、dhash 距离 3，其余 7 个 band 完全相同 => band 召回

@@ -814,8 +814,10 @@ async def process_message(
                     )
                 )
 
-                # pHash/dHash 必须命中同一张已存图片才判重复（含删除墓碑）
-                if DB.hashes_match(
+                # pHash/dHash 必须命中同一张已存图片才判重复（含删除墓碑）；
+                # 全库比对放线程池，避免大图库时阻塞事件循环
+                if await asyncio.to_thread(
+                    DB.hashes_match,
                     phash_value,
                     dhash_value,
                     phash_threshold,
@@ -1500,21 +1502,17 @@ async def send_daily_report():
 
     try:
 
-        saved = (
-            DB.today_saved_count()
+        summary = (
+            DB.today_summary()
         )
 
-        duplicate = (
-            DB.today_duplicate_count()
-        )
+        saved = summary["saved_count"]
 
-        failed = (
-            DB.today_failed_count()
-        )
+        duplicate = summary["duplicate"]
 
-        saved_bytes = (
-            DB.today_saved_bytes()
-        )
+        failed = summary["failed"]
+
+        saved_bytes = summary["saved_bytes"]
 
         category_rows = (
             DB.today_category_stats()
@@ -1765,6 +1763,7 @@ async def admin_status_snapshot():
     merged_health.sort(key=lambda x: (x["status"] != "ok", x["status"] == "down", x["channel"]))
     channel_health = merged_health
 
+    _today = DB.today_summary() if database_ok else {}
     return {
         "healthy": database_ok and library_writable,
         "database_ok": database_ok,
@@ -1772,10 +1771,10 @@ async def admin_status_snapshot():
         "telegram_connected": CLIENT.is_connected(),
         "uptime": format_duration(time.monotonic() - STARTED_MONOTONIC),
         "monitored_channels": len(CHANNEL_BY_ID),
-        "today_saved": DB.today_saved_count() if database_ok else 0,
-        "today_failed": DB.today_failed_count() if database_ok else 0,
-        "today_duplicate": DB.today_duplicate_count() if database_ok else 0,
-        "today_skipped": DB.today_skipped_count() if database_ok else 0,
+        "today_saved": _today.get("saved_count", 0),
+        "today_failed": _today.get("failed", 0),
+        "today_duplicate": _today.get("duplicate", 0),
+        "today_skipped": _today.get("skipped", 0),
         "total_images": library_stats["total"]["count"],
         "total_size": format_size(library_stats["total"]["size"]),
         "disk_free": disk_free,
@@ -1840,7 +1839,7 @@ async def handle_admin_action(action, label=""):
         "rebuild_orphan_index": ("孤儿索引重建", lambda: rebuild_orphan_index(), True),
         "generate_thumbs": ("缩略图生成", lambda: generate_thumbnails(), True),
         "repair_thumbs": ("缩略图修复", lambda: generate_thumbnails(repair=True), True),
-        "apply_tag_rules": ("标签规则应用", lambda: apply_tag_rules_to_all(), False),
+        "apply_tag_rules": ("标签规则应用", lambda: apply_tag_rules_to_all(), True),
         "run_cleanup": ("磁盘清理", lambda: run_cleanup(force=True), True),
         "rebuild_dhash": ("感知哈希重建", lambda: rebuild_dhash_all(), True),
         "scan_similar": ("相似图检测", lambda: scan_similar_all(), True),
@@ -2163,15 +2162,16 @@ async def scan_similar_all():
             )
         return (drop, keep) if quality(drop) >= quality(keep) else (keep, drop)
 
-    try:
-        scanned, candidate_count, pairs, phash_threshold, dhash_threshold = await asyncio.to_thread(_do_scan)
-        pairs.sort(key=lambda x: (x[0], x[1]))
+    def _plan_candidates(pairs):
+        """候选规划同步主体：批量取整行 + 文件存在性检查，在线程池执行，
+        不再在事件循环上逐对阻塞 IO。"""
         from . import similar_review
+        records = DB.get_images_full([i for pair in pairs for i in pair])
         candidates = []
         planned_drops = set()
         protected_keepers = set()
         for a_id, b_id in pairs:
-            a, b = DB.get_image_full(a_id), DB.get_image_full(b_id)
+            a, b = records.get(a_id), records.get(b_id)
             if not a or not b or a['status'] != 'active' or b['status'] != 'active':
                 continue
             keep, drop = _decide_keep(a, b)
@@ -2184,6 +2184,12 @@ async def scan_similar_all():
                 (int(drop['dhash'],16)^int(keep['dhash'],16)).bit_count()))
             planned_drops.add(drop['id'])
             protected_keepers.add(keep['id'])
+        return candidates
+
+    try:
+        scanned, candidate_count, pairs, phash_threshold, dhash_threshold = await asyncio.to_thread(_do_scan)
+        pairs.sort(key=lambda x: (x[0], x[1]))
+        candidates = await asyncio.to_thread(_plan_candidates, pairs)
         await asyncio.to_thread(similar_review.save_candidates, DATA_DIR, candidates)
         detail = f"扫描 {scanned} 张，发现 {len(pairs)} 对相似图，生成 {len(candidates)} 项待确认候选。确认后移入回收站，保留 7 天。"
         SIMILAR_SCAN_RESULT = dict(count=len(candidates), removed=0,
@@ -2288,34 +2294,43 @@ async def ai_queue_task():
 # 标签规则全库应用
 # =========================================================
 
+def _apply_tag_rules_worker():
+    """标签规则全库应用同步主体：在线程池执行，不占用事件循环。"""
+    rules = get_tag_rules()
+    updated = 0
+    scanned = 0
+    for row in iter_image_records():
+        if row.get("status") != "active":
+            continue
+        scanned += 1
+        new_tags = _tag_rules.match_tags(
+            rules,
+            category=row.get("category") or "",
+            channel_key=row.get("channel_key") or "",
+            message_date=row.get("message_date") or "",
+            width=row.get("width") or 0,
+            height=row.get("height") or 0,
+            size_bytes=row.get("size_bytes") or 0,
+        )
+        if not new_tags:
+            continue
+        existing = (row.get("tags") or "").strip()
+        tag_str = _tag_rules.merge_tags(existing, new_tags)
+        DB.set_tags(row["id"], ",".join(new_tags), source="rule")
+        if tag_str != existing:
+            updated += 1
+    DB.checkpoint()
+    log.info("标签规则应用完成：扫描 %d 张，更新 %d 张", scanned, updated)
+    return scanned, updated
+
+
 async def apply_tag_rules_to_all():
-    """按当前标签规则重扫全库，合并更新每张图片的标签。"""
+    """按当前标签规则重扫全库，合并更新每张图片的标签。
+
+    全库逐行写库：heavy=True 进重任务锁，主体放 to_thread，
+    执行期间采集与 Web 不再被阻塞。"""
     try:
-        rules = get_tag_rules()
-        updated = 0
-        scanned = 0
-        for row in iter_image_records():
-            if row.get("status") != "active":
-                continue
-            scanned += 1
-            new_tags = _tag_rules.match_tags(
-                rules,
-                category=row.get("category") or "",
-                channel_key=row.get("channel_key") or "",
-                message_date=row.get("message_date") or "",
-                width=row.get("width") or 0,
-                height=row.get("height") or 0,
-                size_bytes=row.get("size_bytes") or 0,
-            )
-            if not new_tags:
-                continue
-            existing = (row.get("tags") or "").strip()
-            tag_str = _tag_rules.merge_tags(existing, new_tags)
-            DB.set_tags(row["id"], ",".join(new_tags), source="rule")
-            if tag_str != existing:
-                updated += 1
-        DB.checkpoint()
-        log.info("标签规则应用完成：扫描 %d 张，更新 %d 张", scanned, updated)
+        scanned, updated = await asyncio.to_thread(_apply_tag_rules_worker)
         await safe_notify(
             "notify",
             f"标签规则应用完成：扫描 {scanned} 张，更新 {updated} 张",
@@ -2707,7 +2722,7 @@ async def run_database_maintenance(force=False):
         if maintenance_cfg.get("repair_missing", True):
             repaired = await repair_missing_library_records()
 
-        if not DB.integrity_check():
+        if not await asyncio.to_thread(DB.integrity_check):
             raise RuntimeError("SQLite quick_check 未通过")
 
         DB.checkpoint()
@@ -2731,7 +2746,7 @@ async def run_database_maintenance(force=False):
         if maintenance_cfg.get("backup_enabled", True):
             stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
             backup_path = backup_dir / f"collector-{stamp}.db"
-            DB.backup_to(backup_path)
+            await asyncio.to_thread(DB.backup_to, backup_path)
 
             backups = sorted(
                 backup_dir.glob("collector-*.db"),

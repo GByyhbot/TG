@@ -87,21 +87,33 @@ CREATE TABLE IF NOT EXISTS deleted_hashes (
 
 # 索引在表结构迁移（ALTER 补列）之后单独执行：
 # 老库 images 可能缺 status/dhash 等列，先建索引会因列不存在而失败。
+# 相似召回 dHash band 索引：16 个 4-bit band（单 hex 字符）。
+# 鸽巢原理：dHash 距离 ≤15 时必有至少一个 band 完全相同，SQL 层按 band 召回
+# 少量候选后由 Python 双哈希精确确认；替代旧 8×8-bit band（仅覆盖阈值 ≤7）与
+# 无任何查询引用的 phash band 索引。老库残留旧索引用 DROP INDEX IF EXISTS 清理。
+_DROP_LEGACY_BAND_INDEXES = "\n".join(
+    f"DROP INDEX IF EXISTS {name};"
+    for name in (
+        [f"idx_images_phash_b{i}" for i in range(8)]
+        + [f"idx_deleted_hashes_phash_b{i}" for i in range(8)]
+        + [f"idx_deleted_hashes_dhash_b{i}" for i in range(8)]
+    )
+)
+_IMAGES_DHASH_BAND_INDEXES = "\n".join(
+    f"CREATE INDEX IF NOT EXISTS idx_images_dhash_b{i} ON images(substr(dhash, {i}, 1));"
+    for i in range(1, 17)
+)
+_DELETED_DHASH_BAND_INDEXES = "\n".join(
+    f"CREATE INDEX IF NOT EXISTS idx_deleted_hashes_dhash_b{i} ON deleted_hashes(substr(dhash, {i}, 1));"
+    for i in range(1, 17)
+)
+
 SCHEMA_INDEXES = """
 CREATE INDEX IF NOT EXISTS idx_images_category
 ON images(category);
 
 CREATE INDEX IF NOT EXISTS idx_images_phash
 ON images(phash);
-
-CREATE INDEX IF NOT EXISTS idx_images_phash_b0 ON images(substr(phash, 1, 2));
-CREATE INDEX IF NOT EXISTS idx_images_phash_b1 ON images(substr(phash, 3, 2));
-CREATE INDEX IF NOT EXISTS idx_images_phash_b2 ON images(substr(phash, 5, 2));
-CREATE INDEX IF NOT EXISTS idx_images_phash_b3 ON images(substr(phash, 7, 2));
-CREATE INDEX IF NOT EXISTS idx_images_phash_b4 ON images(substr(phash, 9, 2));
-CREATE INDEX IF NOT EXISTS idx_images_phash_b5 ON images(substr(phash, 11, 2));
-CREATE INDEX IF NOT EXISTS idx_images_phash_b6 ON images(substr(phash, 13, 2));
-CREATE INDEX IF NOT EXISTS idx_images_phash_b7 ON images(substr(phash, 15, 2));
 
 CREATE INDEX IF NOT EXISTS idx_images_created_at
 ON images(created_at);
@@ -126,23 +138,7 @@ ON image_tag_sources(tag, image_id);
 
 CREATE INDEX IF NOT EXISTS idx_deleted_hashes_sha
 ON deleted_hashes(sha256);
-CREATE INDEX IF NOT EXISTS idx_deleted_hashes_phash_b0 ON deleted_hashes(substr(phash, 1, 2));
-CREATE INDEX IF NOT EXISTS idx_deleted_hashes_phash_b1 ON deleted_hashes(substr(phash, 3, 2));
-CREATE INDEX IF NOT EXISTS idx_deleted_hashes_phash_b2 ON deleted_hashes(substr(phash, 5, 2));
-CREATE INDEX IF NOT EXISTS idx_deleted_hashes_phash_b3 ON deleted_hashes(substr(phash, 7, 2));
-CREATE INDEX IF NOT EXISTS idx_deleted_hashes_phash_b4 ON deleted_hashes(substr(phash, 9, 2));
-CREATE INDEX IF NOT EXISTS idx_deleted_hashes_phash_b5 ON deleted_hashes(substr(phash, 11, 2));
-CREATE INDEX IF NOT EXISTS idx_deleted_hashes_phash_b6 ON deleted_hashes(substr(phash, 13, 2));
-CREATE INDEX IF NOT EXISTS idx_deleted_hashes_phash_b7 ON deleted_hashes(substr(phash, 15, 2));
-CREATE INDEX IF NOT EXISTS idx_deleted_hashes_dhash_b0 ON deleted_hashes(substr(dhash, 1, 2));
-CREATE INDEX IF NOT EXISTS idx_deleted_hashes_dhash_b1 ON deleted_hashes(substr(dhash, 3, 2));
-CREATE INDEX IF NOT EXISTS idx_deleted_hashes_dhash_b2 ON deleted_hashes(substr(dhash, 5, 2));
-CREATE INDEX IF NOT EXISTS idx_deleted_hashes_dhash_b3 ON deleted_hashes(substr(dhash, 7, 2));
-CREATE INDEX IF NOT EXISTS idx_deleted_hashes_dhash_b4 ON deleted_hashes(substr(dhash, 9, 2));
-CREATE INDEX IF NOT EXISTS idx_deleted_hashes_dhash_b5 ON deleted_hashes(substr(dhash, 11, 2));
-CREATE INDEX IF NOT EXISTS idx_deleted_hashes_dhash_b6 ON deleted_hashes(substr(dhash, 13, 2));
-CREATE INDEX IF NOT EXISTS idx_deleted_hashes_dhash_b7 ON deleted_hashes(substr(dhash, 15, 2));
-"""
+""" + _DROP_LEGACY_BAND_INDEXES + "\n" + _IMAGES_DHASH_BAND_INDEXES + "\n" + _DELETED_DHASH_BAND_INDEXES
 
 # 审查候选/回收站 DDL 单一来源：migrations.REVIEW_SCHEMA（similar_review.connect 同样引用它）
 from .migrations import REVIEW_SCHEMA as _REVIEW_DDL  # noqa: E402
@@ -437,10 +433,11 @@ class Database:
     def hashes_match(self, phash, dhash, phash_threshold, dhash_threshold):
         """Both hashes must match the SAME stored image, including tombstones.
 
-        入库实时去重：两个阈值都 <=7 时按 dHash 的 8 个 8-bit band 在 SQL 层召回
-        候选（鸽巢原理：dHash 距离 <=7 时必有一个 band 完全相同，不会漏判），
-        再对少量候选做 pHash/dHash 双哈希确认，避免每张新图全表 Python 逐行比对；
-        任一阈值 >7 时 band 召回可能漏，回退全表扫描（宽松策略优先召回）。
+        入库实时去重：dHash 阈值 <=15 时按 dHash 的 16 个 4-bit band（单 hex
+        字符）在 SQL 层召回候选（鸽巢原理：dHash 距离 <=15 时必有至少一个
+        band 完全相同，不会漏判），再对少量候选做 pHash/dHash 双哈希精确确认，
+        避免每张新图全表 Python 逐行比对；pHash 阈值不参与召回，可为任意值。
+        dHash 阈值 >15 时 band 召回可能漏，回退全表扫描（宽松策略优先召回）。
         """
         from .phash import hamming_distance
         phash = str(phash or '').strip().lower()
@@ -468,10 +465,10 @@ class Database:
                     continue
             return False
 
-        if pt <= 7 and dt <= 7:
-            bands = [dhash[i:i + 2] for i in range(0, 16, 2)]
+        if dt <= 15:
+            bands = list(dhash)
             clauses = ' OR '.join(
-                'substr(dhash, %d, 2)=?' % pos for pos in range(1, 16, 2))
+                'substr(dhash, %d, 1)=?' % pos for pos in range(1, 17))
             sql = (
                 'SELECT phash, dhash FROM images '
                 'WHERE dhash IS NOT NULL AND dhash != \'\' AND (' + clauses + ') '
@@ -1146,6 +1143,32 @@ class Database:
     def _today_args(self):
         return self._today_bounds()
 
+    def today_summary(self):
+        """两趟聚合返回今日汇总，供日报与运行快照共用，
+        替代 today_saved_count/bytes/duplicate/failed/skipped 的五次往返。"""
+        bounds = self._today_args()
+        images = self.conn.execute(
+            "SELECT COUNT(*) AS count, COALESCE(SUM(size_bytes), 0) AS bytes FROM images "
+            f"WHERE status='active' AND {self._today_where()}",
+            bounds,
+        ).fetchone()
+        processed = self.conn.execute(
+            "SELECT "
+            "SUM(CASE WHEN status='duplicate' THEN 1 ELSE 0 END) AS duplicate, "
+            "SUM(CASE WHEN status='error' AND channel_key NOT LIKE 'orphan-%' THEN 1 ELSE 0 END) AS failed, "
+            "SUM(CASE WHEN status='skipped' THEN 1 ELSE 0 END) AS skipped "
+            "FROM processed "
+            f"WHERE {self._today_where()}",
+            bounds,
+        ).fetchone()
+        return {
+            "saved_count": int(images["count"] or 0) if images else 0,
+            "saved_bytes": int(images["bytes"] or 0) if images else 0,
+            "duplicate": int(processed["duplicate"] or 0) if processed else 0,
+            "failed": int(processed["failed"] or 0) if processed else 0,
+            "skipped": int(processed["skipped"] or 0) if processed else 0,
+        }
+
     def today_saved_count(self):
         row = self.conn.execute(
             "SELECT COUNT(*) AS count FROM images "
@@ -1552,6 +1575,20 @@ class Database:
             (int(image_id),),
         ).fetchone()
         return dict(row) if row else None
+
+    def get_images_full(self, image_ids):
+        """批量取整行：相似扫描候选规划用，一趟 IN 查询替代逐对 N+1。"""
+        ids = [int(i) for i in set(image_ids) if i is not None]
+        if not ids:
+            return {}
+        placeholders = ",".join("?" * len(ids))
+        rows = self.conn.execute(
+            "SELECT id, category, channel_key, channel_title, message_id, message_date, "
+            "file_path, sha256, phash, dhash, width, height, size_bytes, created_at, "
+            "favorite, tags, status FROM images WHERE id IN (" + placeholders + ")",
+            ids,
+        ).fetchall()
+        return {row["id"]: dict(row) for row in rows}
 
     def set_favorite(self, image_id, favorite):
         with self._lock, self.conn:

@@ -16,7 +16,11 @@ download:
   max_size_mb: 20
   max_pixels: 24000000
   phash_enabled: true
-  phash_distance: 5
+  # 感知哈希去重阈值（两把哈希需同时达标才判重复）。
+  # 推荐 <=12：db 层按 dHash 16 个 4-bit band 召回候选，阈值 <=15 内不漏判，
+  # 超过 15 将回退全库逐行比对（大图库时显著变慢），且误杀风险随阈值增大。
+  phash_distance: 12
+  dhash_distance: 12
   keep_original_filename: false
   retry_attempts: 3
   retry_backoff_seconds: 3
