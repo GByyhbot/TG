@@ -118,3 +118,31 @@ release.py/.sh  受控发布：候选镜像→无网络隔离测试→备份→�
 - 全量测试：**193 项通过**（3 项 Windows 环境性跳过），测试基线 195 项（删除 2 个钉死已移除特性的测试）。
 - 浏览器实测（本地隔离数据）：/、/gallery、/admin 全部管理页 200；登录流程、URL 同步筛选、toast、主题切换、AI 页签、垃圾图大图查看、移动端 2 列布局无横向滚动，均验证通过。
 - 第 6 节改进建议中「main.py/db.py 模块拆分」按决策留待下一轮（本轮精简后边界已更清晰）。
+
+---
+
+## 9. 2026-11-08 UI/布局/交互/正确性/性能优化实施记录
+
+两路深度摸底（前端 UI 布局审查 + 后端逻辑审查，约 50 项发现）后分五个阶段实施，共 5 个提交（abaa1c4 → 6e7e862）+ 文档同步。
+
+### 9.1 UI 与布局（阶段 1-3）
+
+- **显性缺陷**：灯箱内 toast 被遮罩吞掉（z-index 120→1100）；移动端/键盘用户看不到标签编辑按钮；junk 页主题按钮因内联脚本与 admin-theme.js 双绑定而失效；图库 `--surface` 未定义致画框透明；概览页「监控频道」卡片死链；AI 页快捷键在非复核页签误触发提交；浅色主题 `.btn.danger` 对比度不达标；API 页保存成功提示永不显示。
+- **布局与视觉**：`.page-main` 统一内容最大宽度；极窄屏网格溢出修复；侧栏 100dvh；选择模式动态底部 padding；两个登录页补主题引导与浅色变量；主题图标统一；死类名（.card/.stat-table/.data-table/.page-main）清理；admin.css 多层死规则与 `!important` 对轰合并。
+- **交互与无障碍**：标签弹窗/灯箱/频道选择器补 dialog 语义、Esc、焦点陷阱与归还；批量操作改 `allSettled` 如实汇报部分失败；图片加载失败保留卡片可点击重试；轮询补 `document.hidden`/超时/失败提示；标签规则删除二次确认；触控目标扩热区；假 tablist 改 aria-pressed、补 aria-expanded/label/aria-current。
+
+### 9.2 后端正确性（阶段 4）
+
+孤儿索引 created_at 改 UTC（原快 8 小时提前进清理窗口）；`mark_processed`/`set_favorite` 事务上下文统一；`reset_ai_classify` 单事务化；回收站过期加 `expiring` 意图先行状态（堵住删文件后中断永久卡死的窗口；trash INSERT OR REPLACE 覆盖审计行问题留待表结构调整）；junk 归档改走持锁 db 方法；限速字典加上限清理；三处静默吞异常补日志；webapi `_tag_counts`/`_media_sub` 重复合并；`_save_ai_classify` 单次读配置；`configure_conn` 统一每连接 PRAGMA。
+
+### 9.3 异步与性能（阶段 5）
+
+- **去重重构（用户确认 12/12）**：`hashes_match` band 召回从 8×8-bit（阈值≤7）扩展为 16×4-bit 表达式索引（鸽巢原理覆盖 dHash 阈值≤15），配置 19/19 恒走全表扫描的问题消除；入库比对挪 to_thread；4 项对拍测试保证与穷举等价；清理 24 个无引用旧 band 索引。
+- **事件循环解堵**：管理台快照 10s TTL 缓存 + `/healthz` 复用；标签规则全库应用 heavy=True + to_thread；相似扫描候选规划 to_thread + `get_images_full` IN 查询；/api/random、/api/wallpaper 目录枚举 60s 缓存 + to_thread；DB 备份/quick_check、导出 CSV、junk 实时计数 to_thread。
+- **查询合并**：`today_summary()` 两趟聚合替换五次往返；similar/list 候选信息 IN 查询。
+
+### 9.4 验证
+
+- 全量测试 **197 项通过**（新增 4 项 band 对拍，3 项 Windows 环境性跳过）；compileall 通过。
+- 浏览器实测：junk 主题单击单切、375px 视口标签/收藏按钮可见、灯箱焦点移入/归还 + toast 浮于遮罩之上 + 大图失败提示、AI 快捷键概览页签隔离、登录页主题引导（静态核对）。
+- 遗留：main.py/admin.py 模块拆分仍留待后续；trash 审计行覆盖需表结构调整；`TG_LOGIN_PROXY` 默认内网地址未改（需与部署环境核对）。
