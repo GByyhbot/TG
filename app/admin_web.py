@@ -510,7 +510,7 @@ def build_admin_router(server):
         query = parse_qs(str(request.url.query))
         message = ""
         error = ""
-        if query.get("saved") == "1":
+        if query.get("saved") == ["1"]:
             message = "API 秘钥已保存并生效。"
         if query.get("error") == ["1"]:
             error = "保存失败，请重试。"

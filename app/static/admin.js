@@ -237,7 +237,7 @@ function updateDashboard(data) {
   });
 }
 function bindCardClicks() {
-  const map = {'today_failed':'#recent-errors','today_duplicate':'#recent-errors','today_skipped':'#recent-errors','monitored_channels':'#categories','total_images':'/gallery','total_size':'/gallery','database_size':'/admin/export','database_backups':'/admin/export'};
+  const map = {'today_failed':'#recent-errors','today_duplicate':'#recent-errors','today_skipped':'#recent-errors','monitored_channels':'/admin/categories','total_images':'/gallery','total_size':'/gallery','database_size':'/admin/export','database_backups':'/admin/export'};
   document.querySelectorAll('.cards article[data-metric]').forEach(card => {
     const t = map[card.dataset.metric];
     if (!t) return;

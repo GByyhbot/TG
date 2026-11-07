@@ -19,8 +19,8 @@ GALLERY_HTML = """<!doctype html>
 if('serviceWorker' in navigator){navigator.serviceWorker.register('/sw.js').catch(function(){})}
 </script>
 <style>
-:root{--bg:#0b0d12;--panel:rgba(24,27,36,.78);--line:rgba(255,255,255,.09);--text:#f6f4ee;--muted:#9da3b2;--accent:#f1c453;--accent-strong:#ffd978;--danger:#ff8585;--success:#85ddb0;--radius:22px}
-[data-theme="light"]{--bg:#f5f5f7;--panel:rgba(255,255,255,.88);--line:rgba(0,0,0,.08);--text:#1d1d1f;--muted:#6e6e73;--accent:#d4a017;--accent-strong:#c8920a;--danger:#d33f49;--success:#0a8f5b}
+:root{--bg:#0b0d12;--panel:rgba(24,27,36,.78);--surface:rgba(22,25,33,.92);--line:rgba(255,255,255,.09);--text:#f6f4ee;--muted:#9da3b2;--accent:#f1c453;--accent-strong:#ffd978;--danger:#ff8585;--success:#85ddb0;--radius:22px}
+[data-theme="light"]{--bg:#f5f5f7;--panel:rgba(255,255,255,.88);--surface:rgba(255,255,255,.92);--line:rgba(0,0,0,.08);--text:#1d1d1f;--muted:#6e6e73;--accent:#d4a017;--accent-strong:#c8920a;--danger:#d33f49;--success:#0a8f5b}
 *{box-sizing:border-box}[hidden]{display:none!important}
 body{margin:0;min-height:100vh;color:var(--text);background:radial-gradient(circle at 12% 10%,rgba(91,74,40,.4),transparent 34rem),radial-gradient(circle at 88% 90%,rgba(55,78,103,.34),transparent 34rem),var(--bg);font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif}
 [data-theme="light"] body{background:linear-gradient(135deg,rgba(212,160,23,.06),transparent 28rem),linear-gradient(225deg,rgba(10,143,91,.05),transparent 28rem),var(--bg)}
@@ -128,6 +128,7 @@ input:focus,select:focus{border-color:rgba(241,196,83,.7);box-shadow:0 0 0 3px r
 .image-card img{width:100%;height:100%;object-fit:cover;display:block}
 .image-card .card-meta{position:absolute;left:0;right:0;bottom:0;padding:14px 8px 6px;font-size:.68rem;color:#fff;background:linear-gradient(transparent,rgba(0,0,0,.72));opacity:0;transition:opacity .15s}
 .image-card:hover .card-meta{opacity:1}
+.image-card:focus-within .fav-btn,.image-card:focus-within .tag-btn,.image-card:focus-within .card-meta{opacity:1}
 .image-card.loading{animation:shimmer 1.5s infinite;background:linear-gradient(90deg,rgba(255,255,255,.03) 25%,rgba(255,255,255,.07) 50%,rgba(255,255,255,.03) 75%);background-size:200% 100%}
 
 @keyframes shimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
@@ -177,7 +178,7 @@ input:focus,select:focus{border-color:rgba(241,196,83,.7);box-shadow:0 0 0 3px r
 .lightbox-fav.on{color:#ffd43b;border-color:rgba(255,212,59,.6)}
 
 /* 轻提示 toast（替代 alert） */
-.toast-box{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);z-index:120;display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none}
+.toast-box{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);z-index:1100;display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none}
 .toast{max-width:min(420px,90vw);padding:10px 16px;border-radius:11px;font-size:.86rem;line-height:1.45;box-shadow:0 10px 32px rgba(0,0,0,.35);animation:toast-in .18s ease-out;word-break:break-all}
 .toast.success{background:rgba(38,142,90,.94);color:#fff}
 .toast.error{background:rgba(196,60,60,.94);color:#fff}
@@ -231,7 +232,7 @@ input:focus,select:focus{border-color:rgba(241,196,83,.7);box-shadow:0 0 0 3px r
 .card-tag:hover{background:rgba(255,255,255,.1);color:var(--text)}
 .category-tab.fav-tab{color:#ffd43b;border-color:rgba(255,212,59,.45);background:rgba(255,212,59,.1)}
 .category-tab.fav-tab.active{background:rgba(255,212,59,.22);color:#ffd43b}
-@media(max-width:640px){.fav-btn{opacity:1}}
+@media(max-width:640px){.fav-btn,.tag-btn{opacity:1}}
 
 /* ============================================================
    设计系统·统一控件层（MP v3 方正紧凑）—— 唯一权威，勿再逐轮追加覆盖

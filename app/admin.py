@@ -1509,6 +1509,9 @@ def render_ai_classify_page(
   bindAiValidation();
   document.addEventListener('keydown', function (event) {{
     if (event.target && /INPUT|TEXTAREA|SELECT/.test(event.target.tagName)) return;
+    // 仅在「人工复核」页签激活时响应，避免在概览/标签页签误提交
+    var pane = document.getElementById('ai-validation')?.closest('.ai-pane');
+    if (!pane || !pane.classList.contains('active')) return;
     if (document.getElementById('ai-validation')?.classList.contains('is-loading')) return;
     if (event.key === '1') document.getElementById('review-positive')?.click();
     if (event.key === '2') document.getElementById('review-negative')?.click();
@@ -1757,24 +1760,7 @@ def render_junk_page(
 
     </section>
 
-  </main>
-
   <script>
-
-  (function () {{
-    var tb = document.getElementById('theme-toggle');
-    function updateThemeButton() {{
-      var dark = document.documentElement.dataset.theme === 'dark';
-      tb.querySelector('.theme-icon').textContent = dark ? '\u2600' : '🌙';
-      tb.querySelector('.theme-label').textContent = dark ? '浅色模式' : '深色模式';
-    }}
-    tb.addEventListener('click', function () {{
-      var next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-      document.documentElement.dataset.theme = next;
-      try {{ localStorage.setItem('tg-theme', next); }} catch (_) {{}}
-      updateThemeButton();
-    }});
-    updateThemeButton();
 
     // 全选 / 批量删除计数
     var grid = document.getElementById('junk-grid');
@@ -1965,7 +1951,6 @@ def render_junk_page(
     }}
 
     if (running) {{ setRunning(true); }} else {{ poll(); }}
-  }})();
   </script>
 
 {detection_script}

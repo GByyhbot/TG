@@ -374,7 +374,7 @@ textarea{min-height:88px;padding:10px 11px;line-height:1.55}
 .ai-validation-stats span,.ai-validation-stats strong{display:block}.ai-validation-stats span{color:var(--muted);font-size:11px}.ai-validation-stats strong{margin-top:3px;font-size:18px}
 .ai-validation-toolbar{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin-bottom:14px;padding:11px 12px;border:1px solid var(--line);border-radius:11px;background:var(--surface)}
 .ai-validation-toolbar form{display:flex;align-items:flex-end;gap:9px;margin:0}.ai-validation-toolbar label{margin:0;color:var(--muted);font-size:11px}.ai-validation-toolbar select{min-width:220px;margin-top:5px;padding-block:8px}
-.ai-validation-toolbar .btn.danger,.btn.danger{border:1px solid color-mix(in srgb,#e05555 45%,transparent);color:#e89a9a;background:color-mix(in srgb,#e05555 10%,transparent)}.btn.danger:hover{background:color-mix(in srgb,#e05555 20%,transparent)}
+.btn.danger:hover{background:color-mix(in srgb,var(--danger) 20%,transparent)}
 .validation-feedback{margin:0 0 12px;padding:9px 12px;border-radius:9px;font-size:12px;font-weight:700}.validation-feedback.success{color:var(--success);background:var(--success-soft)}.validation-feedback.error{color:var(--danger);background:var(--danger-soft)}
 .ai-review-card{display:grid;grid-template-columns:260px minmax(0,1fr);gap:24px;align-items:center;padding:18px;border:1px solid var(--line);border-radius:14px;background:linear-gradient(145deg,var(--soft),var(--surface))}
 .ai-review-media{margin:0}.ai-review-media figcaption{margin-top:7px;color:var(--muted);font-size:11px;text-align:center}
