@@ -386,6 +386,7 @@ def _render_api_panel(csrf_token, pub_key, pub_enabled):
 
           <div class="api-key-row">
 
+            <label class="sr-only" for="api-key-input">接口秘钥</label>
             <input id="api-key-input" type="text" name="api_key" value="{pub_key}" maxlength="64" required pattern="[A-Za-z0-9_\\-]{{4,64}}" autocomplete="off" spellcheck="false">
 
             <button type="submit" class="primary">保存秘钥</button>
@@ -867,18 +868,18 @@ def _tag_rule_fields(rule=None, new_rule=False):
 
     checked = " checked" if (new_rule or bool(rule.get("enabled", True))) else ""
     return (
-        f'<div class="field"><label>规则名</label><input type="text" name="name" value="{v("name")}" placeholder="例如：高清精选"></div>'
-        f'<div class="field"><label>分类（留空=全部）</label><input type="text" name="category" value="{v("category")}" placeholder="全部"></div>'
-        f'<div class="field"><label>频道（留空=全部）</label><input type="text" name="channel" value="{v("channel")}" placeholder="全部"></div>'
-        f'<div class="field"><label>最小宽</label><input type="number" min="0" name="min_width" value="{n("min_width")}"></div>'
-        f'<div class="field"><label>最大宽</label><input type="number" min="0" name="max_width" value="{n("max_width")}"></div>'
-        f'<div class="field"><label>最小高</label><input type="number" min="0" name="min_height" value="{n("min_height")}"></div>'
-        f'<div class="field"><label>最大高</label><input type="number" min="0" name="max_height" value="{n("max_height")}"></div>'
-        f'<div class="field"><label>最小体积(MB)</label><input type="number" min="0" step="0.1" name="min_size_mb" value="{n("min_size_mb")}"></div>'
-        f'<div class="field"><label>最大体积(MB)</label><input type="number" min="0" step="0.1" name="max_size_mb" value="{n("max_size_mb")}"></div>'
-        f'<div class="field"><label>日期起(YYYY-MM-DD)</label><input type="date" name="date_from" value="{v("date_from")}"></div>'
-        f'<div class="field"><label>日期止</label><input type="date" name="date_to" value="{v("date_to")}"></div>'
-        f'<div class="field"><label>自动标签（逗号分隔）*</label><input type="text" name="tags" value="{v("tags")}" required placeholder="精选,高清"></div>'
+        f'<div class="field"><label>规则名<input type="text" name="name" value="{v("name")}" placeholder="例如：高清精选"></label></div>'
+        f'<div class="field"><label>分类（留空=全部）<input type="text" name="category" value="{v("category")}" placeholder="全部"></label></div>'
+        f'<div class="field"><label>频道（留空=全部）<input type="text" name="channel" value="{v("channel")}" placeholder="全部"></label></div>'
+        f'<div class="field"><label>最小宽<input type="number" min="0" name="min_width" value="{n("min_width")}"></label></div>'
+        f'<div class="field"><label>最大宽<input type="number" min="0" name="max_width" value="{n("max_width")}"></label></div>'
+        f'<div class="field"><label>最小高<input type="number" min="0" name="min_height" value="{n("min_height")}"></label></div>'
+        f'<div class="field"><label>最大高<input type="number" min="0" name="max_height" value="{n("max_height")}"></label></div>'
+        f'<div class="field"><label>最小体积(MB)<input type="number" min="0" step="0.1" name="min_size_mb" value="{n("min_size_mb")}"></label></div>'
+        f'<div class="field"><label>最大体积(MB)<input type="number" min="0" step="0.1" name="max_size_mb" value="{n("max_size_mb")}"></label></div>'
+        f'<div class="field"><label>日期起(YYYY-MM-DD)<input type="date" name="date_from" value="{v("date_from")}"></label></div>'
+        f'<div class="field"><label>日期止<input type="date" name="date_to" value="{v("date_to")}"></label></div>'
+        f'<div class="field"><label>自动标签（逗号分隔）*<input type="text" name="tags" value="{v("tags")}" required placeholder="精选,高清"></label></div>'
         f'<div class="field check"><label class="check-label"><input type="checkbox" name="enabled" value="1"{checked}> 启用</label></div>'
     )
 
@@ -901,7 +902,7 @@ def render_tag_rules_page(
             f'<input type="hidden" name="index" value="{idx}">'
             f'{_tag_rule_fields(r)}'
             f'<div class="rule-actions"><button type="submit" class="btn primary">保存</button>'
-            f'<button type="submit" formaction="/admin/tag-rules/delete" class="btn danger" formnovalidate>删除</button></div>'
+            f'<button type="submit" formaction="/admin/tag-rules/delete" class="btn danger" formnovalidate onclick="return confirm(\'确定删除该规则？删除后不可恢复。\')">删除</button></div>'
             f'</form>'
         )
     if not rows_html:
@@ -1323,10 +1324,10 @@ def render_ai_classify_page(
 
     <div class="section-head"><div><span class="eyebrow">AI</span><h2>AI 自动分类</h2><p>图像内容识别自动打标签（不移动文件 / 不改分类目录）。本地视觉特征 + 关键词语义零依赖实时分类。入库新图自动叠加本地分类。</p></div></div>
 
-    <div class="ai-tabs" role="tablist" aria-label="AI 分类功能区">
-      <button type="button" class="ai-tab-btn active" data-pane="overview">概览</button>
-      <button type="button" class="ai-tab-btn" data-pane="labels">标签配置</button>
-      <button type="button" class="ai-tab-btn" data-pane="validation">验证评估</button>
+    <div class="ai-tabs" role="group" aria-label="AI 分类功能区">
+      <button type="button" class="ai-tab-btn active" data-pane="overview" aria-pressed="true">概览</button>
+      <button type="button" class="ai-tab-btn" data-pane="labels" aria-pressed="false">标签配置</button>
+      <button type="button" class="ai-tab-btn" data-pane="validation" aria-pressed="false">验证评估</button>
     </div>
 
     <div class="ai-pane active" data-pane="overview">
@@ -1578,7 +1579,7 @@ def render_junk_page(
     from urllib.parse import quote as _quote
     detection_script = """<script>
     (()=>{let busy=false;
-    async function refresh(){try{const r=await fetch('/api/status');if(!r.ok)return;const d=await r.json();const info=d.similar_scan||{};const job=(d.background_jobs||[]).find(j=>j.label==='相似图检测');document.getElementById('similar-detection-status').textContent=job&&['queued','running','error'].includes(job.state)?job.detail:(info.detail||'尚未扫描');document.getElementById('similar-detection-time').textContent=info.time||'—';}catch(e){}}
+    async function refresh(){if(document.hidden)return;const el=document.getElementById('similar-detection-status');const ctl=new AbortController();const timer=setTimeout(()=>ctl.abort(),12000);try{const r=await fetch('/api/status',{cache:'no-store',signal:ctl.signal});if(!r.ok)return;const d=await r.json();const info=d.similar_scan||{};const job=(d.background_jobs||[]).find(j=>j.label==='相似图检测');el.textContent=job&&['queued','running','error'].includes(job.state)?job.detail:(info.detail||'尚未扫描');el.style.color='';document.getElementById('similar-detection-time').textContent=info.time||'—';}catch(e){el.textContent='状态刷新失败，稍后自动重试';el.style.color='var(--danger)';}finally{clearTimeout(timer);}}
     document.querySelectorAll('[data-library-action]').forEach(b=>b.onclick=async()=>{if(busy)return;busy=true;b.disabled=true;try{const c=await(await fetch('/admin/csrf')).json();const r=await fetch('/admin/library/action',{method:'POST',body:new URLSearchParams({csrf:c.csrf,action:b.dataset.libraryAction})});const d=await r.json();if(!d.ok)throw Error(d.error||'提交失败');document.getElementById('similar-detection-status').textContent='已提交，等待后台任务执行';setTimeout(refresh,1000);}catch(e){document.getElementById('similar-detection-status').textContent=e.message;}finally{busy=false;b.disabled=false;}});setInterval(refresh,15000);refresh();})();
     </script>"""
     # 缩略图点击查看大图（删除决定前先确认内容；勾选仍用左上角复选框）

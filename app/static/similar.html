@@ -41,12 +41,16 @@
   .choices button:nth-of-type(2), #trash article.sim-item button { color:var(--text); background:var(--surface); border:1px solid var(--line); }
   .choices button:nth-of-type(2):hover, #trash article.sim-item button:hover { background:var(--primary-soft); border-color:color-mix(in srgb,var(--primary) 35%,transparent); }
   #candidates > p, #trash > p { margin:14px 0 0; padding:26px 20px; text-align:center; color:var(--muted); font-size:14px; background:var(--soft); border:1px dashed var(--line); border-radius:12px; }
+  figure.img-failed { position:relative; }
+  figure.img-failed img { opacity:0; }
+  figure.img-failed::after { content:'图片加载失败'; position:absolute; top:0; left:0; right:0; height:320px; display:grid; place-items:center; color:var(--muted); font-size:13px; background:var(--soft); border:1px dashed var(--line); border-radius:12px; }
   #trash article.sim-item .pair { grid-template-columns:1fr; max-width:420px; }
   button:disabled { opacity:.5; cursor:not-allowed; }
   @media (max-width:640px){
     .sim-card { padding:16px; }
     .pair { grid-template-columns:1fr; }
     figure img { height:240px; }
+    figure.img-failed::after { height:240px; }
     .sim-tools .btn { flex:1 1 auto; }
     .choices button { flex:1 1 140px; }
   }
@@ -58,7 +62,7 @@
 <header class="hero">
   <div class="hero-inner">
     <div class="brand"><div class="brand-mark" aria-hidden="true">TG</div><div><h1>TG 图库控制台</h1><p>相似图审核与回收站</p></div></div>
-    <nav class="hero-actions" aria-label="页面导航"><a class="nav-link" href="/admin">运行概览</a><a class="nav-link" href="/admin/categories">分类配置</a><a class="nav-link" href="/admin/tag-rules">标签规则</a><a class="nav-link" href="/admin/ai-classify">AI分类</a><a class="nav-link" href="/admin/api">API管理</a><a class="nav-link" href="/admin/stats">图库统计</a><a class="nav-link" href="/admin/export">数据导出</a><a class="nav-link active" href="/admin/junk">图库检测</a><a class="nav-link" href="/gallery">图库画廊</a><a class="nav-link" href="/">返回门户</a><form method="post" action="/admin/logout" class="logout-form"><button type="submit" class="nav-link">退出登录</button></form><button type="button" class="theme-button" id="theme-toggle" aria-label="切换深浅主题"><span class="theme-icon" aria-hidden="true">🌙</span><span class="theme-label">切换主题</span></button></nav>
+    <nav class="hero-actions" aria-label="页面导航"><a class="nav-link" href="/admin">运行概览</a><a class="nav-link" href="/admin/categories">分类配置</a><a class="nav-link" href="/admin/tag-rules">标签规则</a><a class="nav-link" href="/admin/ai-classify">AI分类</a><a class="nav-link" href="/admin/api">API管理</a><a class="nav-link" href="/admin/stats">图库统计</a><a class="nav-link" href="/admin/export">数据导出</a><a class="nav-link active" href="/admin/junk" aria-current="page">图库检测</a><a class="nav-link" href="/gallery">图库画廊</a><a class="nav-link" href="/">返回门户</a><form method="post" action="/admin/logout" class="logout-form"><button type="submit" class="nav-link">退出登录</button></form><button type="button" class="theme-button" id="theme-toggle" aria-label="切换深浅主题"><span class="theme-icon" aria-hidden="true">🌙</span><span class="theme-label">切换主题</span></button></nav>
   </div>
 </header>
 

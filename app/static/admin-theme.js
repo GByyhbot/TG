@@ -32,6 +32,7 @@
       if (names.indexOf(pane) < 0) pane = 'overview';
       for (var i = 0; i < buttons.length; i++) {
         buttons[i].classList.toggle('active', buttons[i].dataset.pane === pane);
+        buttons[i].setAttribute('aria-pressed', buttons[i].dataset.pane === pane ? 'true' : 'false');
       }
       for (var j = 0; j < panes.length; j++) {
         panes[j].classList.toggle('active', panes[j].dataset.pane === pane);

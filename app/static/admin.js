@@ -363,7 +363,12 @@ let PICKER_DATA = [];
 let PICKER_FILTER = '';
 function closePicker() {
   const o = document.getElementById('picker-overlay');
-  if (o) { o.hidden = true; o._input = null; }
+  if (o) {
+    o.hidden = true; o._input = null;
+    const rf = o._returnFocus;
+    if (rf && document.contains(rf)) { try { rf.focus(); } catch (_) {} }
+    o._returnFocus = null;
+  }
   document.body.classList.remove('picker-open');
 }
 function channelLabel(ch) {
@@ -435,7 +440,7 @@ function loadPicker(refresh) {
   list.innerHTML = '<div class="picker-empty">加载中…</div>';
   count.textContent = '';
   const url = '/admin/api/account-channels' + (refresh ? '?refresh=1' : '');
-  fetch(url, { headers: { 'X-Requested-With': 'fetch' }, credentials: 'same-origin' })
+  fetch(url, { headers: { 'X-Requested-With': 'fetch' }, credentials: 'same-origin', signal: AbortSignal.timeout(12000) })
     .then(function (r) {
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.json();
@@ -492,9 +497,16 @@ function openChannelPicker(btn) {
     o.querySelector('.picker-ok').addEventListener('click', applyPicker);
   }
   o._input = input;
+  o._returnFocus = document.activeElement;
   o.hidden = false;
   o.querySelector('.picker-search').value = '';
   document.body.classList.add('picker-open');
   if (!PICKER_DATA.length) loadPicker(false);
   else renderPickerList();
+  o.querySelector('.picker-search').focus();
 }
+document.addEventListener('keydown', function (e) {
+  const o = document.getElementById('picker-overlay');
+  if (!o || o.hidden) return;
+  if (e.key === 'Escape') { e.stopPropagation(); closePicker(); }
+});
