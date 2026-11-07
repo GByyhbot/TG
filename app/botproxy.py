@@ -132,7 +132,8 @@ def _proxy_auth_config():
     token = ""
     try:
         import yaml
-        cfg = yaml.safe_load(open(os.getenv("TG_CONFIG", "/app/config.yaml"), encoding="utf-8")) or {}
+        with open(os.getenv("TG_CONFIG", "/app/config.yaml"), encoding="utf-8") as _f:
+            cfg = yaml.safe_load(_f) or {}
         bp = cfg.get("botproxy", {}) or {}
         enabled = bool(bp.get("auth_enabled", True))
         token = bp.get("auth_token") or ""

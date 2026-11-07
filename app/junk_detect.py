@@ -404,15 +404,10 @@ def complete_batch(data_dir):
     data = load_scan(data_dir)
     n = 0
     now = time.strftime("%Y-%m-%d %H:%M:%S")
-    # 主库决策表同步归档（权威存储）
+    # 主库决策表同步归档（权威存储）；经由 db 方法统一持进程内锁
     _jdb = _RUNTIME.get("db")
     if _jdb is not None:
-        _jdb.ensure_junk_review()
-        with _jdb.conn:
-            _jdb.conn.execute(
-                "UPDATE junk_review SET status='kept', kept_at=? WHERE status='pending'",
-                (now,),
-            )
+        _jdb.keep_all_junk_pending(now)
     for it in data.get("items", []):
         if it.get("status") == "pending":
             it["status"] = "kept"

@@ -15,7 +15,8 @@ LOCK = threading.RLock()
 def connect(data_dir, db=None):
     path = getattr(db, "path", None) or Path(data_dir) / "collector.db"
     con = sqlite3.connect(str(path), timeout=30)
-    con.execute("PRAGMA busy_timeout=30000")
+    from .db import configure_conn
+    configure_conn(con)
     con.row_factory = sqlite3.Row
     # DDL 单一来源：migrations.REVIEW_SCHEMA（与 db.SCHEMA 拼接的同一份）
     from .migrations import REVIEW_SCHEMA
@@ -135,8 +136,13 @@ def maintain(db, library_dir, data_dir, now=None):
     """Reconcile interrupted moves, then expire originals after seven days."""
     now = time.time() if now is None else now
     with LOCK, connect(data_dir, db) as con:
-        for row in con.execute("SELECT * FROM trash WHERE state IN ('moving','restoring','trashed')").fetchall():
+        for row in con.execute("SELECT * FROM trash WHERE state IN ('moving','restoring','trashed','expiring')").fetchall():
             original, target = paths(library_dir,data_dir,row['image_id'],row['file_path'])
+            if row['state'] == 'expiring' and not target.exists() and not original.is_file():
+                # expiring 中断恢复：文件已删（unlink 后崩溃），直接收敛为 expired，
+                # 保留 images 行与哈希防复采，不再永久卡在 trashed。
+                con.execute("UPDATE trash SET state='expired' WHERE image_id=?",(row['image_id'],))
+                continue
             if original.is_file() and not target.exists():
                 state, status = 'restored', row['previous_status']
             elif target.is_file() and not original.exists():
@@ -145,6 +151,10 @@ def maintain(db, library_dir, data_dir, now=None):
                 continue  # Never guess if files are missing or duplicated.
             con.execute('UPDATE images SET status=? WHERE id=?',(status,row['image_id']))
             if state == 'trashed' and now - row['created'] >= 7*86400:
+                # 意图先行：先置 expiring 并提交，再删文件；unlink 后中断由上面的
+                # expiring 分支在下次 maintain 收敛为 expired。
+                con.execute("UPDATE trash SET state='expiring' WHERE image_id=?",(row['image_id'],))
+                con.commit()
                 target.unlink()
                 thumb = Path(data_dir) / 'thumbs' / (row['file_path'] + '.webp')
                 thumb_root = (Path(data_dir) / 'thumbs').resolve()

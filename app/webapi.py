@@ -290,6 +290,15 @@ def _signed_media_url(url):
     return f'{url}?expires={expires}&sig={_media_signature(path, expires)}'
 
 
+def _media_sub(category, file_path):
+    """file_path 归一化为 /images、/thumbs 使用的相对路径：
+    含 / 时直接使用（库内已是 category/xxx.jpg 形式），否则按 category/文件名 拼接（各段 URL 编码）。"""
+    fp = str(file_path).replace("\\", "/")
+    if "/" in fp:
+        return fp
+    return f"{quote(str(category), safe='')}/{quote(fp, safe='')}"
+
+
 @web_app.middleware('http')
 async def protect_media(request: Request, call_next):
     path = request.url.path
@@ -321,34 +330,56 @@ async def protect_media(request: Request, call_next):
 @web_app.get("/api/health")
 async def api_health():
     return JSONResponse({"code": 200, "msg": "图库 API 服务正常"})
+
+
+_TAG_COUNTS_CACHE = {"ts": 0.0, "items": []}
+_TAG_COUNTS_TTL = 60.0
+
+
+def _hidden_gallery_tags():
+    """config.yaml gallery_tags.hide 隐藏标签集合（读取失败视为空）。"""
+    try:
+        import yaml
+        with open(os.getenv("TG_CONFIG", "/app/config.yaml"), encoding="utf-8") as _f:
+            cfg = yaml.safe_load(_f) or {}
+        return set(cfg.get("gallery_tags", {}).get("hide", []) or [])
+    except Exception:
+        return set()
+
+
+def _tag_counts():
+    """热门 AI 标签计数（60s TTL 缓存）：统计 images.tags 逗号拆分出现次数，
+    按数量降序，已过滤隐藏标签。同步阻塞函数，调用方需放线程池。"""
+    now = time.time()
+    if now - _TAG_COUNTS_CACHE["ts"] > _TAG_COUNTS_TTL:
+        conn = _db_conn()
+        counter = {}
+        try:
+            rows = conn.execute(
+                "SELECT tags FROM images WHERE status='active' AND tags!=''"
+            ).fetchall()
+            for (tags,) in rows:
+                for t in str(tags).split(","):
+                    t = t.strip()
+                    if t:
+                        counter[t] = counter.get(t, 0) + 1
+        finally:
+            conn.close()
+        items = [{"tag": k, "count": v} for k, v in counter.items()]
+        items.sort(key=lambda x: (x["count"], x["tag"]), reverse=True)
+        hidden = _hidden_gallery_tags()
+        if hidden:
+            items = [x for x in items if x["tag"] not in hidden]
+        _TAG_COUNTS_CACHE["ts"] = now
+        _TAG_COUNTS_CACHE["items"] = items
+    return _TAG_COUNTS_CACHE["items"]
+
+
 @web_app.get("/api/tags")
 async def api_tags(limit: int = Query(50, ge=1, le=200), key: str = Query(""), request: Request = None):
     """热门 AI 标签：统计 images.tags 逗号拆分后的出现次数，按数量降序。"""
     _check_auth(key, request)
-    conn = _db_conn()
-    counter = {}
-    try:
-        rows = conn.execute(
-            "SELECT tags FROM images WHERE status='active' AND tags!=''"
-        ).fetchall()
-        for (tags,) in rows:
-            for t in str(tags).split(","):
-                t = t.strip()
-                if t:
-                    counter[t] = counter.get(t, 0) + 1
-    finally:
-        conn.close()
-    items = [{"tag": k, "count": v} for k, v in counter.items()]
-    items.sort(key=lambda x: (x["count"], x["tag"]), reverse=True)
-    # 过滤 config.yaml gallery_tags.hide 中配置的隐藏标签（画廊菜单不显示）
-    try:
-        import yaml
-        cfg = yaml.safe_load(open(os.getenv("TG_CONFIG", "/app/config.yaml"), encoding="utf-8")) or {}
-        hidden = set(cfg.get("gallery_tags", {}).get("hide", []) or [])
-        if hidden:
-            items = [x for x in items if x["tag"] not in hidden]
-    except Exception:
-        pass
+    items = await asyncio.to_thread(_tag_counts)
     return JSONResponse({"code": 200, "data": items[:limit]})
 
 @web_app.get("/api/categories")
@@ -374,28 +405,7 @@ async def api_categories(api_key: str = Query(""), request: Request = None):
                 })
     except OSError:
         pass
-    conn = _db_conn()
-    counter = {}
-    try:
-        rows = conn.execute(
-            "SELECT tags FROM images WHERE status='active' AND tags!=''"
-        ).fetchall()
-        for (tags,) in rows:
-            for t in str(tags).split(","):
-                t = t.strip()
-                if t:
-                    counter[t] = counter.get(t, 0) + 1
-    finally:
-        conn.close()
-    items = [{"tag": k, "count": v} for k, v in counter.items()]
-    items.sort(key=lambda x: (x["count"], x["tag"]), reverse=True)
-    hidden = set()
-    try:
-        import yaml
-        cfg = yaml.safe_load(open(os.getenv("TG_CONFIG", "/app/config.yaml"), encoding="utf-8")) or {}
-        hidden = set(cfg.get("gallery_tags", {}).get("hide", []) or [])
-    except Exception:
-        pass
+    items = await asyncio.to_thread(_tag_counts)
     for it in items:
         if it["tag"] in hidden:
             continue
@@ -494,12 +504,17 @@ def _random_by_tag(tag: str, category: str = "", exclude_set=None, count: int = 
 _RATE_LIMIT_RATE = 120      # 每分钟最大请求数
 _RATE_LIMIT_WINDOW = 60
 _RATE_BUCKETS = {}          # ip -> [ts1, ts2, ...]
+_RATE_BUCKETS_MAX_KEYS = 10000  # 防止公网刷子撑爆内存：超过后整体重建
 
 
 def _rate_limit(ip, rate=_RATE_LIMIT_RATE, window=_RATE_LIMIT_WINDOW):
     """滑动窗口限流：超限返回 True。"""
     import time as _t
     now = _t.time()
+    if len(_RATE_BUCKETS) > _RATE_BUCKETS_MAX_KEYS:
+        # 键数超限（疑似被刷）：只保留仍有近期记录的键
+        _RATE_BUCKETS = {k: v for k, v in list(_RATE_BUCKETS.items())
+                         if v and now - v[-1] < window}
     bucket = [t for t in _RATE_BUCKETS.get(ip, []) if now - t < window]
     if len(bucket) >= rate:
         _RATE_BUCKETS[ip] = bucket
@@ -553,7 +568,7 @@ async def api_random(
             items.append({
                 "category": cat,
                 "filename": fn,
-                "url": _signed_media_url(f"{base_url}/images/{quote(cat, safe='')}/{quote(fn, safe='')}"),
+                "url": _signed_media_url(f"{base_url}/images/{_media_sub(cat, fn)}"),
             })
         if format == "json":
             if len(items) == 1:
@@ -598,7 +613,7 @@ async def api_random(
         items.append({
             "category": cat,
             "filename": fn,
-            "url": _signed_media_url(f"{base_url}/images/{quote(cat, safe='')}/{quote(fn, safe='')}"),
+            "url": _signed_media_url(f"{base_url}/images/{_media_sub(cat, fn)}"),
         })
 
     if format == "json":
@@ -629,7 +644,7 @@ async def api_wallpaper(request: Request = None):
         raise HTTPException(status_code=404, detail="图库中没有图片")
     cat, fn = random.choice(pool)
     base_url = str(request.base_url).rstrip("/") if request else ""
-    url = _signed_media_url(f"{base_url}/images/{quote(cat, safe='')}/{quote(fn, safe='')}")
+    url = _signed_media_url(f"{base_url}/images/{_media_sub(cat, fn)}")
     return RedirectResponse(url=url, status_code=302)
 
 # =========================================================
@@ -639,9 +654,11 @@ async def api_wallpaper(request: Request = None):
 def _db_conn():
     """打开只读数据库连接（WAL 模式支持并发读取）。"""
     import sqlite3
+    from .db import configure_conn
     db_path = os.path.join(os.getenv("TG_DATA_DIR", "/data"), "collector.db")
     conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=10)
     conn.row_factory = sqlite3.Row
+    configure_conn(conn, readonly=True)
     conn.execute("PRAGMA query_only=ON")
     return conn
 
@@ -649,10 +666,11 @@ def _db_conn():
 def _db_conn_rw():
     """打开可写数据库连接（收藏/标签等写操作使用）。"""
     import sqlite3
+    from .db import configure_conn
     db_path = os.path.join(os.getenv("TG_DATA_DIR", "/data"), "collector.db")
     conn = sqlite3.connect(db_path, timeout=15)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA busy_timeout=15000")
+    configure_conn(conn)
     return conn
 
 
@@ -751,13 +769,7 @@ async def api_gallery(
     pages = max(1, (total + page_size - 1) // page_size) if total else 0
     out_items = []
     for it in items:
-        cat = quote(str(it["category"]), safe="")
-        fp = str(it["file_path"]).replace("\\", "/")
-        # file_path 形如 category/xxx.jpg，直接用于 /images 路径
-        if "/" in fp:
-            sub = fp
-        else:
-            sub = f"{cat}/{quote(fp, safe='')}"
+        sub = _media_sub(it["category"], it["file_path"])
         url = _signed_media_url(f"{base_url}/images/{quote(sub, safe='/')}")
         out_items.append({
             "id": it["id"],
@@ -765,7 +777,7 @@ async def api_gallery(
             "category": it["category"],
             "channel": it["channel"],
             "channel_key": it["channel_key"],
-            "filename": fp.rsplit("/", 1)[-1],
+            "filename": str(it["file_path"]).replace("\\", "/").rsplit("/", 1)[-1],
             "message_date": it["message_date"],
             "created_at": it["created_at"],
             "width": it["width"],
@@ -878,12 +890,7 @@ async def api_gallery_groups(
     for g in groups:
         cover = ""
         if g["cover_file"]:
-            fp = g['cover_file'].replace('\\', '/')
-            if "/" in fp:
-                sub = fp
-            else:
-                cat = quote(str(g.get("key") or ""), safe="")
-                sub = f"{cat}/{quote(fp, safe='')}"
+            sub = _media_sub(g.get("key") or "", g["cover_file"])
             cover = _signed_media_url(f"{base_url}/thumbs/{quote(sub, safe='/')}.webp")
         out.append({
             "key": g["key"],

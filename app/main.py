@@ -103,7 +103,7 @@ def get_tag_rules():
             from .common import load_config
             _RULE_CACHE["rules"] = _tag_rules.load_rules(load_config())
         except Exception:
-            pass
+            log.warning("标签规则配置加载失败，沿用旧规则", exc_info=True)
         _RULE_CACHE["ts"] = now
     return _RULE_CACHE["rules"]
 
@@ -267,7 +267,7 @@ def _persist_background_jobs():
         temp.write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8")
         os.replace(temp, path)
     except Exception:
-        pass
+        log.warning("后台任务状态持久化失败（重启后任务面板可能丢失运行标记）", exc_info=True)
 
 
 BACKGROUND_JOBS = _load_background_jobs()
@@ -1000,7 +1000,7 @@ async def process_message(
                 try:
                     maybe_auto_scan_junk()
                 except Exception:
-                    pass
+                    log.warning("垃圾图增量扫描触发失败", exc_info=True)
             except Exception:
                 final_path.unlink(missing_ok=True)
                 raise
@@ -2003,22 +2003,19 @@ async def scan_junk_all(auto=False):
             full=not auto,
         )
 
-    try:
-        scanned, found = await _do()
-        if _junk.SCAN_STATE.get("error"):
-            raise RuntimeError(_junk.SCAN_STATE["error"])
-        if _junk.SCAN_STATE.get("cancelled"):
-            raise asyncio.CancelledError("垃圾图扫描已停止")
-        log.info("垃圾图扫描完成：扫描 %d 张，发现疑似 %d 张", scanned, found)
-        if found:
-            await safe_notify(
-                "notify",
-                f"垃圾图扫描完成：扫描 {scanned} 张，发现疑似 {found} 张"
-                "（聊天截屏 / 文字广告），可在管理台「垃圾图检测」页确认删除。",
-            )
-    except Exception:
-        log.exception("垃圾图扫描失败")
-        raise
+    # 异常直接上抛：统一由后台任务 runner 记日志并通知，避免同一错误多份输出
+    scanned, found = await _do()
+    if _junk.SCAN_STATE.get("error"):
+        raise RuntimeError(_junk.SCAN_STATE["error"])
+    if _junk.SCAN_STATE.get("cancelled"):
+        raise asyncio.CancelledError("垃圾图扫描已停止")
+    log.info("垃圾图扫描完成：扫描 %d 张，发现疑似 %d 张", scanned, found)
+    if found:
+        await safe_notify(
+            "notify",
+            f"垃圾图扫描完成：扫描 {scanned} 张，发现疑似 {found} 张"
+            "（聊天截屏 / 文字广告），可在管理台「垃圾图检测」页确认删除。",
+        )
 
 
 # 自动扫描防抖标志：避免每次入库都重复创建扫描任务
@@ -2456,7 +2453,7 @@ def _rebuild_orphan_index_sync():
                 phash_value = perceptual_hash(image)
             size = path.stat().st_size
             mtime = datetime.fromtimestamp(
-                path.stat().st_mtime
+                path.stat().st_mtime, timezone.utc
             ).strftime("%Y-%m-%d %H:%M:%S")
             DB.insert_orphan(
                 category=cat,

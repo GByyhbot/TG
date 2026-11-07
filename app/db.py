@@ -150,6 +150,19 @@ from .migrations import REVIEW_SCHEMA as _REVIEW_DDL  # noqa: E402
 SCHEMA = SCHEMA_TABLES + _REVIEW_DDL + SCHEMA_INDEXES
 
 
+def configure_conn(conn, readonly=False):
+    """每连接 PRAGMA 统一入口：忙等待 / 缓存 / WAL 与同步策略。
+
+    所有新建连接（主库、webapi 只读与可写、similar_review）都应经过这里，
+    避免 SCHEMA 里的 PRAGMA 只在主连接首次建库时生效一次的问题。
+    readonly 连接跳过需要写权限的 journal_mode / synchronous 设置。"""
+    if not readonly:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute("PRAGMA busy_timeout=30000")
+    conn.execute("PRAGMA cache_size=-1024")
+
+
 class Database:
 
     # =====================================================
@@ -175,9 +188,7 @@ class Database:
             timeout=30,
         )
         # WAL + busy_timeout：允许读写并发，避免采集写库与维护任务写库互相锁死
-        self.conn.execute("PRAGMA journal_mode=WAL")
-        self.conn.execute("PRAGMA busy_timeout=30000")
-        self.conn.execute("PRAGMA synchronous=NORMAL")
+        configure_conn(self.conn)
 
         self._lock = threading.RLock()
 
@@ -351,7 +362,7 @@ class Database:
         reason: str = "",
     ):
 
-        with self._lock:
+        with self._lock, self.conn:
             self.conn.execute(
                 """
                 INSERT INTO processed
@@ -379,8 +390,6 @@ class Database:
                     reason[:1000],
                 ),
             )
-
-            self.conn.commit()
 
 
     # =====================================================
@@ -710,6 +719,16 @@ class Database:
                 "UPDATE junk_review SET status=?, %s=? WHERE id=?" % column,
                 (status, at, int(image_id)),
             )
+
+    def keep_all_junk_pending(self, at=""):
+        """垃圾图「全部保留」归档：pending 一律置 kept，返回受影响行数。"""
+        self.ensure_junk_review()
+        with self._lock, self.conn:
+            cursor = self.conn.execute(
+                "UPDATE junk_review SET status='kept', kept_at=? WHERE status='pending'",
+                (at,),
+            )
+            return cursor.rowcount
 
     def junk_review_counts(self):
         """各状态计数（主库权威）。"""
@@ -1535,9 +1554,8 @@ class Database:
         return dict(row) if row else None
 
     def set_favorite(self, image_id, favorite):
-        with self._lock:
+        with self._lock, self.conn:
             cursor = self.conn.execute("UPDATE images SET favorite=? WHERE id=?", (1 if favorite else 0, int(image_id)))
-            self.conn.commit()
             return cursor.rowcount > 0
 
     @classmethod
@@ -1598,38 +1616,38 @@ class Database:
         return merged
 
     def reset_ai_classify(self, ai_labels=None):
-        """重置 AI 扫描状态；给出 AI 标签时保留人工及规则生成的其他标签。"""
+        """重置 AI 扫描状态；给出 AI 标签时保留人工及规则生成的其他标签。
+
+        全程单事务：protected 集合读取、队列清理、tags 重算在同一把锁内完成，
+        中途失败整体回滚，避免「队列已清、tags 未重置」的中间态。
+        """
         labels = {str(x).strip() for x in (ai_labels or []) if str(x).strip()}
-        protected = {}
-        for r in self.conn.execute("SELECT image_id, tag FROM image_tag_sources WHERE source IN ('manual','rule')"):
-            protected.setdefault(r[0], set()).add(r[1])
         with self._lock, self.conn:
+            protected = {}
+            for r in self.conn.execute("SELECT image_id, tag FROM image_tag_sources WHERE source IN ('manual','rule')"):
+                protected.setdefault(r[0], set()).add(r[1])
             self.conn.execute("DELETE FROM image_ai_results")
             self.conn.execute("DELETE FROM ai_queue_meta WHERE key='version'")
             self.conn.execute("DELETE FROM image_tag_sources WHERE source='ai'")
-        if not labels and not protected:
-            with self._lock:
+            if not labels and not protected:
                 cursor = self.conn.execute("UPDATE images SET ai_scanned=0, tags='' WHERE status='active'")
-                self.conn.commit()
                 return cursor.rowcount
-        rows = self.conn.execute("SELECT id, tags FROM images WHERE status='active'").fetchall()
-        updates = []
-        for row in rows:
-            kept = []
-            seen = set()
-            for tag in str(row["tags"] or "").split(","):
-                tag = tag.strip()
-                if tag and ((labels and tag not in labels) or tag in protected.get(row["id"], set())) and tag not in seen:
-                    kept.append(tag); seen.add(tag)
-            updates.append((",".join(kept), int(row["id"])))
-        with self._lock, self.conn:
+            rows = self.conn.execute("SELECT id, tags FROM images WHERE status='active'").fetchall()
+            updates = []
+            for row in rows:
+                kept = []
+                seen = set()
+                for tag in str(row["tags"] or "").split(","):
+                    tag = tag.strip()
+                    if tag and ((labels and tag not in labels) or tag in protected.get(row["id"], set())) and tag not in seen:
+                        kept.append(tag); seen.add(tag)
+                updates.append((",".join(kept), int(row["id"])))
             self.conn.executemany(
                 "UPDATE images SET ai_scanned=0, tags=? WHERE id=?",
                 updates,
             )
-        with self._lock, self.conn:
             self.conn.execute("DELETE FROM image_tag_sources WHERE source='legacy' AND NOT EXISTS (SELECT 1 FROM images i WHERE i.id=image_tag_sources.image_id AND instr(','||i.tags||',', ','||image_tag_sources.tag||',')>0)")
-        return len(updates)
+            return len(updates)
 
     def get_image(self, image_id):
         row = self.conn.execute(

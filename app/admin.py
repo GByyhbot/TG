@@ -353,7 +353,8 @@ def _read_public_api_key():
     避免把从未生效的默认秘钥当作可用凭据渲染出来。"""
     try:
         import yaml
-        cfg = yaml.safe_load(open(os.getenv("TG_CONFIG", "/app/config.yaml"), encoding="utf-8")) or {}
+        with open(os.getenv("TG_CONFIG", "/app/config.yaml"), encoding="utf-8") as _f:
+            cfg = yaml.safe_load(_f) or {}
         pub = cfg.get("public_api", {}) or {}
         return str(pub.get("api_key") or ""), bool(pub.get("enabled", False))
     except Exception:
@@ -2014,6 +2015,12 @@ class AdminServer:
     def _auth_blocked(self, address):
         cutoff = time.monotonic() - 300
         with self.auth_lock:
+            if len(self.auth_failures) > 10000:
+                # 键数超限（疑似被刷）：整体清理过期项，防内存无界增长
+                self.auth_failures = {
+                    addr: values for addr, values in self.auth_failures.items()
+                    if values and max(values) >= cutoff
+                }
             failures = [
                 value
                 for value in self.auth_failures.get(address, [])
@@ -2217,12 +2224,13 @@ class AdminServer:
             if isinstance(val, list):
                 val = val[0] if val else default
             return val or default
-        # 读取旧配置：字段缺失时保留旧值，防止空提交覆盖标签/关键词
+        # 读取旧配置（仅此一次）：字段缺失时保留旧值，防止空提交覆盖标签/关键词
         try:
             with self.config_path.open("r", encoding="utf-8") as file:
                 old_ai = (yaml.safe_load(file) or {}).get("ai_classify", {}) or {}
         except Exception:
             old_ai = {}
+        cur_model = old_ai.get("model", {}) or {}
         # 解析关键词规则：每行 "关键词:标签" 或 "关键词=标签"
         keywords = []
         for line in str(_v("keywords")).replace("\r\n", "\n").split("\n"):
@@ -2238,11 +2246,6 @@ class AdminServer:
             if kw and tag:
                 keywords.append({"keyword": kw, "tag": tag})
         # 本地 CLIP 模型：enabled / threshold / 标签 / 严格阈值由页面配置；路径保留既有预设
-        try:
-            with self.config_path.open("r", encoding="utf-8") as file:
-                cur_model = (yaml.safe_load(file) or {}).get("ai_classify", {}).get("model", {}) or {}
-        except Exception:
-            cur_model = {}
         try:
             model_max_tags = max(1, min(8, int(_v("model_max_tags") or 3)))
         except Exception:
