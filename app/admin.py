@@ -550,10 +550,10 @@ def render_navigation(active, csrf_token=""):
 
 
 # 静态资源版本号：改动 admin.css / admin.js 时同步递增，强制浏览器刷新缓存
-ADMIN_CSS_VERSION = "20261108a"
+ADMIN_CSS_VERSION = "20261109a"
 ADMIN_JS_VERSION = "20261106a"
 ADMIN_THEME_JS_VERSION = "20261106a"
-TOKENS_CSS_VERSION = "20261108a"
+TOKENS_CSS_VERSION = "20261109a"
 
 
 def _theme_bootstrap_script():
@@ -652,8 +652,12 @@ def render_stats_page(
     el.innerHTML=html;
   }
 
-  function trendChart(el, items){
+  function trendChart(el, items, opts){
+    opts=opts||{};
     if(!items||!items.length){ el.innerHTML='<p class="chart-empty">暂无数据</p>'; return; }
+    // API 返回按日期倒序（新→旧）：翻转为旧→新，保证横轴时间方向正确。
+    // 不做日历补零——图库活跃可能远离今天，补零会让趋势图整段空白。
+    items=items.slice().reverse();
     var max=Math.max.apply(null, items.map(function(x){return x.count;}))||1;
     var w=620, h=220, padL=34, padB=26, padT=14, padR=10;
     var iw=w-padL-padR, ih=h-padT-padB;
@@ -697,7 +701,7 @@ def render_stats_page(
         var total=d.categories.reduce(function(a,b){return a+b.count;},0);
         document.getElementById('stats-meta').textContent='共 '+total+' 张 · 分类 '+d.categories.length+' 个 · 频道 '+d.channels.length+' 个';
         barChart(document.getElementById('chart-categories'), d.categories.map(function(c){return {name:c.name,value:c.count,suffix:''};}));
-        trendChart(document.getElementById('chart-trend'), d.trend);
+        trendChart(document.getElementById('chart-trend'), d.trend, {days:days});
         barChart(document.getElementById('chart-channels'), d.channels.map(function(c){return {name:c.name,value:c.count,suffix:''};}));
         barChart(document.getElementById('chart-tags'), (d.tags||[]).slice(0,20).map(function(t){return {name:t.name,value:t.count,suffix:''};}));
         var noTag = (d.tags||[]).length===0;

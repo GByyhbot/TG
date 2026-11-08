@@ -10,10 +10,10 @@ LOGIN_HTML = """<!doctype html>
   }catch(_){}
 })();
 </script>
-<link rel="stylesheet" href="/tokens.css?v=20261108a">
+<link rel="stylesheet" href="/tokens.css?v=20261109a">
 <style>
 *{box-sizing:border-box}
-body{margin:0;min-height:100vh;color:var(--text);background:radial-gradient(circle at 12% 10%,rgba(91,74,40,0.3),transparent 34rem),radial-gradient(circle at 88% 90%,rgba(45,78,148,0.24),transparent 34rem),var(--bg);font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif}
+body{margin:0;min-height:100vh;color:var(--text);background:radial-gradient(ellipse 60% 42% at 15% 0%,rgba(129,140,248,.16),transparent 60%),radial-gradient(ellipse 50% 40% at 85% 92%,rgba(34,211,238,.1),transparent 60%),radial-gradient(ellipse 60% 50% at 50% 115%,rgba(192,132,252,.12),transparent 60%),var(--bg);font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif}
 [data-theme="light"] body{background:linear-gradient(135deg,rgba(212,160,23,.06),transparent 28rem),linear-gradient(225deg,rgba(10,143,91,.05),transparent 28rem),var(--bg)}
 button,input{font:inherit}
 .shell{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;width:min(480px,calc(100% - 32px));min-height:100svh;margin:0 auto;padding:48px 0;justify-content:center}
