@@ -1,14 +1,25 @@
 #!/bin/bash
 # Build/test isolated code; preserve the live project's config, compose and data.
+#
+# 两阶段模式（release.py 驱动）：
+#   --validate  备份旧镜像 → 构建候选 → 隔离测试 → 配置/模型校验 → DB 预检，
+#               并把 TS/CANDIDATE/OLD_IMAGE 写入 $STAGE/release-state.env
+#   --switch    读取状态文件 → 候选打 latest → 重建容器 → 健康+冒烟 → 源码同步 → 镜像保留
+#               （幂等：被 SSH 中断后可直接重跑，代价仅容器重建的几秒）
+# 无参数默认两阶段连跑（服务器手动执行场景）。
+# 连接中断典型表现为退出码 137（SIGKILL），重试 --switch 即可续跑。
 set -Eeuo pipefail
 cd "$(dirname "$0")"
 STAGE="$PWD"
 PROJECT_DIR="$PWD"
 ROLLBACK=""
+MODE=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --project-dir) PROJECT_DIR="$2"; shift 2;;
     --rollback) ROLLBACK="${2:-latest}"; shift "$#";;
+    --validate) MODE="validate"; shift;;
+    --switch) MODE="switch"; shift;;
     *) echo "Unknown argument: $1" >&2; exit 2;;
   esac
 done
@@ -16,6 +27,7 @@ PROJECT_DIR=$(cd "$PROJECT_DIR" && pwd)
 TS=$(date -u +%Y%m%dT%H%M%S)
 IMG="tg-tgcollector:latest"
 CANDIDATE="tg-tgcollector:release-$TS"
+STATE="$STAGE/release-state.env"
 WEB="${TG_RELEASE_WEB:-http://127.0.0.1:58231}"
 compose() { docker compose --project-directory "$PROJECT_DIR" -f "$PROJECT_DIR/docker-compose.yml" "$@"; }
 healthy() {
@@ -30,7 +42,76 @@ smoke() {
     curl --fail --silent --output /dev/null --max-time 5 "$WEB$path" || return 1
   done
 }
-compose config -q
+
+validate_phase() {
+  compose config -q
+  # Back up the RUNNING image before building, not the latest tag after building.
+  OLD_IMAGE=$(docker inspect -f '{{.Image}}' tgcollector)
+  MEMORY=$(compose config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["tgcollector"].get("mem_limit") or 536870912)')
+  # 验证容器内存放宽到 768m：隔离测试与 model_check 的 Python 进程 RSS ~500-520MB，
+  # 贴着 512M 限额会被 cgroup OOM 杀掉（docker run 退出 137，曾连续三次让发布中断）。
+  # 运行时的 512M 约束仍由 Compose 强制，此处放宽只影响验证环境。
+  VALIDATE_MEM=805306368
+  docker tag "$OLD_IMAGE" "tg-tgcollector:prev-$TS"
+  docker build --label "tg.release=$TS" -t "$CANDIDATE" "$STAGE"
+  # Candidate environment, no live credentials, data or Telegram sessions.
+  docker run --rm --network none --read-only --memory "$VALIDATE_MEM" --memory-swap "$VALIDATE_MEM" --cpus 2 --tmpfs /tmp:size=64m \
+    -e TG_DATA_DIR=/tmp/tg-test -e TG_CONFIG=/tmp/no-config.yaml \
+    -v "$STAGE/tests:/app/tests:ro" -v "$STAGE/release.py:/app/release.py:ro" -v "$STAGE/release.sh:/app/release.sh:ro" "$CANDIDATE" python -m unittest discover -s tests -q
+  # Validate the real config read-only with the new image before changing the service.
+  docker run --rm --network none --read-only --tmpfs /tmp \
+    -v "$PROJECT_DIR/config.yaml:/tmp/config.yaml:ro" "$CANDIDATE" \
+    python -c 'import yaml; c=yaml.safe_load(open("/tmp/config.yaml")); assert isinstance(c,dict) and c'
+  # Real models, read-only config/model mounts, no sessions or application database.
+  docker run --rm --network none --read-only --memory "$VALIDATE_MEM" --memory-swap "$VALIDATE_MEM" --cpus 2 --tmpfs /tmp:size=64m \
+    -v "$PROJECT_DIR/config.yaml:/tmp/config.yaml:ro" -v "$PROJECT_DIR/data/model:/data/model:ro" \
+    "$CANDIDATE" python -m app.model_check
+  # Online backups are durable; migrations execute only on disposable copies.
+  mkdir -p "$STAGE/database-backup"
+  docker run --rm --network none --read-only --tmpfs /tmp \
+    -v "$PROJECT_DIR/data:/snapshot:ro" -v "$STAGE/database-backup:/backup:rw" \
+    "$CANDIDATE" python -m app.preflight
+  # Keep the validated online snapshot with the normal rotating DB backups.
+  mkdir -p "$PROJECT_DIR/data/db-backups"
+  cp "$STAGE/database-backup/collector.db" "$PROJECT_DIR/data/db-backups/collector-release-$TS.db"
+  # 交接状态：切换阶段（可能由一次新的 SSH 会话执行）从这里读取。
+  printf 'TS=%s\nCANDIDATE=%s\nOLD_IMAGE=%s\n' "$TS" "$CANDIDATE" "$OLD_IMAGE" > "$STATE"
+}
+
+switch_phase() {
+  [ -f "$STATE" ] || { echo "No release-state.env in $STAGE; run --validate first" >&2; exit 1; }
+  # shellcheck disable=SC1090
+  . "$STATE"
+  SWITCHED=0
+  recover() {
+    code=$?
+    trap - ERR
+    if [ "$SWITCHED" = 1 ]; then
+      echo 'Release failed; restoring the previously running image' >&2
+      docker tag "$OLD_IMAGE" "$IMG"
+      compose up -d --no-build --force-recreate tgcollector
+      healthy && smoke || echo 'Rollback health check failed' >&2
+    fi
+    exit "$code"
+  }
+  trap recover ERR
+  SWITCHED=1
+  docker tag "$CANDIDATE" "$IMG"
+  compose up -d --no-build --force-recreate tgcollector
+  healthy
+  smoke
+  [ "$(docker inspect -f '{{.Image}}' tgcollector)" = "$(docker image inspect -f '{{.Id}}' "$CANDIDATE")" ]
+  # Keep the source checkout consistent with the image after successful validation.
+  if [ "$STAGE" != "$PROJECT_DIR" ]; then
+    cp -a "$STAGE/app/." "$PROJECT_DIR/app/"
+    cp "$STAGE/Dockerfile" "$STAGE/requirements.txt" "$PROJECT_DIR/"
+  fi
+  printf '%s\n' "$CANDIDATE" > "$STAGE/deployed-image.txt"
+  trap - ERR
+  echo "Release complete: $CANDIDATE; rollback: tg-tgcollector:prev-$TS"
+  python3 "$STAGE/app/release_images.py" --apply || echo 'Image retention failed; inspect old tags manually' >&2
+}
+
 if [ -n "$ROLLBACK" ]; then
   if [ "$ROLLBACK" = latest ]; then
     ROLLBACK=$(docker images tg-tgcollector --format '{{.Tag}}' | sort | awk '/^prev-/{last=$0} END{print last}')
@@ -43,60 +124,17 @@ if [ -n "$ROLLBACK" ]; then
   healthy && smoke
   exit $?
 fi
-# Back up the RUNNING image before building, not the latest tag after building.
-OLD_IMAGE=$(docker inspect -f '{{.Image}}' tgcollector)
-MEMORY=$(compose config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["tgcollector"].get("mem_limit") or 536870912)')
-docker tag "$OLD_IMAGE" "tg-tgcollector:prev-$TS"
-docker build --label "tg.release=$TS" -t "$CANDIDATE" "$STAGE"
-# Candidate environment, no live credentials, data or Telegram sessions.
-docker run --rm --network none --read-only --memory "$MEMORY" --memory-swap "$MEMORY" --cpus 2 --tmpfs /tmp:size=64m \
-  -e TG_DATA_DIR=/tmp/tg-test -e TG_CONFIG=/tmp/no-config.yaml \
-  -v "$STAGE/tests:/app/tests:ro" -v "$STAGE/release.py:/app/release.py:ro" -v "$STAGE/release.sh:/app/release.sh:ro" "$CANDIDATE" python -m unittest discover -s tests -q
-# Validate the real config read-only with the new image before changing the service.
-docker run --rm --network none --read-only --tmpfs /tmp \
-  -v "$PROJECT_DIR/config.yaml:/tmp/config.yaml:ro" "$CANDIDATE" \
-  python -c 'import yaml; c=yaml.safe_load(open("/tmp/config.yaml")); assert isinstance(c,dict) and c'
-# Real models, read-only config/model mounts, no sessions or application database.
-docker run --rm --network none --read-only --memory "$MEMORY" --memory-swap "$MEMORY" --cpus 2 --tmpfs /tmp:size=64m \
-  -v "$PROJECT_DIR/config.yaml:/tmp/config.yaml:ro" -v "$PROJECT_DIR/data/model:/data/model:ro" \
-  "$CANDIDATE" python -m app.model_check
-# Online backups are durable; migrations execute only on disposable copies.
-mkdir -p "$STAGE/database-backup"
-docker run --rm --network none --read-only --tmpfs /tmp \
-  -v "$PROJECT_DIR/data:/snapshot:ro" -v "$STAGE/database-backup:/backup:rw" \
-  "$CANDIDATE" python -m app.preflight
-# Keep the validated online snapshot with the normal rotating DB backups.
-mkdir -p "$PROJECT_DIR/data/db-backups"
-cp "$STAGE/database-backup/collector.db" "$PROJECT_DIR/data/db-backups/collector-release-$TS.db"
-SWITCHED=0
-recover() {
-  code=$?
-  trap - ERR
-  if [ "$SWITCHED" = 1 ]; then
-    echo 'Release failed; restoring the previously running image' >&2
-    docker tag "$OLD_IMAGE" "$IMG"
-    compose up -d --no-build --force-recreate tgcollector
-    healthy && smoke || echo 'Rollback health check failed' >&2
-  fi
-  exit "$code"
-}
-trap recover ERR
-SWITCHED=1
-docker tag "$CANDIDATE" "$IMG"
-compose up -d --no-build --force-recreate tgcollector
-healthy
-smoke
-[ "$(docker inspect -f '{{.Image}}' tgcollector)" = "$(docker image inspect -f '{{.Id}}' "$CANDIDATE")" ]
-# Keep the source checkout consistent with the image after successful validation.
-if [ "$STAGE" != "$PROJECT_DIR" ]; then
-  cp -a "$STAGE/app/." "$PROJECT_DIR/app/"
-  cp "$STAGE/Dockerfile" "$STAGE/requirements.txt" "$PROJECT_DIR/"
-fi
-printf '%s\n' "$CANDIDATE" > "$STAGE/deployed-image.txt"
-trap - ERR
-echo "Release complete: $CANDIDATE; rollback: tg-tgcollector:prev-$TS"
-python3 "$STAGE/app/release_images.py" --apply || echo 'Image retention failed; inspect old tags manually' >&2
-if [ "$STAGE" != "$PROJECT_DIR" ]; then
-  cd "$PROJECT_DIR"
-  rm -rf -- "$STAGE"
-fi
+
+case "$MODE" in
+  validate) validate_phase;;
+  switch) switch_phase;;
+  "")
+    validate_phase
+    switch_phase
+    if [ "$STAGE" != "$PROJECT_DIR" ]; then
+      cd "$PROJECT_DIR"
+      rm -rf -- "$STAGE"
+    fi
+    ;;
+  *) echo "Unknown mode: $MODE" >&2; exit 2;;
+esac

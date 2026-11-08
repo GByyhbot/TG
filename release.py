@@ -57,6 +57,8 @@ def main():
     # First connection uses Paramiko's warning policy; known-host mismatches still fail.
     client.set_missing_host_key_policy(paramiko.WarningPolicy())
     client.connect(args.host, username=args.user, password=password, timeout=20)
+    # 长构建期间的 SSH 保活：防止 NAT/防火墙静默断连导致远端进程被杀（表现为退出码 137）
+    client.get_transport().setkeepalive(15)
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
     stage = args.remote.rstrip('/') + '/releases/' + stamp
     try:
@@ -78,16 +80,50 @@ def main():
         with sftp.open(stage + '/app/build_info.json', 'w') as stream:
             stream.write(json.dumps(dict(manifest(files), release=stamp), ensure_ascii=False))
         sftp.close()
-        cmd = ['bash', stage + '/release.sh', '--project-dir', args.remote]
+
+        def run_remote(cmd):
+            """执行远端命令并流式回显；返回退出码。"""
+            stdin, stdout, stderr = client.exec_command('sudo -S -p "" ' + shlex.join(cmd), timeout=1800)
+            stdin.write(password + '\n'); stdin.flush()
+            for line in stdout:
+                print(line, end='', flush=True)
+            error = stderr.read().decode('utf-8', 'replace')
+            if error: print(error[-2000:])
+            return stdout.channel.recv_exit_status()
+
         if args.rollback:
-            cmd += ['--rollback', args.rollback]
-        stdin, stdout, stderr = client.exec_command('sudo -S -p "" ' + shlex.join(cmd), timeout=1800)
-        stdin.write(password + '\n'); stdin.flush()
-        for line in stdout:
-            print(line, end='')
-        error = stderr.read().decode('utf-8', 'replace')
-        if error: print(error[-2000:])
-        return stdout.channel.recv_exit_status()
+            cmd = ['bash', stage + '/release.sh', '--project-dir', args.remote, '--rollback', args.rollback]
+            return run_remote(cmd)
+
+        # 两阶段执行：构建验证与切换分离。切换阶段幂等，
+        # 连接中断（典型为退出码 137）后重跑只是再打一次 tag + 重建容器，代价几秒。
+        validate_cmd = ['bash', stage + '/release.sh', '--project-dir', args.remote, '--validate']
+        code = run_remote(validate_cmd)
+        if code != 0:
+            print(f'\nvalidate phase failed (exit {code}); retrying once (build layers are cached)')
+            code = run_remote(validate_cmd)
+        if code != 0:
+            print(f'\nvalidate phase failed twice (exit {code}); stage kept at {stage} for inspection')
+            return code
+
+        switch_cmd = ['bash', stage + '/release.sh', '--project-dir', args.remote, '--switch']
+        attempts = 3
+        for attempt in range(1, attempts + 1):
+            code = run_remote(switch_cmd)
+            if code == 0:
+                break
+            print(f'\nswitch phase failed (exit {code}); attempt {attempt}/{attempts} — retrying (idempotent)')
+        else:
+            print(f'\nswitch phase failed {attempts} times (exit {code}); stage kept at {stage}.')
+            print('Manual recovery: docker tag tg-tgcollector:release-<TS> tg-tgcollector:latest, '
+                  'then docker compose up -d --no-build --force-recreate tgcollector')
+            return code
+
+        # 成功后才清理 stage（release.sh 自身就在 stage 里，不能提前删）。
+        cleanup = run_remote(['bash', '-c', 'rm -rf -- ' + shlex.quote(stage)])
+        if cleanup != 0:
+            print(f'warning: stage cleanup failed (exit {cleanup}); remove {stage} manually')
+        return 0
     finally:
         client.close()
 
