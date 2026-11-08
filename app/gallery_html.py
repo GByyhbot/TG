@@ -285,7 +285,7 @@ button:disabled{cursor:not-allowed;opacity:.5}
 </div>
 <div class="gallery-tools">
 <search class="gallery-search" aria-label="搜索图库">
-<input id="gallerySearch" type="search" placeholder="搜索文件名、频道或日期" autocomplete="off">
+<input id="gallerySearch" type="search" placeholder="搜索文件名 / 频道" autocomplete="off">
 <button id="gallerySearchButton" type="button">搜索</button>
 </search>
 <button id="gallerySearchClear" class="gallery-search-clear" type="button" hidden>清除</button>
