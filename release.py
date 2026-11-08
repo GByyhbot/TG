@@ -58,7 +58,7 @@ def main():
     client.set_missing_host_key_policy(paramiko.WarningPolicy())
     client.connect(args.host, username=args.user, password=password, timeout=20)
     # 长构建期间的 SSH 保活：防止 NAT/防火墙静默断连导致远端进程被杀（表现为退出码 137）
-    client.get_transport().setkeepalive(15)
+    client.get_transport().set_keepalive(15)
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
     stage = args.remote.rstrip('/') + '/releases/' + stamp
     try:
