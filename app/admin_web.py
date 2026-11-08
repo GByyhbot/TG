@@ -100,29 +100,31 @@ LOGIN_HTML = """<!doctype html>
 <style>
 /* 令牌由 /tokens.css 提供 */
 *{box-sizing:border-box}
-body{margin:0;min-height:100vh;color:var(--text);background:radial-gradient(circle at 12% 10%,rgba(91,74,40,0.32),transparent 34rem),radial-gradient(circle at 88% 90%,rgba(45,78,148,0.24),transparent 34rem),var(--bg);font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif;display:flex;align-items:center;justify-content:center;padding:24px}
-.login-card{width:min(400px,100%);padding:40px 36px 32px;border:1px solid var(--line);border-radius:var(--radius);background:var(--panel);box-shadow:0 24px 80px rgba(0,0,0,0.3);backdrop-filter:blur(18px)}
+body{margin:0;min-height:100vh;color:var(--text);background:radial-gradient(circle at 15% 8%,rgba(232,182,76,.07),transparent 32rem),radial-gradient(circle at 85% 92%,rgba(90,110,160,.08),transparent 32rem),var(--bg);font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif;display:flex;align-items:center;justify-content:center;padding:24px}
+.login-card{position:relative;width:min(400px,100%);padding:40px 36px 32px;border:1px solid var(--line);border-radius:var(--radius-card);background:var(--surface);box-shadow:var(--shadow-float)}
 .brand{display:flex;align-items:center;gap:14px;margin-bottom:26px}
-.brand-mark{width:46px;height:46px;flex:none;display:grid;place-items:center;border-radius:14px;background:linear-gradient(145deg,var(--accent-strong),#ce952b);color:#17130a;font-weight:800;font-size:1.15rem}
+.brand-mark{width:46px;height:46px;flex:none;display:grid;place-items:center;border-radius:14px;background:var(--btn-primary-bg);color:var(--btn-primary-text);font-weight:800;font-size:1.15rem}
 .brand h1{margin:0;font-size:1.35rem;font-weight:700;letter-spacing:-.01em}
 .brand p{margin:2px 0 0;color:var(--muted);font-size:.82rem}
 .field{margin-bottom:16px}
 .field label{display:block;font-size:.82rem;color:var(--muted);margin-bottom:7px}
-.field input{width:100%;padding:12px 14px;font-size:.95rem;color:var(--text);background:rgba(255,255,255,.05);border:1px solid var(--line);border-radius:12px;outline:none;transition:border-color .15s}
-.field input:focus{border-color:var(--accent)}
-[data-theme="light"] body{background:linear-gradient(135deg,rgba(212,160,23,.06),transparent 28rem),linear-gradient(225deg,rgba(10,143,91,.05),transparent 28rem),var(--bg)}
-[data-theme="light"] .login-card{box-shadow:0 24px 80px rgba(24,35,66,.12)}
-[data-theme="light"] .field input{background:rgba(255,255,255,.65)}
-.btn{width:100%;padding:12px;font-size:.98rem;font-weight:600;color:#17130a;background:linear-gradient(145deg,var(--accent-strong),#e6b13f);border:0;border-radius:12px;cursor:pointer;transition:filter .15s,transform .15s}
+.field input{width:100%;padding:12px 14px;font-size:.95rem;color:var(--text);background:var(--soft);border:1px solid var(--line);border-radius:var(--radius-ctrl);outline:none;transition:border-color .2s,box-shadow .2s}
+.field input:focus{border-color:color-mix(in srgb,var(--accent) 60%,transparent);box-shadow:0 0 0 3px var(--primary-soft)}
+[data-theme="light"] body{background:radial-gradient(circle at 15% 8%,rgba(184,134,11,.05),transparent 30rem),radial-gradient(circle at 85% 92%,rgba(10,143,91,.04),transparent 30rem),var(--bg)}
+.btn{width:100%;padding:12px;font-size:.98rem;font-weight:700;color:var(--btn-primary-text);background:var(--btn-primary-bg);border:0;border-radius:var(--radius-ctrl);cursor:pointer;transition:filter .2s,transform .15s}
 .btn:hover{filter:brightness(1.06);transform:translateY(-1px)}
-.error{margin:14px 0 0;padding:10px 12px;font-size:.82rem;color:var(--danger);background:rgba(255,133,133,.1);border:1px solid rgba(255,133,133,.25);border-radius:10px;display:none}
+.btn:active{transform:none}
+.error{margin:14px 0 0;padding:10px 12px;font-size:.82rem;color:var(--danger);background:var(--danger-soft);border:1px solid color-mix(in srgb,var(--danger) 30%,transparent);border-radius:var(--radius-ctrl);display:none}
 .error.show{display:block}
+.theme-toggle{position:absolute;top:16px;right:16px;width:36px;height:36px;display:grid;place-items:center;color:var(--muted);border:1px solid var(--line);border-radius:var(--radius-ctrl);background:transparent;cursor:pointer;font-size:1rem;transition:background .2s,color .2s}
+.theme-toggle:hover{background:var(--soft);color:var(--text)}
 .foot{margin-top:22px;text-align:center;font-size:.8rem;color:var(--muted)}
 .foot a{color:var(--accent);text-decoration:none}
 </style>
 </head>
 <body>
 <div class="login-card">
+  <button type="button" class="theme-toggle" id="theme-toggle" aria-label="切换深浅主题"><span aria-hidden="true">🌙</span></button>
   <div class="brand"><div class="brand-mark">TG</div><div><h1>TG 图库控制台</h1><p>采集状态、分类规则与维护操作集中管理</p></div></div>
   <form method="post" action="/admin/login" autocomplete="on">
     <div class="field"><label for="username">用户名</label><input id="username" name="username" type="text" autocomplete="username" required autofocus></div>
@@ -136,6 +138,15 @@ body{margin:0;min-height:100vh;color:var(--text);background:radial-gradient(circ
 (function(){
   var e=document.getElementById('error');
   if(e && e.textContent.trim() && e.textContent.trim()!=='__ERROR__'){e.classList.add('show');}
+  var t=document.getElementById('theme-toggle');
+  function syncIcon(){var dark=document.documentElement.dataset.theme==='dark';t.textContent=dark?'☀':'🌙';}
+  t.addEventListener('click',function(){
+    var next=document.documentElement.dataset.theme==='dark'?'light':'dark';
+    document.documentElement.dataset.theme=next;
+    try{localStorage.setItem('tg-theme',next);}catch(_){}
+    syncIcon();
+  });
+  syncIcon();
 })();
 </script>
 </body>
