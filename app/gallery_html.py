@@ -507,7 +507,15 @@ function layoutMasonry(){
     c.style.gridRowEnd='span '+Math.max(2,Math.ceil(h)+MASONRY_GAP);
   });
 }
-function queueMasonryLayout(){if(masonryRaf)return;masonryRaf=requestAnimationFrame(function(){masonryRaf=0;layoutMasonry();});}
+function queueMasonryLayout(){
+  // 渲染帧内同步执行首排；rAF 仅作尺寸稳定的精修。
+  // 标签页被遮挡时 Chromium 会暂停 rAF，故再用 setTimeout 兜底（不受暂停影响），
+  // 避免批量操作后 span 缺失、卡片塌陷。
+  layoutMasonry();
+  if(masonryRaf)return;
+  masonryRaf=requestAnimationFrame(function(){masonryRaf=0;try{layoutMasonry();}catch(_){}});
+  setTimeout(function(){try{layoutMasonry();}catch(_){}},200);
+}
 window.addEventListener('resize',queueMasonryLayout);
 function correctRatio(card,img,item){
   // DB 宽高缺失时用加载后的真实尺寸校正一次
