@@ -1,59 +1,59 @@
 /* ============================================================
-   全站设计令牌 · 精致暗金（唯一权威）
+   全站设计令牌 · 靛夜（渐变玻璃）· 唯一权威
    ------------------------------------------------------------
-   深色为默认，浅色经 [data-theme="light"] 覆盖。
-   同义双名并存：admin 系（--primary、--surface、--soft、--faint、
-   --hero、--card-color、--border-color、--text-secondary、
-   --btn-primary-bg/--btn-primary-text、--fill-track、--img-bg、
-   --shadow、--shadow-soft、--ctrl-radius）
-   与前台系（--accent、--panel、--bg、--radius），指向同一新值。
-   页面私有变量（如 --accent2、--err、--panel-solid）在各自页面定义。
+   深色为默认（靖夜），浅色经 [data-theme="light"] 覆盖（玻璃白）。
+   主强调 = 三色渐变 --grad（靛蓝→紫→青）。
+   admin 系（--primary/--surface/--soft/--hero/--card-color/--border-color/
+   --text-secondary/--btn-primary-bg/--btn-primary-text/--fill-track/--img-bg/
+   --shadow/--shadow-soft/--ctrl-radius）与前台系（--accent/--panel/--bg/
+   --radius）双名同值。
+   页面私有变量（--accent2/--err/--panel-solid）在各自页面定义。
    ============================================================ */
 
 :root {
   color-scheme: dark;
   font-family: Inter, "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
 
-  /* 背景三层 */
-  --bg: #0a0b0f;
-  --surface: #14161d;
-  --soft: #1b1e27;
-  --panel: rgba(20, 22, 29, .82);
-  --hero: #0d0f15;
+  /* 背景：深靛夜 + 径向氛围光（光晕由 body/页面自行叠加） */
+  --bg: #0e1024;
+  --bg2: #171a35;
+  --surface: rgba(255, 255, 255, .045);
+  --soft: rgba(255, 255, 255, .07);
+  --panel: rgba(255, 255, 255, .05);
+  --hero: rgba(14, 16, 36, .72);
 
-  /* 描边与填充 */
-  --line: rgba(255, 255, 255, .07);
+  --line: rgba(255, 255, 255, .09);
   --fill-track: rgba(255, 255, 255, .08);
-  --img-bg: #101318;
+  --img-bg: rgba(255, 255, 255, .04);
 
-  /* 文字 */
-  --text: #f2f3f5;
-  --muted: #9aa0ae;
-  --faint: #5c6270;
-  --text-secondary: #9aa0ae;
-  --border-color: rgba(255, 255, 255, .07);
-  --card-color: #14161d;
+  --text: #f1f2f8;
+  --muted: #9aa0c3;
+  --faint: #646a94;
+  --text-secondary: #9aa0c3;
+  --border-color: rgba(255, 255, 255, .09);
+  --card-color: rgba(255, 255, 255, .045);
 
-  /* 金色强调（仅激活态/收藏/主按钮） */
-  --primary: #e8b64c;
-  --primary-dark: #c99a32;
-  --primary-soft: rgba(232, 182, 76, .12);
-  --accent: #e8b64c;
-  --accent-strong: #ffd978;
-  --btn-primary-bg: linear-gradient(135deg, #ffd978, #e3a92c);
-  --btn-primary-text: #17130a;
+  /* 渐变主强调（靛蓝→紫→青） */
+  --grad: linear-gradient(120deg, #818cf8, #c084fc 55%, #22d3ee);
+  --primary: #818cf8;
+  --primary-dark: #6366f1;
+  --primary-soft: rgba(129, 140, 248, .14);
+  --accent: #818cf8;
+  --accent-strong: #a5b4fc;
+  --btn-primary-bg: linear-gradient(120deg, #818cf8, #c084fc 55%, #22d3ee);
+  --btn-primary-text: #0e1024;
 
   /* 状态色 */
-  --danger: #ff8585;
-  --danger-soft: rgba(255, 133, 133, .12);
-  --success: #85ddb0;
-  --success-soft: rgba(133, 221, 176, .12);
-  --warning: #ffc66d;
-  --warning-soft: rgba(255, 198, 109, .12);
+  --danger: #fb7185;
+  --danger-soft: rgba(251, 113, 133, .13);
+  --success: #34d399;
+  --success-soft: rgba(52, 211, 153, .13);
+  --warning: #fbbf24;
+  --warning-soft: rgba(251, 191, 36, .13);
 
-  /* 阴影两级 */
-  --shadow-card: 0 2px 10px rgba(0, 0, 0, .28);
-  --shadow-float: 0 16px 40px rgba(0, 0, 0, .4);
+  /* 阴影：带主色光晕 */
+  --shadow-card: 0 4px 18px rgba(5, 6, 20, .35);
+  --shadow-float: 0 16px 48px rgba(5, 6, 20, .5), 0 4px 18px rgba(129, 140, 248, .12);
   --shadow: var(--shadow-float);
   --shadow-soft: var(--shadow-card);
 
@@ -64,66 +64,66 @@
   --radius: 16px;
   --ctrl-radius: 10px;
 
-  /* 图表分类色板（数据可视化，与金色品牌协调） */
-  --chart-1: #e8b64c;
-  --chart-2: #5eead4;
-  --chart-3: #8ab4ff;
-  --chart-4: #f2a2c5;
-  --chart-5: #b39df2;
-  --chart-6: #a3d977;
+  /* 图表分类色板（靛夜协调色） */
+  --chart-1: #818cf8;
+  --chart-2: #22d3ee;
+  --chart-3: #f472b6;
+  --chart-4: #fbbf24;
+  --chart-5: #34d399;
+  --chart-6: #c084fc;
 }
 
 [data-theme="light"] {
   color-scheme: light;
 
-  --bg: #f7f6f3;
-  --surface: #ffffff;
-  --soft: #f3f1ec;
-  --panel: rgba(255, 255, 255, .88);
-  --hero: #f1efe9;
+  --bg: #eef0fa;
+  --bg2: #f8f7fe;
+  --surface: rgba(255, 255, 255, .82);
+  --soft: rgba(255, 255, 255, .95);
+  --panel: rgba(255, 255, 255, .75);
+  --hero: rgba(238, 240, 250, .8);
 
-  --line: rgba(0, 0, 0, .08);
-  --fill-track: rgba(0, 0, 0, .06);
-  --img-bg: #eceae4;
+  --line: rgba(23, 23, 60, .1);
+  --fill-track: rgba(23, 23, 60, .07);
+  --img-bg: #e6e8f5;
 
-  --text: #1c1b18;
-  --muted: #6d6f76;
-  --faint: #98a0ab;
-  --text-secondary: #6d6f76;
-  --border-color: rgba(0, 0, 0, .08);
-  --card-color: #ffffff;
+  --text: #1c1e3a;
+  --muted: #5d6284;
+  --faint: #8b90b4;
+  --text-secondary: #5d6284;
+  --border-color: rgba(23, 23, 60, .1);
+  --card-color: rgba(255, 255, 255, .82);
 
-  --primary: #b8860b;
-  --primary-dark: #9a7008;
-  --primary-soft: rgba(184, 134, 11, .12);
-  --accent: #b8860b;
-  --accent-strong: #9a7008;
-  --btn-primary-bg: linear-gradient(135deg, #e8c96a, #c99a32);
-  --btn-primary-text: #17130a;
+  --primary: #6366f1;
+  --primary-dark: #4f46e5;
+  --primary-soft: rgba(99, 102, 241, .12);
+  --accent: #6366f1;
+  --accent-strong: #4f46e5;
+  --btn-primary-text: #ffffff;
 
-  --danger: #d33f49;
-  --danger-soft: #fff0f1;
-  --success: #0a8f5b;
-  --success-soft: #e8f8f0;
-  --warning: #9a5b00;
-  --warning-soft: #fff5df;
+  --danger: #e11d48;
+  --danger-soft: #ffe9ee;
+  --success: #059669;
+  --success-soft: #e6faf2;
+  --warning: #b45309;
+  --warning-soft: #fef3d9;
 
-  --shadow-card: 0 2px 10px rgba(24, 35, 66, .06);
-  --shadow-float: 0 14px 36px rgba(24, 35, 66, .1);
+  --shadow-card: 0 4px 16px rgba(35, 38, 90, .07);
+  --shadow-float: 0 16px 40px rgba(35, 38, 90, .12), 0 4px 18px rgba(99, 102, 241, .08);
 
-  --chart-1: #b8860b;
-  --chart-2: #0d9488;
-  --chart-3: #4a7ddb;
-  --chart-4: #d56ba0;
-  --chart-5: #8b6ce7;
-  --chart-6: #5f9e3d;
+  --chart-1: #6366f1;
+  --chart-2: #0891b2;
+  --chart-3: #db2777;
+  --chart-4: #d97706;
+  --chart-5: #059669;
+  --chart-6: #9333ea;
 }
 
 /* ---------- 共享原语 ---------- */
 
 :focus-visible { outline: 3px solid color-mix(in srgb, var(--primary) 45%, transparent); outline-offset: 2px; }
 
-::selection { background: color-mix(in srgb, var(--primary) 30%, transparent); }
+::selection { background: color-mix(in srgb, var(--primary) 32%, transparent); }
 
 * { scrollbar-width: thin; scrollbar-color: var(--fill-track) transparent; }
 *::-webkit-scrollbar { width: 8px; height: 8px; }
@@ -140,4 +140,12 @@
   clip: rect(0, 0, 0, 0) !important;
   white-space: nowrap !important;
   border: 0 !important;
+}
+
+/* 渐变文字工具（页面标题点缀用） */
+.grad-text {
+  background: var(--grad);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
 }
