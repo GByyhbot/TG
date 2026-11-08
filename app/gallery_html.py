@@ -37,7 +37,7 @@ body.sel-mode .shell{padding-bottom:156px}
 @media(max-width:640px){body.sel-mode .shell{padding-bottom:216px}}
 header{position:sticky;top:10px;z-index:60;display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:14px;padding:10px 16px;border:1px solid var(--line);border-radius:var(--radius-card);background:var(--hero);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);box-shadow:var(--shadow-card)}
 .brand{display:flex;align-items:center;gap:12px}
-.mark{display:grid;place-items:center;width:36px;height:36px;border-radius:var(--radius-ctrl);color:#17130a;background:linear-gradient(145deg,var(--accent-strong),var(--primary-dark));box-shadow:0 8px 22px color-mix(in srgb,var(--accent) 25%,transparent)}
+.mark{display:grid;place-items:center;width:36px;height:36px;border-radius:var(--radius-ctrl);color:var(--btn-primary-text);background:linear-gradient(145deg,var(--accent-strong),var(--primary-dark));box-shadow:0 8px 22px color-mix(in srgb,var(--accent) 25%,transparent)}
 .mark svg{width:19px;height:19px}
 h1{margin:0;font-size:clamp(1.02rem,2.2vw,1.3rem);letter-spacing:.04em;font-weight:700}
 .subtitle{margin:2px 0 0;color:var(--muted);font-size:.78rem}
