@@ -82,6 +82,7 @@ flowchart LR
 - `healthcheck.py`：Docker 健康检查入口。
 - `preflight.py`：发布前数据库副本迁移检查。
 - `version.py`、`build_info.json`：运行版本和源码清单。
+- `static/tokens.css`：全站设计令牌唯一来源（精致暗金双主题），所有页面经 `/tokens.css` 引用；admin.css 与各页样式只保留结构与组件规则。图库卡片为瀑布流（按原始宽高比，grid row-span 保序布局，宽高缺失回退 4/5 并在加载后校正）。
 
 ## 5. 核心数据流
 
