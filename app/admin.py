@@ -1359,20 +1359,20 @@ def render_ai_classify_page(
 
       <div class="ai-pane" data-pane="labels">
 
-      <div class="field check" style="flex:1 1 100%"><label class="check-label"><input type="checkbox" name="enabled" value="1" {enabled}> 启用 AI 自动分类</label></div>
+      <div class="field check ai-f-full"><label class="check-label"><input type="checkbox" name="enabled" value="1" {enabled}> 启用 AI 自动分类</label></div>
 
-      <div class="field" style="flex:1 1 100%"><label>本地关键词规则（每行：关键词:标签，命中文件名 / 频道名自动打标签）</label><textarea class="kw-text" name="keywords" rows="7" placeholder="cos:cosplay&#10;jk:jk&#10;丝袜:丝袜&#10;写真:写真">{_html.escape(kw_text)}</textarea></div>
+      <div class="field ai-f-full"><label>本地关键词规则（每行：关键词:标签，命中文件名 / 频道名自动打标签）</label><textarea class="kw-text" name="keywords" rows="7" placeholder="cos:cosplay&#10;jk:jk&#10;丝袜:丝袜&#10;写真:写真">{_html.escape(kw_text)}</textarea></div>
 
-      <div class="field" style="flex:1 1 100%;margin-top:8px;padding-top:12px;border-top:1px solid var(--border-color)"><label><b>本地 CLIP 模型（可选，ONNX · CPU 运行 · 识别服装/风格）</b></label></div>
+      <div class="field ai-f-block"><label><b>本地 CLIP 模型（可选，ONNX · CPU 运行 · 识别服装/风格）</b></label></div>
 
-      <div class="field check" style="flex:0 1 200px"><label class="check-label"><input type="checkbox" name="model_enabled" value="1" {model_on}> 启用本地 CLIP</label></div>
+      <div class="field check ai-f-200"><label class="check-label"><input type="checkbox" name="model_enabled" value="1" {model_on}> 启用本地 CLIP</label></div>
 
-      <div class="field" style="flex:1 1 260px;min-width:200px"><label>模型文件（部署时固定）</label><input type="text" value="{model_path}" disabled placeholder="/data/model/cn_clip_visual.onnx"></div>
+      <div class="field ai-f-model"><label>模型文件（部署时固定）</label><input type="text" value="{model_path}" disabled placeholder="/data/model/cn_clip_visual.onnx"></div>
 
 
-      <div class="field" style="flex:0 1 150px"><label>每张最多标签</label><input type="number" min="1" max="8" name="model_max_tags" value="{model_max_tags}"></div>
+      <div class="field ai-f-150"><label>每张最多标签</label><input type="number" min="1" max="8" name="model_max_tags" value="{model_max_tags}"></div>
 
-      <div class="field" style="flex:1 1 100%;margin-top:8px;padding-top:12px;border-top:1px solid var(--border-color)"><label><b>标签管理（AI 输出标签，可增删改；点「保存配置」生效，新增 / 修改识别词后点「重建标签向量」）</b></label></div>
+      <div class="field ai-f-block"><label><b>标签管理（AI 输出标签，可增删改；点「保存配置」生效，新增 / 修改识别词后点「重建标签向量」）</b></label></div>
 
       <div class="field ai-table-wrap">
         <table class="ai-label-table">
