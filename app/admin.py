@@ -645,7 +645,8 @@ def render_stats_page(
     var html='<div class="hbar-wrap">';
     items.forEach(function(it,i){
       var pct=Math.round((it.value/max)*100);
-      html+='<div class="hbar-row"><span class="hbar-label" title="'+esc(it.name)+'">'+esc(it.name)+'</span><span class="hbar-track"><span class="hbar-fill" style="width:'+pct+'%"></span></span><span class="hbar-val">'+it.value+(opts.suffix?opts.suffix:'')+'</span></div>';
+      var color='var(--chart-'+(i%6+1)+')';
+      html+='<div class="hbar-row"><span class="hbar-label" title="'+esc(it.name)+'">'+esc(it.name)+'</span><span class="hbar-track"><span class="hbar-fill" style="width:'+pct+'%;background:'+color+'"></span></span><span class="hbar-val">'+it.value+(opts.suffix?opts.suffix:'')+'</span></div>';
     });
     html+='</div>';
     el.innerHTML=html;
@@ -658,11 +659,14 @@ def render_stats_page(
     var iw=w-padL-padR, ih=h-padT-padB;
     var bw=iw/items.length;
     var pts=[];
+    var defs='<defs><linearGradient id="trendBar" x1="0" y1="0" x2="0" y2="1">'
+      +'<stop offset="0%" stop-color="var(--accent-strong)" stop-opacity=".95"/>'
+      +'<stop offset="100%" stop-color="var(--accent)" stop-opacity=".25"/></linearGradient></defs>';
     var bars='';
     items.forEach(function(it,i){
       var x=padL+i*bw+bw*0.25, y=padT+ih-(it.count/max)*ih;
       var bw2=bw*0.5;
-      bars+='<rect x="'+x+'" y="'+y+'" width="'+bw2+'" height="'+(padT+ih-y)+'" rx="3" style="fill:var(--primary);opacity:.85"><title>'+esc(it.day)+'：'+it.count+' 张</title></rect>';
+      bars+='<rect x="'+x+'" y="'+y+'" width="'+bw2+'" height="'+(padT+ih-y)+'" rx="3" fill="url(#trendBar)"><title>'+esc(it.day)+'：'+it.count+' 张</title></rect>';
       pts.push([x+bw2/2, y]);
     });
     var grid='';
@@ -671,7 +675,9 @@ def render_stats_page(
       grid+='<line x1="'+padL+'" y1="'+gy+'" x2="'+(w-padR)+'" y2="'+gy+'" stroke="var(--line)" stroke-width="1"/>';
       grid+='<text x="'+(padL-6)+'" y="'+(gy+4)+'" text-anchor="end" class="axis-label">'+Math.round(max*g/4)+'</text>';
     }
-    var line='<polyline points="'+pts.map(function(p){return p[0]+','+p[1];}).join(' ')+'" fill="none" style="stroke:var(--primary)" stroke-width="2"/>';
+    // 趋势线用对比色（青），与金色渐变柱分离；点上加圆点标记
+    var line='<polyline points="'+pts.map(function(p){return p[0]+','+p[1];}).join(' ')+'" fill="none" style="stroke:var(--chart-2)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" opacity=".9"/>';
+    var dots=pts.map(function(p){return '<circle cx="'+p[0]+'" cy="'+p[1]+'" r="2.5" style="fill:var(--chart-2)"/>';}).join('');
     var labels='';
     var step=Math.max(1, Math.round(items.length/8));
     items.forEach(function(it,i){
@@ -680,7 +686,7 @@ def render_stats_page(
         labels+='<text x="'+x+'" y="'+(h-padB+14)+'" text-anchor="middle" class="axis-label">'+esc(it.day.slice(5))+'</text>';
       }
     });
-    el.innerHTML='<svg viewBox="0 0 '+w+' '+h+'" style="width:100%;height:auto">'+grid+line+bars+labels+'</svg>';
+    el.innerHTML='<svg viewBox="0 0 '+w+' '+h+'" style="width:100%;height:auto">'+defs+grid+line+dots+bars+labels+'</svg>';
   }
 
   function load(){
