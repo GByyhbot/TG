@@ -10,9 +10,8 @@ LOGIN_HTML = """<!doctype html>
   }catch(_){}
 })();
 </script>
+<link rel="stylesheet" href="/tokens.css?v=20261108a">
 <style>
-:root{--bg:#0b0d12;--panel:rgba(24,27,36,0.78);--line:rgba(255,255,255,0.09);--text:#f6f4ee;--muted:#9da3b2;--accent:#f1c453;--accent-strong:#ffd978;--danger:#ff8585;--success:#85ddb0;--radius:22px}
-[data-theme="light"]{--bg:#f5f5f7;--panel:rgba(255,255,255,.88);--line:rgba(0,0,0,.08);--text:#1d1d1f;--muted:#6e6e73;--accent:#d4a017;--accent-strong:#c8920a}
 *{box-sizing:border-box}
 body{margin:0;min-height:100vh;color:var(--text);background:radial-gradient(circle at 12% 10%,rgba(91,74,40,0.3),transparent 34rem),radial-gradient(circle at 88% 90%,rgba(45,78,148,0.24),transparent 34rem),var(--bg);font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif}
 [data-theme="light"] body{background:linear-gradient(135deg,rgba(212,160,23,.06),transparent 28rem),linear-gradient(225deg,rgba(10,143,91,.05),transparent 28rem),var(--bg)}

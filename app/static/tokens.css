@@ -1,0 +1,128 @@
+/* ============================================================
+   全站设计令牌 · 精致暗金（唯一权威）
+   ------------------------------------------------------------
+   深色为默认，浅色经 [data-theme="light"] 覆盖。
+   同义双名并存：admin 系（--primary、--surface、--soft、--faint、
+   --hero、--card-color、--border-color、--text-secondary、
+   --btn-primary-bg/--btn-primary-text、--fill-track、--img-bg、
+   --shadow、--shadow-soft、--ctrl-radius）
+   与前台系（--accent、--panel、--bg、--radius），指向同一新值。
+   页面私有变量（如 --accent2、--err、--panel-solid）在各自页面定义。
+   ============================================================ */
+
+:root {
+  color-scheme: dark;
+  font-family: Inter, "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+
+  /* 背景三层 */
+  --bg: #0a0b0f;
+  --surface: #14161d;
+  --soft: #1b1e27;
+  --panel: rgba(20, 22, 29, .82);
+  --hero: #0d0f15;
+
+  /* 描边与填充 */
+  --line: rgba(255, 255, 255, .07);
+  --fill-track: rgba(255, 255, 255, .08);
+  --img-bg: #101318;
+
+  /* 文字 */
+  --text: #f2f3f5;
+  --muted: #9aa0ae;
+  --faint: #5c6270;
+  --text-secondary: #9aa0ae;
+  --border-color: rgba(255, 255, 255, .07);
+  --card-color: #14161d;
+
+  /* 金色强调（仅激活态/收藏/主按钮） */
+  --primary: #e8b64c;
+  --primary-dark: #c99a32;
+  --primary-soft: rgba(232, 182, 76, .12);
+  --accent: #e8b64c;
+  --accent-strong: #ffd978;
+  --btn-primary-bg: linear-gradient(135deg, #ffd978, #e3a92c);
+  --btn-primary-text: #17130a;
+
+  /* 状态色 */
+  --danger: #ff8585;
+  --danger-soft: rgba(255, 133, 133, .12);
+  --success: #85ddb0;
+  --success-soft: rgba(133, 221, 176, .12);
+  --warning: #ffc66d;
+  --warning-soft: rgba(255, 198, 109, .12);
+
+  /* 阴影两级 */
+  --shadow-card: 0 2px 10px rgba(0, 0, 0, .28);
+  --shadow-float: 0 16px 40px rgba(0, 0, 0, .4);
+  --shadow: var(--shadow-float);
+  --shadow-soft: var(--shadow-card);
+
+  /* 圆角令牌 */
+  --radius-card: 16px;
+  --radius-ctrl: 10px;
+  --radius-pill: 999px;
+  --radius: 16px;
+  --ctrl-radius: 10px;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+
+  --bg: #f7f6f3;
+  --surface: #ffffff;
+  --soft: #f3f1ec;
+  --panel: rgba(255, 255, 255, .88);
+  --hero: #f1efe9;
+
+  --line: rgba(0, 0, 0, .08);
+  --fill-track: rgba(0, 0, 0, .06);
+  --img-bg: #eceae4;
+
+  --text: #1c1b18;
+  --muted: #6d6f76;
+  --faint: #98a0ab;
+  --text-secondary: #6d6f76;
+  --border-color: rgba(0, 0, 0, .08);
+  --card-color: #ffffff;
+
+  --primary: #b8860b;
+  --primary-dark: #9a7008;
+  --primary-soft: rgba(184, 134, 11, .12);
+  --accent: #b8860b;
+  --accent-strong: #9a7008;
+  --btn-primary-bg: linear-gradient(135deg, #e8c96a, #c99a32);
+  --btn-primary-text: #17130a;
+
+  --danger: #d33f49;
+  --danger-soft: #fff0f1;
+  --success: #0a8f5b;
+  --success-soft: #e8f8f0;
+  --warning: #9a5b00;
+  --warning-soft: #fff5df;
+
+  --shadow-card: 0 2px 10px rgba(24, 35, 66, .06);
+  --shadow-float: 0 14px 36px rgba(24, 35, 66, .1);
+}
+
+/* ---------- 共享原语 ---------- */
+
+:focus-visible { outline: 3px solid color-mix(in srgb, var(--primary) 45%, transparent); outline-offset: 2px; }
+
+::selection { background: color-mix(in srgb, var(--primary) 30%, transparent); }
+
+* { scrollbar-width: thin; scrollbar-color: var(--fill-track) transparent; }
+*::-webkit-scrollbar { width: 8px; height: 8px; }
+*::-webkit-scrollbar-thumb { background: var(--fill-track); border-radius: var(--radius-pill); }
+*::-webkit-scrollbar-track { background: transparent; }
+
+.sr-only {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+}

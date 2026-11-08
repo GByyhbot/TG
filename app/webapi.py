@@ -172,6 +172,16 @@ ADMIN_STATIC_DIR = os.environ.get('TG_ADMIN_STATIC_DIR') or os.path.join(
 )
 
 
+@web_app.get('/tokens.css', include_in_schema=False)
+def _serve_tokens_css():
+    """全站设计令牌（精致暗金）：所有页面共享的唯一变量来源。"""
+    _p = os.path.join(ADMIN_STATIC_DIR, 'tokens.css')
+    try:
+        with open(_p, 'rb') as _f:
+            return Response(content=_f.read(), media_type='text/css; charset=utf-8')
+    except OSError:
+        return Response(content='', media_type='text/css')
+
 @web_app.get('/admin.css', include_in_schema=False)
 def _serve_admin_css():
     _p = os.path.join(ADMIN_STATIC_DIR, 'admin.css')

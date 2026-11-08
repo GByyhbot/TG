@@ -550,9 +550,10 @@ def render_navigation(active, csrf_token=""):
 
 
 # 静态资源版本号：改动 admin.css / admin.js 时同步递增，强制浏览器刷新缓存
-ADMIN_CSS_VERSION = "20261106a"
+ADMIN_CSS_VERSION = "20261108a"
 ADMIN_JS_VERSION = "20261106a"
 ADMIN_THEME_JS_VERSION = "20261106a"
+TOKENS_CSS_VERSION = "20261108a"
 
 
 def _theme_bootstrap_script():
@@ -576,6 +577,7 @@ def render_shell(*, title, heading, subtitle, active, body, csrf_token,
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>{html.escape(title)}</title>
   {_theme_bootstrap_script()}
+  <link rel="stylesheet" href="/tokens.css?v={TOKENS_CSS_VERSION}">
   <link rel="stylesheet" href="/admin.css?v={ADMIN_CSS_VERSION}">
 </head>
 <body>

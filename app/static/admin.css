@@ -1,36 +1,4 @@
-
-
-    :root {
-
-      color-scheme:light; font-family:Inter,"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
-
-      --bg:#f3f5f8; --surface:#fff; --soft:#f8fafc; --text:#172033; --muted:#697386; --faint:#98a2b3; --line:#e5e9f0;
-
-      --primary:#d4a017; --primary-dark:#b78a0a; --primary-soft:#faf3df; --success:#0a8f5b; --success-soft:#e8f8f0;
-
-      --danger:#d33f49; --danger-soft:#fff0f1; --warning:#9a5b00; --warning-soft:#fff5df; --hero:#10172a;
-
-      --shadow:0 12px 32px rgba(24,35,66,.06); --shadow-soft:0 2px 8px rgba(24,35,66,.035);
-
-      --accent:#b78a0a; --card-color:#fff; --border-color:#e5e9f0; --text-secondary:#697386;
-      --btn-primary-bg:#b78a0a; --btn-primary-text:#ffffff; --fill-track:#eef0f5; --img-bg:#101318;
-
-    }
-
-    :root[data-theme="dark"] {
-
-      color-scheme:dark; --bg:#0b0d12; --surface:#181b24; --soft:#20242f; --text:#f6f4ee; --muted:#9da3b2; --faint:#6b7280; --line:rgba(255,255,255,.09);
-
-      --primary:#f1c453; --primary-dark:#ce952b; --primary-soft:rgba(241,196,83,.14); --success:#85ddb0; --success-soft:#163c31;
-
-      --danger:#ff8990; --danger-soft:#48242b; --warning:#ffc66d; --warning-soft:#49371e; --hero:#090d18;
-
-      --shadow:0 18px 48px rgba(0,0,0,.26); --shadow-soft:0 5px 18px rgba(0,0,0,.2);
-
-      --accent:#f1c453; --card-color:#181b24; --border-color:rgba(255,255,255,.09); --text-secondary:#9da3b2;
-      --btn-primary-bg:linear-gradient(135deg,#ffd978,#e3a92c); --btn-primary-text:#241a04; --fill-track:rgba(255,255,255,.07);
-
-    }
+/* 设计令牌（颜色/阴影/圆角）由 /tokens.css 统一提供，此处只保留结构与组件样式。 */
 
     * { box-sizing:border-box; } html { scroll-behavior:smooth; background:var(--bg); }
 
@@ -495,9 +463,9 @@ body.picker-open { overflow:hidden; }
 
 /* ============================================================
    MP v3 统一控件最终层（唯一权威，覆盖历史逐轮叠加）
-   设计语言：方正 / 紧凑 / 统一 36-38px 控件高 / 9px 圆角 / 金色点缀
-   ============================================================ */
-:root{--ctrl-radius:9px}
+   设计语言：方正 / 紧凑 / 统一 36-38px 控件高 / 金色点缀
+   （--ctrl-radius 等令牌由 tokens.css 提供）
+   ============================================================
 
 /* —— 快捷操作：等高网格，杜绝长文案换行撑高 —— */
 .action-title{padding:14px 16px;border-radius:12px;margin-bottom:16px}

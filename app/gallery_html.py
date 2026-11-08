@@ -18,12 +18,11 @@ GALLERY_HTML = """<!doctype html>
 })();
 if('serviceWorker' in navigator){navigator.serviceWorker.register('/sw.js').catch(function(){})}
 </script>
+<link rel="stylesheet" href="/tokens.css?v=20261108a">
 <style>
-:root{--bg:#0b0d12;--panel:rgba(24,27,36,.78);--surface:rgba(22,25,33,.92);--line:rgba(255,255,255,.09);--text:#f6f4ee;--muted:#9da3b2;--accent:#f1c453;--accent-strong:#ffd978;--danger:#ff8585;--success:#85ddb0;--radius:22px}
-[data-theme="light"]{--bg:#f5f5f7;--panel:rgba(255,255,255,.88);--surface:rgba(255,255,255,.92);--line:rgba(0,0,0,.08);--text:#1d1d1f;--muted:#6e6e73;--accent:#d4a017;--accent-strong:#c8920a;--danger:#d33f49;--success:#0a8f5b}
 *{box-sizing:border-box}[hidden]{display:none!important}
-body{margin:0;min-height:100vh;color:var(--text);background:radial-gradient(circle at 12% 10%,rgba(91,74,40,.4),transparent 34rem),radial-gradient(circle at 88% 90%,rgba(55,78,103,.34),transparent 34rem),var(--bg);font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif}
-[data-theme="light"] body{background:linear-gradient(135deg,rgba(212,160,23,.06),transparent 28rem),linear-gradient(225deg,rgba(10,143,91,.05),transparent 28rem),var(--bg)}
+body{margin:0;min-height:100vh;color:var(--text);background:radial-gradient(circle at 12% 10%,rgba(91,74,40,.28),transparent 34rem),radial-gradient(circle at 88% 90%,rgba(55,78,103,.22),transparent 34rem),var(--bg);font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif}
+[data-theme="light"] body{background:linear-gradient(135deg,rgba(212,160,23,.05),transparent 28rem),linear-gradient(225deg,rgba(10,143,91,.04),transparent 28rem),var(--bg)}
 button,input,select{font:inherit}
 .page-backdrop{position:fixed;inset:0;z-index:0;pointer-events:none;background-position:center;background-size:cover;opacity:0;transform:scale(1.035);transition:opacity 700ms ease,background-image 300ms ease}
 .page-backdrop::after{content:"";position:absolute;inset:0;background:linear-gradient(135deg,rgba(8,10,15,.4),rgba(8,10,15,.16)),linear-gradient(to bottom,rgba(8,10,15,.04),rgba(8,10,15,.3));backdrop-filter:blur(1px)}

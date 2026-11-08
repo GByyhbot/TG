@@ -15,17 +15,10 @@ INDEX_HTML = """<!doctype html>
   }catch(_){}
 })();
 </script>
+<link rel="stylesheet" href="/tokens.css?v=20261108a">
 <style>
-:root{
-  --bg:#0b0d12; --panel:rgba(24,27,36,0.8); --panel-solid:#181b24; --line:rgba(255,255,255,0.09);
-  --text:#f6f4ee; --muted:#9da3b2; --accent:#f1c453; --accent-strong:#ffd978;
-  --success:#3ddc84; --danger:#ff5a5a; --warning:#f5a623; --radius:20px;
-}
-[data-theme="light"]{
-  --bg:#f5f5f7; --panel:rgba(255,255,255,.92); --panel-solid:#fff; --line:rgba(0,0,0,.08);
-  --text:#1d1d1f; --muted:#6e6e73; --accent:#d4a017; --accent-strong:#b78a0a;
-  --success:#0a8f5b; --danger:#d33f49; --warning:#8a5300;
-}
+:root{ --panel-solid:#14161d; }
+[data-theme="light"]{ --panel-solid:#ffffff; }
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 html{scroll-behavior:smooth}
