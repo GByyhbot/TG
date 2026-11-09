@@ -1235,14 +1235,22 @@ async def resolve_channels():
     await auto_prune_dead_sources(candidates, counters, threshold)
 
 
+_AUTO_PRUNE_RUNNING = False
+
+
 async def auto_prune_dead_sources(candidates, counters, threshold):
     """把连续解析失败的 source 从 config.yaml 安全移除并通知。
 
     写回走 AdminServer._update_config（备份 + dump 回验 + fsync），完成后
-    _notify_config_changed → apply_runtime_config 从磁盘重读配置，
-    检测到 channels 变化即重解析并重启历史补采——闭环无循环
-    （被清除源的计数器在写回成功后删除）。
+    _notify_config_changed → apply_runtime_config 从磁盘重读配置并重解析。
+    计数器在写回之前清除：嵌套的重解析不会再把这批 source 视为候选，
+    避免递归（_update_config 的热更回调会阻塞等待主循环，递归会把
+    整条链拖到 future.result 超时）。
     """
+    global _AUTO_PRUNE_RUNNING
+    if _AUTO_PRUNE_RUNNING:
+        log.info("自动清除已在进行中，跳过嵌套触发")
+        return
     server = ADMIN_SERVER
     if server is None:
         log.warning(
@@ -1260,43 +1268,52 @@ async def auto_prune_dead_sources(candidates, counters, threshold):
         for source in (group.get("sources") or [])
     )
     if not still_present:
+        log.info("自动清除候选已不在配置中（用户手动移除），仅清除计数器：%s", ", ".join(candidates))
         for source in candidates:
             channel_guard.record_success(DATA_DIR, source)
         return
 
-    def _mutator(config):
-        # _update_config 序列化的是传入的 config 本身（mutator 需就地修改），
-        # 这里把修剪后的 channels 表写回传入字典。
-        new_config, removed, disabled_groups = channel_guard.prune_dead_sources(config, candidates)
-        config["channels"] = new_config.get("channels")
-        auto_prune_dead_sources.report = (removed, disabled_groups)
-
-    auto_prune_dead_sources.report = None
+    _AUTO_PRUNE_RUNNING = True
     try:
-        await asyncio.to_thread(server._update_config, _mutator)
-    except Exception:
-        log.exception("自动清除失效频道源失败（config.yaml 未变更）")
-        await safe_notify("error", "失效频道自动清除失败", "写回 config.yaml 时出错，已保留原配置。")
-        return
+        # 先清计数器：写回触发的嵌套重解析不再把这批 source 视为候选；
+        # 写回失败时计数从零重新累计（下一轮失败会重建），可接受。
+        for source in candidates:
+            channel_guard.record_success(DATA_DIR, source)
 
-    removed, disabled_groups = auto_prune_dead_sources.report or ([], [])
-    if not removed:
-        return
-    for source in candidates:
-        channel_guard.record_success(DATA_DIR, source)
-    detail_lines = [
-        f"• {source}（连续 {int((counters.get(str(source)) or {}).get('count') or threshold)} 次解析失败）"
-        for source in removed
-    ]
-    if disabled_groups:
-        detail_lines.append("分组因无剩余来源已停用：" + "、".join(disabled_groups))
-    detail_lines.append("可从 config-backups 恢复（保留最近 10 份）。")
-    log.warning("已自动移除失效频道源：%s", ", ".join(removed))
-    await safe_notify(
-        "send",
-        "🟠 已自动移除失效频道源\n\n"
-        + "\n".join(detail_lines),
-    )
+        report_cell = {}
+
+        def _mutator(config):
+            # _update_config 序列化的是传入的 config 本身（mutator 需就地修改），
+            # 这里把修剪后的 channels 表写回传入字典。
+            new_config, removed, disabled_groups = channel_guard.prune_dead_sources(config, candidates)
+            config["channels"] = new_config.get("channels")
+            report_cell["report"] = (removed, disabled_groups)
+
+        try:
+            await asyncio.to_thread(server._update_config, _mutator)
+        except Exception:
+            log.exception("自动清除失效频道源失败（config.yaml 未变更）")
+            await safe_notify("error", "失效频道自动清除失败", "写回 config.yaml 时出错，已保留原配置。")
+            return
+
+        removed, disabled_groups = report_cell.get("report") or ([], [])
+        if not removed:
+            log.info("自动清除写回完成，但候选已不在配置中（可能被并发修改）")
+            return
+        detail_lines = [
+            f"• {source}（连续 {int((counters.get(str(source)) or {}).get('count') or threshold)} 次解析失败）"
+            for source in removed
+        ]
+        if disabled_groups:
+            detail_lines.append("分组因无剩余来源已停用：" + "、".join(disabled_groups))
+        detail_lines.append("可从 config-backups 恢复（保留最近 10 份）。")
+        log.warning("已自动移除失效频道源：%s", ", ".join(removed))
+        await safe_notify(
+            "send",
+            "🟠 已自动移除失效频道源\n\n" + "\n".join(detail_lines),
+        )
+    finally:
+        _AUTO_PRUNE_RUNNING = False
 
 
 async def apply_runtime_config(channels=None):
