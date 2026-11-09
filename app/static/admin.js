@@ -14,7 +14,7 @@ function updateRowSummary(row) {
   const enabled = row.querySelector('.enabled-input').checked;
   const status = row.querySelector('.status');
   const overrides = [...row.querySelectorAll('.rule-grid input,.rule-grid select')].filter(input => input.tagName === 'SELECT' ? input.value !== 'inherit' : input.value !== '').length;
-  const sources = row.querySelector('.sources-input').value.split(/\\r?\\n/).filter(line => line.trim()).length;
+  const sources = row.querySelector('.sources-input').value.split(/\r?\n/).filter(line => line.trim()).length;
   row.querySelector('.row-title').textContent = name;
   row.querySelector('.source-count').textContent = sources + ' 个来源';
   row.querySelector('.rule-count').textContent = overrides ? ('已覆盖 ' + overrides + ' 项') : '使用全局设置';

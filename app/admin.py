@@ -2080,10 +2080,13 @@ class AdminServer:
             old_backup.unlink(missing_ok=True)
         return backup_path
     def _write_config(self, serialized):
-        with self.config_path.open("w", encoding="utf-8", newline="\n") as file:
+        # 原子写：临时文件 + os.replace，避免写一半崩溃或并发读取到半截 YAML
+        tmp_path = self.config_path.with_suffix(".yaml.tmp")
+        with open(tmp_path, "w", encoding="utf-8", newline="\n") as file:
             file.write(serialized)
             file.flush()
             os.fsync(file.fileno())
+        os.replace(tmp_path, self.config_path)
     def _update_config(self, mutator, reload_channels=None):
         """统一的配置读改写：load → mutator(config) → 序列化校验 → 备份 → 落盘 → 通知。
 

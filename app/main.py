@@ -1021,7 +1021,7 @@ async def process_message(
             
 
             try:
-                DOWNLOAD_LIMITER.record_download()
+                await DOWNLOAD_LIMITER.record_download()
             except Exception:
                 pass
 

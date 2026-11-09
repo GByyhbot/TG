@@ -53,6 +53,31 @@ class TelegramNotify:
     def target(self):
         return self._config().get("target", "")
 
+    @staticmethod
+    def _split_chunks(text, limit=4000):
+        """按 Telegram 4096 消息上限切块（优先在换行处断开）。
+
+        日报/长通知超限时 bot 与 userbot 两条通道都会整条失败——先切块再发送。
+        """
+        if len(text) <= limit:
+            return [text]
+        chunks = []
+        current = ""
+        for line in text.split("\n"):
+            candidate = (current + "\n" + line) if current else line
+            if len(candidate) > limit:
+                if current:
+                    chunks.append(current)
+                while len(line) > limit:
+                    chunks.append(line[:limit])
+                    line = line[limit:]
+                current = line
+            else:
+                current = candidate
+        if current:
+            chunks.append(current)
+        return chunks or [text]
+
     def report_enabled(self, name):
         return bool(self._report_config().get(name, False))
 
@@ -66,17 +91,20 @@ class TelegramNotify:
             log.warning("notify.target 未配置")
             return False
 
-        # 统一走 bot 通道（不依赖 userbot 会话状态）；bot 失败时回退 userbot
-        if await self._bot.send(text):
+        # 统一走 bot 通道（不依赖 userbot 会话状态）；bot 失败时回退 userbot。
+        # 超 4096 上限先切块，避免整条消息在两条通道上同时静默失败。
+        chunks = self._split_chunks(text)
+        if all(await asyncio.gather(*[self._bot.send(c) for c in chunks])):
             return True
 
         try:
-            await self.client.send_message(
-                target,
-                text.strip(),
-                parse_mode="html",
-                link_preview=False,
-            )
+            for chunk in chunks:
+                await self.client.send_message(
+                    target,
+                    chunk.strip(),
+                    parse_mode="html",
+                    link_preview=False,
+                )
             log.info("通知发送成功（userbot 回退）：%s", target)
             return True
 
@@ -275,7 +303,9 @@ class BotNotifier:
         last_error = None
         for attempt in range(2):
             try:
-                async with aiohttp.ClientSession() as session:
+                # total=15s：该函数被采集主循环 await，无超时会在代理挂起时阻塞采集数分钟
+                timeout = aiohttp.ClientTimeout(total=15, connect=5)
+                async with aiohttp.ClientSession(timeout=timeout) as session:
                     async with session.post(
                         f"{base}/bot{token}/sendMessage",
                         data={

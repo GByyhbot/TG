@@ -37,10 +37,14 @@ def make_session_token(username: str, ttl_seconds: int) -> str:
 
 
 def verify_session_token(token: str) -> bool:
+    # 密码未配置时密钥为空：HMAC 允许空 key，任何人可离线伪造合法 cookie——
+    # 必须显式 fail closed（admin 路由未挂载挡不住 webapi 侧的会话校验点）。
+    if not admin_session_secret():
+        return False
     try:
         payload, sig = token.rsplit(".", 1)
         expect = hmac.new(admin_session_secret(), payload.encode("utf-8"), hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(sig, expect):
+        if not hmac.compare_digest(sig.encode(), expect.encode()):
             return False
         _user, expiry = payload.rsplit(".", 1)
         return int(expiry) >= int(time.time())

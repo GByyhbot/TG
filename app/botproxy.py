@@ -151,7 +151,7 @@ def _check_proxy_auth(request: Request) -> None:
     provided = request.headers.get("X-TG-Proxy-Key", "")
     if not provided:
         provided = request.query_params.get("proxy_key", "")
-    if not provided or not hmac.compare_digest(provided, token):
+    if not provided or not hmac.compare_digest(provided.encode("utf-8", "replace"), token.encode("utf-8")):
         raise HTTPException(status_code=401, detail="未授权：缺少正确的代理访问密钥")
 
 async def _forward(token: str, method: str, request: Request):
@@ -167,7 +167,14 @@ async def _forward(token: str, method: str, request: Request):
 
     target_url = f"{BOT_API_BASE}/bot{token}/{method}"
     query_params = dict(request.query_params)
+    # 请求体上限：Bot API 文件上传最大 50MB，超限直接 413，
+    # 防止无鉴权端点被超大请求体打爆 512M 容器内存（body 全量读入）
+    content_length = int(request.headers.get("content-length") or 0)
+    if content_length > 52_428_800:
+        raise HTTPException(status_code=413, detail="请求体过大（上限 50MB）")
     body = await request.body()
+    if len(body) > 52_428_800:
+        raise HTTPException(status_code=413, detail="请求体过大（上限 50MB）")
 
     # 过滤不需要转发的请求头
     headers = {}

@@ -268,7 +268,7 @@ def _check_auth(key: str, request: Request = None) -> None:
     if request is not None and _verify_admin_session(request):
         return
     key = key or (request.headers.get("X-API-Key", "") if request else "")
-    if key and hmac.compare_digest(key, _public_api_key()):
+    if key and hmac.compare_digest(key.encode('utf-8', 'replace'), _public_api_key().encode('utf-8')):
         return
     raise HTTPException(status_code=403, detail="需要登录管理控制台或提供有效 API Key")
 def _check_write_auth(request: Request) -> None:
@@ -344,12 +344,12 @@ async def protect_media(request: Request, call_next):
         authorized = _verify_admin_session(request)
         if not authorized:
             key = request.query_params.get('key', '') or request.headers.get('X-API-Key', '')
-            authorized = bool(key and hmac.compare_digest(key, _public_api_key()))
+            authorized = bool(key and hmac.compare_digest(key.encode('utf-8', 'replace'), _public_api_key().encode('utf-8')))
         if not authorized:
             try:
                 expires = int(request.query_params.get('expires', '0'))
                 authorized = (int(time.time()) <= expires <= int(time.time()) + 900
-                    and hmac.compare_digest(request.query_params.get('sig', ''), _media_signature(path, expires)))
+                    and hmac.compare_digest(request.query_params.get('sig', '').encode('utf-8', 'replace'), _media_signature(path, expires).encode('utf-8')))
             except (ValueError, OverflowError):
                 authorized = False
         if not authorized:
@@ -426,7 +426,7 @@ async def api_categories(api_key: str = Query(""), request: Request = None):
     provided = api_key
     if not provided and request is not None:
         provided = request.headers.get("X-API-Key", "")
-    if not provided or not hmac.compare_digest(provided, expected):
+    if not provided or not hmac.compare_digest(provided.encode('utf-8', 'replace'), expected.encode('utf-8')):
         raise HTTPException(status_code=403, detail="API Key 错误")
     cats = []
     try:
@@ -577,7 +577,7 @@ async def api_random(
     provided = api_key
     if not provided and request is not None:
         provided = request.headers.get("X-API-Key", "")
-    if not provided or not hmac.compare_digest(provided, expected):
+    if not provided or not hmac.compare_digest(provided.encode('utf-8', 'replace'), expected.encode('utf-8')):
         raise HTTPException(status_code=403, detail="API Key 错误")
 
     # 防刷：同一 IP 每分钟请求数限制
@@ -1266,9 +1266,23 @@ async def gallery_thumbnail(thumb_path: str):
     if src is None or not os.path.isfile(src):
         raise HTTPException(status_code=404, detail="thumbnail not found")
     dst = thumbnail_dst(THUMBS_DIR, os.path.relpath(src, LIBRARY_DIR))
+    failed_marker = dst + ".failed"
     if not os.path.isfile(dst):
+        # 负缓存：曾生成失败的源图（损坏/不支持）不再每次访问重跑解码，
+        # 源图 mtime 变化（被替换/修复）后标记自动失效重试
+        if os.path.isfile(failed_marker):
+            try:
+                if os.path.getmtime(failed_marker) >= os.path.getmtime(src):
+                    raise HTTPException(status_code=404, detail="thumbnail unavailable")
+            except OSError:
+                pass
         dst = await asyncio.to_thread(ensure_thumbnail, src, dst) or dst
         if not os.path.isfile(dst):
+            try:
+                with open(failed_marker, "w") as _f:
+                    pass
+            except OSError:
+                pass
             raise HTTPException(status_code=500, detail="thumbnail generate failed")
     return FileResponse(
         dst,

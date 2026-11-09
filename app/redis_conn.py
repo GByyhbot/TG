@@ -69,9 +69,13 @@ def incr_daily_download(delta=1):
     r = get_redis()
     if r is not None:
         try:
-            v = r.incrby(key, delta)
-            r.expire(key, 172800)
-            return int(v)
+            pipe = r.pipeline()
+            pipe.incrby(key, delta)
+            pipe.expire(key, 172800)
+            v = int(pipe.execute()[0])
+            # Redis 正常期间同步累加内存计数：降级/恢复切换时计数不漂移
+            _memory_incr(day, delta)
+            return v
         except Exception:
             _handle_failure()
     # 内存降级

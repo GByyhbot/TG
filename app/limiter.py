@@ -79,10 +79,15 @@ class DownloadLimiter:
             for queue in self.events.values():
                 queue.append(now)
 
-    def record_download(self):
-        """下载成功后调用：更新 Redis 每日配额计数。"""
+    async def record_download(self):
+        """下载成功后调用：更新 Redis 每日配额计数。
+
+        redis 命令是同步 IO（socket 超时 2s），放线程执行并限时 3s，
+        防止 Redis 冷却到期后的首条命令阻塞事件循环。"""
         try:
-            self.daily_recorded = int(redis_conn.incr_daily_download(1) or 0)
+            self.daily_recorded = int(await asyncio.wait_for(
+                asyncio.to_thread(redis_conn.incr_daily_download, 1), 3.0
+            ) or 0)
         except Exception:
             pass
 
