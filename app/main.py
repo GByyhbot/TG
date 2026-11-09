@@ -6,6 +6,13 @@ import shutil
 import threading
 import time
 
+# uvloop（可选）：libuv 事件循环，CPU/延迟双优且更省内存；不可用时回退标准循环。
+try:
+    import uvloop
+    uvloop.install()
+except ImportError:
+    uvloop = None
+
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
@@ -2460,7 +2467,12 @@ async def generate_thumbnails(repair=False):
     """扫描图库目录，为所有图片生成缩略图（懒生成缓存预热）。repair=True 时校验并修复损坏缩略图。"""
     from pathlib import Path
     from .thumbs import THUMB_MAX_EDGE, scan_for_thumbnails
-    THUMB_WORKERS = int(os.getenv("THUMB_WORKERS", "2"))
+    # 工线程数：优先 runtime.thumb_workers 配置（热更生效），兼容旧 THUMB_WORKERS 环境变量
+    THUMB_WORKERS = max(
+        1,
+        int((CFG.get("runtime", {}) or {}).get("thumb_workers", 0) or 0)
+        or int(os.getenv("THUMB_WORKERS", "2")),
+    )
 
     thumb_root = Path(os.getenv("TG_DATA_DIR", "/data")) / "thumbs"
     def progress(done, total, ok, fail):
@@ -3186,6 +3198,14 @@ async def connection_monitor_task():
 async def main():
 
     global NOTIFIER
+
+    # GC 调优（512M 容器内降低 CPU/内存开销）：
+    # 1) 提高 gen0 阈值，降低 GC 触发频率（对象大多长命，频繁 young GC 白扫）；
+    # 2) freeze 把启动期加载的长命对象（模块/配置/模型骨架）移出回收集，
+    #    后续 GC 不再扫描它们，CPU 开销随对象规模显著下降。
+    import gc
+    gc.set_threshold(20000, 50, 100)
+    gc.freeze()
 
     # 注入垃圾图检测运行时依赖（db / 图库 / 数据目录）
     _junk.set_runtime(db=DB, library_dir=LIBRARY_DIR, data_dir=DATA_DIR)

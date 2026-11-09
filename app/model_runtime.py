@@ -10,11 +10,17 @@ def create_cpu_session(path):
     """统一的 ONNX CPU 会话工厂（CLIP / NudeNet / 文本编码器共用）。
 
     1GiB 容器内禁用 arena 预分配与内存模式，按需申请，避免 ONNX
-    预留大内存触发 OOM；固定 2 计算线程与 CPU Provider。
+    预留大内存触发 OOM；计算线程数可经 runtime.onnx_threads 配置
+    （默认 2：3 核 NAS 上给主循环/下载留一核），CPU Provider。
     """
     import onnxruntime as ort
+    try:
+        from .common import load_config
+        threads = max(1, int((load_config().get("runtime", {}) or {}).get("onnx_threads", 2) or 2))
+    except Exception:
+        threads = 2
     options = ort.SessionOptions()
-    options.intra_op_num_threads = 2
+    options.intra_op_num_threads = threads
     options.inter_op_num_threads = 1
     options.enable_cpu_mem_arena = False
     options.enable_mem_pattern = False

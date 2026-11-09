@@ -24,6 +24,8 @@
 
 保存有效配置后刷新运行参数；频道变化会重新解析并触发补采。历史游标用于补齐消息，失败记录可重试；重试查询限定于当前启用且成功解析的来源。采集完成不等待 AI。
 
+资源占用调优（512M / 3 核容器默认已保守）：`runtime.onnx_threads` 控制 CLIP/OCR 推理线程数（默认 2，降为 1 可再省 CPU 但推理变慢）；`runtime.thumb_workers` 控制缩略图工线程数（热更生效）；`download.concurrency` 控制下载并发槽（热更生效，峰值内存随并发上升）。下载并发槽与 ONNX 线程是内存峰值的主要旋钮；CLIP 会话闲置 5 分钟自动释放并 malloc_trim，OCR 在独立子进程运行、超时即杀。事件循环自动使用 uvloop（不可用时回退标准 asyncio）。
+
 失效频道源自动清除：频道源（sources 中的条目）连续 3 轮解析失败（默认每 6 小时定时重检一轮，配置变化与手动「解析频道」也计数）后，将从 config.yaml 自动移除并推送通知；分组被删空时自动停用。判定带健康轮守卫——本轮至少 1 个来源解析成功才计数，全网解析失败视为网络故障不误删。被移除的来源可从 `data/config-backups` 恢复（保留最近 10 份）。开关与阈值在 `runtime.auto_prune_channels` / `auto_prune_threshold` / `channel_recheck_seconds`（0 = 关闭定时重检）。
 
 代理地址以实际 `config.yaml` 为准，不把某台服务器的地址作为所有安装的默认值。`download.limit` 的分钟、小时、日限额设为 `0` 表示关闭对应限制；其他尺寸和像素过滤仍生效。
