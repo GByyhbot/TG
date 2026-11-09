@@ -89,6 +89,19 @@ def classify_error(exc):
     return "unknown"
 
 
+def normalize(value):
+    """与解析入口同一归一化（@handle 剥前缀、数字转 int 后字符串化）。
+
+    失败计数的键是归一化后的 source，而 config.yaml 里存的是原文（含 @）；
+    计数键与配置条目的比较必须两侧都经此函数，否则永远对不上。
+    """
+    try:
+        from .common import normalize_source
+        return str(normalize_source(value))
+    except Exception:
+        return str(value)
+
+
 def prune_dead_sources(config, dead_sources):
     """从 config 的全部分组移除失效 source，返回 (new_config, removed, disabled_groups)。
 
@@ -97,16 +110,6 @@ def prune_dead_sources(config, dead_sources):
     - 深拷贝后修改，不动传入对象与其余字段。
     """
     dead_keys = {str(s) for s in dead_sources}
-
-    def _norm(value):
-        # 与解析入口同一归一化（@handle 剥前缀、数字转 int），
-        # 否则计数键（归一化后）与配置原文（含 @）对不上，永远删不掉。
-        try:
-            from .common import normalize_source
-            return str(normalize_source(value))
-        except Exception:
-            return str(value)
-
     import copy
     new_config = copy.deepcopy(config)
     removed = []
@@ -117,7 +120,7 @@ def prune_dead_sources(config, dead_sources):
             continue
         kept = []
         for src in sources:
-            if _norm(src) in dead_keys:
+            if normalize(src) in dead_keys:
                 if str(src) not in removed:
                     removed.append(str(src))
             else:

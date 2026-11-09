@@ -1263,7 +1263,7 @@ async def auto_prune_dead_sources(candidates, counters, threshold):
     # 预检：候选可能已被用户手动移出配置，此时只需清计数器，不动配置
     dead_keys = {str(source) for source in candidates}
     still_present = any(
-        str(source) in dead_keys
+        channel_guard.normalize(source) in dead_keys
         for group in (load_config().get("channels") or [])
         for source in (group.get("sources") or [])
     )
