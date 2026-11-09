@@ -65,8 +65,10 @@ class PruneDeadSourcesTests(unittest.TestCase):
         }
 
     def test_removes_from_all_groups_and_disables_empty(self):
-        new_cfg, removed, disabled = prune_dead_sources(self.base_config(), ["@dead"])
+        # 候选为归一化后的键（解析失败日志形态，无 @ 前缀）
+        new_cfg, removed, disabled = prune_dead_sources(self.base_config(), ["dead"])
         self.assertEqual(removed, ["@dead"])
+        self.assertEqual(disabled, ["组二"])
         self.assertEqual(disabled, ["组二"])
         groups = new_cfg["channels"]
         self.assertEqual(groups[0]["sources"], ["@keep"])
@@ -78,9 +80,17 @@ class PruneDeadSourcesTests(unittest.TestCase):
     def test_int_source_matched_by_str(self):
         new_cfg, removed, disabled = prune_dead_sources(self.base_config(), [1635010013])
         self.assertEqual(removed, ["1635010013"])
-        # 停用组本来就 enabled=False，删空后不重复报停用
         self.assertEqual(disabled, [])
         self.assertEqual(new_cfg["channels"][3]["sources"], [])
+
+    def test_at_prefixed_config_matched_by_normalized_candidate(self):
+        # 配置原文含 @（YAML 形态），候选是归一化键（无 @）——实际生产踩过的坑
+        new_cfg, removed, disabled = prune_dead_sources(self.base_config(), ["dead"])
+        self.assertEqual(removed, ["@dead"])
+        self.assertEqual(disabled, ["组二"])
+        self.assertEqual(new_cfg["channels"][0]["sources"], ["@keep"])
+        self.assertEqual(new_cfg["channels"][1]["sources"], [])
+        self.assertFalse(new_cfg["channels"][1]["enabled"])
 
     def test_original_config_untouched(self):
         cfg = self.base_config()
@@ -161,8 +171,9 @@ class UpdateConfigIntegrationTests(unittest.TestCase):
                 )
 
                 def mutator(config):
-                    # 与生产 mutator 一致：就地替换 channels（_update_config 忽略返回值）
-                    new_cfg, _, _ = prune_dead_sources(config, ["@dead"])
+                    # 与生产 mutator 一致：就地替换 channels（_update_config 忽略返回值）；
+                    # 候选传归一化键（生产中来自解析失败计数）
+                    new_cfg, _, _ = prune_dead_sources(config, ["dead"])
                     config["channels"] = new_cfg["channels"]
 
                 await asyncio.to_thread(server._update_config, mutator)
