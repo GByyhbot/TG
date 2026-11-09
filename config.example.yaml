@@ -38,6 +38,14 @@ runtime:
   sequential_updates: true
   entity_cache_limit: 256
   connect_retry_seconds: 30
+  # 失效频道源自动清除：连续 auto_prune_threshold 轮解析失败的 source 将从
+  # config.yaml 自动移除（带备份与通知）。判定有健康轮守卫：本轮至少 1 个
+  # source 解析成功才计数（全失败视为网络故障，不误删）。可从
+  # data/config-backups 恢复（保留最近 10 份）。
+  auto_prune_channels: true
+  auto_prune_threshold: 3
+  # 频道解析定时重检（秒）：发现运行中失效的频道。0 = 禁用。
+  channel_recheck_seconds: 21600
 
 maintenance:
   enabled: true

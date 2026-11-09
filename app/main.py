@@ -37,6 +37,7 @@ from .botproxy import start_botproxy
 from .db import Database
 from .limiter import DownloadLimiter
 from . import redis_conn
+from . import channel_guard
 from .notify import TelegramNotify, BotNotifier
 from .indexer import LibraryIndexer
 from .phash import difference_hash, perceptual_hash, similar_hash_pairs
@@ -208,6 +209,10 @@ CLIENT = TelegramClient(
 )
 
 CHANNEL_BY_ID = {}
+
+# AdminServer 实例引用：自动清除失效频道源时经其安全写回 config.yaml
+# （装配于 main()；admin 未启用时为 None，自动清除将跳过并告警）
+ADMIN_SERVER = None
 
 PROCESS_LOCK = asyncio.Lock()
 PROCESS_INFLIGHT = set()
@@ -1094,6 +1099,8 @@ async def resolve_channels():
 
         return
 
+    resolved_count = 0
+
     for info in entries:
 
         source = info[
@@ -1172,6 +1179,9 @@ async def resolve_channels():
                 entity_id
             ] = resolved
 
+            channel_guard.record_success(DATA_DIR, source)
+            resolved_count += 1
+
             log.info(
                 (
                     "频道已解析："
@@ -1184,13 +1194,18 @@ async def resolve_channels():
 
         except Exception as error:
 
+            error_kind = channel_guard.classify_error(error)
+            fail_count = channel_guard.record_failure(DATA_DIR, source, repr(error))
+
             log.exception(
                 (
-                    "无法解析频道 %r，"
+                    "无法解析频道 %r（%s，连续第 %d 次），"
                     "请确认 TG 账号已加入"
                     "该频道且 source 正确。"
                 ),
                 source,
+                error_kind,
+                fail_count,
             )
 
             await safe_notify(
@@ -1198,9 +1213,90 @@ async def resolve_channels():
                 "频道解析失败",
                 (
                     f"频道：{source}\n"
-                    f"错误：{repr(error)}"
+                    f"错误：{repr(error)}\n"
+                    f"连续失败：{fail_count} 次"
                 ),
             )
+
+    # ── 失效频道源自动清除 ─────────────────────────────
+    # 健康轮守卫：本轮至少 1 个 source 解析成功才判定（全失败 = 网络/代理故障，
+    # 不能作为频道失效的证据）。达到连续失败阈值的 source 经
+    # AdminServer._update_config 安全写回（备份 + dump 回验 + 热更）移除。
+    runtime_cfg = CFG.get("runtime", {}) or {}
+    if not bool(runtime_cfg.get("auto_prune_channels", True)):
+        return
+    threshold = max(2, int(runtime_cfg.get("auto_prune_threshold", 3)))
+    counters = channel_guard.load_failures(DATA_DIR)
+    if not counters or resolved_count < 1:
+        return
+    candidates = channel_guard.prune_candidates(counters, threshold)
+    if not candidates:
+        return
+    await auto_prune_dead_sources(candidates, counters, threshold)
+
+
+async def auto_prune_dead_sources(candidates, counters, threshold):
+    """把连续解析失败的 source 从 config.yaml 安全移除并通知。
+
+    写回走 AdminServer._update_config（备份 + dump 回验 + fsync），完成后
+    _notify_config_changed → apply_runtime_config 从磁盘重读配置，
+    检测到 channels 变化即重解析并重启历史补采——闭环无循环
+    （被清除源的计数器在写回成功后删除）。
+    """
+    server = ADMIN_SERVER
+    if server is None:
+        log.warning(
+            "检测到 %d 个连续失效频道源，但管理台未启用（无法安全写回 config.yaml），跳过自动清除：%s",
+            len(candidates),
+            ", ".join(candidates),
+        )
+        return
+
+    # 预检：候选可能已被用户手动移出配置，此时只需清计数器，不动配置
+    dead_keys = {str(source) for source in candidates}
+    still_present = any(
+        str(source) in dead_keys
+        for group in (load_config().get("channels") or [])
+        for source in (group.get("sources") or [])
+    )
+    if not still_present:
+        for source in candidates:
+            channel_guard.record_success(DATA_DIR, source)
+        return
+
+    def _mutator(config):
+        # _update_config 序列化的是传入的 config 本身（mutator 需就地修改），
+        # 这里把修剪后的 channels 表写回传入字典。
+        new_config, removed, disabled_groups = channel_guard.prune_dead_sources(config, candidates)
+        config["channels"] = new_config.get("channels")
+        auto_prune_dead_sources.report = (removed, disabled_groups)
+
+    auto_prune_dead_sources.report = None
+    try:
+        await asyncio.to_thread(server._update_config, _mutator)
+    except Exception:
+        log.exception("自动清除失效频道源失败（config.yaml 未变更）")
+        await safe_notify("error", "失效频道自动清除失败", "写回 config.yaml 时出错，已保留原配置。")
+        return
+
+    removed, disabled_groups = auto_prune_dead_sources.report or ([], [])
+    if not removed:
+        return
+    for source in candidates:
+        channel_guard.record_success(DATA_DIR, source)
+    detail_lines = [
+        f"• {source}（连续 {int((counters.get(str(source)) or {}).get('count') or threshold)} 次解析失败）"
+        for source in removed
+    ]
+    if disabled_groups:
+        detail_lines.append("分组因无剩余来源已停用：" + "、".join(disabled_groups))
+    detail_lines.append("可从 config-backups 恢复（保留最近 10 份）。")
+    log.warning("已自动移除失效频道源：%s", ", ".join(removed))
+    await safe_notify(
+        "send",
+        "🟠 已自动移除失效频道源\n\n"
+        + "\n".join(detail_lines),
+    )
 
 
 async def apply_runtime_config(channels=None):
@@ -2898,6 +2994,35 @@ async def cleanup_task():
     )
 
 
+async def channel_recheck_task():
+    """定时重检频道解析：发现运行中失效的频道（被移出群组/频道删除等），
+    累计失败计数并触发自动清除。间隔 0 = 禁用。"""
+
+    def cfg():
+        return CFG.get("runtime", {}) or {}
+
+    interval = max(0, int(cfg().get("channel_recheck_seconds", 21600)))
+    if interval <= 0:
+        return
+
+    async def run():
+        # 未连接时 get_entity 必然全失败，重检无意义且会污染失败计数
+        if not CLIENT.is_connected():
+            log.info("频道重检跳过：Telegram 未连接")
+            return
+        log.info("频道重检开始（%d 个已解析频道）", len(CHANNEL_BY_ID))
+        await resolve_channels()
+
+    await interval_task(
+        "频道重检",
+        run,
+        is_enabled=lambda: bool(cfg().get("auto_prune_channels", True))
+        and int(cfg().get("channel_recheck_seconds", 21600)) > 0,
+        get_interval=lambda: max(600, int(cfg().get("channel_recheck_seconds", 21600))),
+        heavy=False,
+    )
+
+
 async def database_maintenance_task():
     def cfg():
         return CFG.get("maintenance", {}) or {}
@@ -3068,6 +3193,7 @@ async def main():
     admin_server = None
     _admin_password = os.getenv("TG_ADMIN_PASSWORD", "")
     if CFG.get("admin", {}).get("enabled", False) and len(_admin_password) >= 12:
+        global ADMIN_SERVER
         admin_server = AdminServer(
             CFG.get("admin", {}),
             CONFIG_PATH,
@@ -3088,6 +3214,7 @@ async def main():
     main_loop = asyncio.get_running_loop()
 
     if admin_server is not None:
+        ADMIN_SERVER = admin_server
         try:
             mount_admin_router(admin_server)
             log.info("管理控制台已挂载到 Web API 同端口（/admin）")
@@ -3305,6 +3432,10 @@ async def main():
         dedupe_task()
     )
 
+    channel_recheck_task_runner = asyncio.create_task(
+        channel_recheck_task()
+    )
+
     cleanup_task_runner = asyncio.create_task(
         cleanup_task()
     )
@@ -3371,6 +3502,7 @@ async def main():
             maintenance_task_runner,
             disk_alert_task_runner,
             dedupe_task_runner,
+            channel_recheck_task_runner,
             cleanup_task_runner,
             stall_monitor_task_runner,
         ]
