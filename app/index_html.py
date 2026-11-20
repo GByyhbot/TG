@@ -124,6 +124,15 @@ body{margin:0;min-height:100vh;color:var(--text);
   .side-link{padding:0 10px;font-size:.78rem;height:32px}
   .content{padding:22px 14px 24px}
 }
+/* 手机端顶栏：导航换行到品牌下方满宽展开，避免 flex-end+溢出滚动把
+   「管理台」截断成单字且无滚动提示（2026-11-20 手机实测）。
+   主题按钮上提与品牌同行（order 调整），导航独占下方两行。 */
+@media(max-width:560px){
+  .sidebar{flex-wrap:wrap;row-gap:0;gap:10px}
+  .side-nav{order:3;flex-basis:100%;justify-content:flex-start;flex-wrap:wrap;padding:0 0 8px}
+  .side-foot{order:2;margin-left:auto}
+  .side-link{height:32px}
+}
 
 </style>
 </head>

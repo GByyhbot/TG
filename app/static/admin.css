@@ -129,7 +129,7 @@
 #rows.rows-grid .category-row { margin:0; }
 #rows.rows-grid .category-row .rule-grid { grid-template-columns:1fr; }
 @media(max-width:860px) { #rows.rows-grid { grid-template-columns:1fr; } }
-@media(max-width:719px) { #rows.rows-grid .category-row { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media(max-width:719px) { #rows.rows-grid .category-row { grid-template-columns:minmax(0,1fr); } }
 
 
 /* ===== 处理记录面板 ===== */
@@ -536,3 +536,13 @@ button,.btn{border-radius:var(--radius-ctrl)}
 .cards article[data-metric="monitored_channels"]>i{color:var(--chart-4);background:color-mix(in srgb,var(--chart-4) 14%,transparent)}
 .cards article[data-metric="database_size"]>i{color:var(--chart-3);background:color-mix(in srgb,var(--chart-3) 14%,transparent)}
 .cards article[data-metric="database_backups"]>i{color:var(--chart-2);background:color-mix(in srgb,var(--chart-2) 14%,transparent)}
+
+
+/* ===== 手机端顶栏：品牌行 + 满宽滚动导航行 =====
+   原布局中导航与品牌名在同一行抢宽度，390px 视口下 .hero-actions 被压到
+   ~200px，8 个页面入口折叠成小条完全不可发现（2026-11-20 手机实测）。 */
+@media(max-width:719px){
+  .hero-inner{height:auto;flex-wrap:wrap;padding:8px 14px 0;row-gap:2px}
+  .hero-actions{flex:1 1 100%;justify-content:flex-start;gap:4px;padding:6px 0 10px}
+  .theme-button .theme-label{display:none}
+}
