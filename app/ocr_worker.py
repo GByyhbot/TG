@@ -5,13 +5,17 @@ import sys
 
 
 def load_engine():
+    """ONNXRUNTIME 而非 OpenVINO：512MiB 容器内实测 OV 峰值 ~510MB
+    （与图片尺寸无关的运行时地板 ~460MB），叠加主进程必触发 memcg OOM
+    （2026-11-20 两次击杀垃圾图扫描子进程）；ORT@1280 峰值 362MB，
+    检出框数与 OV 完全一致，代价是单图推理慢 ~2.5 倍（仅后台扫描感知）。"""
     from rapidocr import RapidOCR, EngineType
     return RapidOCR(params={
-        'Det.engine_type': EngineType.OPENVINO,
-        'Cls.engine_type': EngineType.OPENVINO,
-        'Rec.engine_type': EngineType.OPENVINO,
-        'EngineConfig.openvino.inference_num_threads': 2,
-        'EngineConfig.openvino.num_streams': 1,
+        'Det.engine_type': EngineType.ONNXRUNTIME,
+        'Cls.engine_type': EngineType.ONNXRUNTIME,
+        'Rec.engine_type': EngineType.ONNXRUNTIME,
+        'EngineConfig.onnxruntime.intra_op_num_threads': 2,
+        'EngineConfig.onnxruntime.inter_op_num_threads': 1,
         'Global.log_level': 'error',
     })
 
@@ -20,10 +24,10 @@ def detect(engine, path):
     import numpy as np
     from PIL import Image
     with Image.open(path) as original:
-        original.draft('RGB', (1600, 1600))
+        original.draft('RGB', (1280, 1280))
         img = original.convert('RGB')
     try:
-        img.thumbnail((1600, 1600))
+        img.thumbnail((1280, 1280))
         width, height = img.size
         result = engine(np.asarray(img))
         if result is None or not result.txts:

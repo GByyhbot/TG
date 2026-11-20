@@ -2,16 +2,19 @@ from pathlib import Path
 # -*- coding: utf-8 -*-
 """OCR 垃圾图检测：聊天截屏 / 文字广告自动识别。
 
-判定规则（rapidocr 3.x + OpenVINO 实测）：
+判定规则（rapidocr 3.x 实测）：
   - 文字框数量 >= 8      → 聊天截屏（气泡 / 消息文本密集）
   - 文字面积占比 >= 0.08 → 文字广告（大字块占画面比例大）
 任一命中即判为垃圾图。正常照片（角落水印）通常 0~2 个框、占比 < 0.02。
-推理引擎：独立子进程中的 OpenVINO CPU；超时终止进程，下次调用重新加载。
+推理引擎：独立子进程中的 onnxruntime CPU（512MiB→640MiB 容器内实测
+OV 峰值 ~510MB 必触发 memcg OOM，ORT 峰值 362MB 且检出框数一致）；
+超时终止进程，下次调用重新加载。
 """
 import logging
 import os
 import time
 import threading
+import asyncio
 from functools import wraps
 
 _SCAN_WRITE_LOCK = threading.RLock()
@@ -75,6 +78,19 @@ REASON_LABELS = {
 
 def _load_engine():
     return _OCR_CLIENT
+
+
+def _notify_sync(notifier, text):
+    """工作线程内安全发通知：本模块跑在 to_thread 里，notifier.send/notify 是
+    协程，直接调用只会得到未 await 的 coroutine 并静默失败；借 notifier.client
+    的主事件循环投递，失败不影响扫描主流程。"""
+    loop = getattr(getattr(notifier, "client", None), "loop", None)
+    if loop is None or loop.is_closed():
+        return
+    try:
+        asyncio.run_coroutine_threadsafe(notifier.send(text), loop).result(timeout=15)
+    except Exception:
+        pass
 
 
 def engine_ready():
@@ -372,10 +388,7 @@ def scan_all_images(db, library_dir, data_dir, min_boxes=DEFAULT_MIN_BOXES,
         if log:
             log.info("垃圾图扫描完成：扫描 %d 张，发现 %d 张", scanned, found)
         if notifier is not None:
-            try:
-                notifier.notify(f"垃圾图扫描完成：扫描 {scanned} 张，发现疑似 {found} 张（聊天截屏/文字广告），可在管理台「垃圾图检测」页确认删除。")
-            except Exception:
-                pass
+            _notify_sync(notifier, f"垃圾图扫描完成：扫描 {scanned} 张，发现疑似 {found} 张（聊天截屏/文字广告），可在管理台「垃圾图检测」页确认删除。")
         return scanned, found
     except Exception as exc:
         SCAN_STATE["error"] = str(exc)
@@ -501,10 +514,7 @@ def delete_junk_items(db, library_dir, data_dir, ids, log=None, notifier=None):
     if log:
         log.info("删除垃圾图完成：成功 %d，失败 %d", ok, len(failed))
     if notifier is not None and ok:
-        try:
-            notifier.notify(f"已将 {ok} 张垃圾图移入回收站，7 天内可恢复。")
-        except Exception:
-            pass
+        _notify_sync(notifier, f"已将 {ok} 张垃圾图移入回收站，7 天内可恢复。")
     return ok, failed
 
 

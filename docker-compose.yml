@@ -5,7 +5,7 @@
     restart: unless-stopped
     env_file:
       - .env.admin
-    mem_limit: 512m
+    mem_limit: 640m
     cpus: 3
     init: true
     read_only: true

@@ -172,7 +172,7 @@ stateDiagram-v2
 
 当前服务器使用 CPU 推理。2026-09-28 在 1 GiB 隔离容器中测试：原始 CLIP、FP16 固定单张输入/单流/单编译线程，以及仅含 ReLU 的微型模型，均在 GPU 编译时报 `CL_OUT_OF_HOST_MEMORY`。微型模型也失败，因此不能归因于模型太大，当前宿主驱动与容器运行时组合未通过验证，具体根因尚未确定。Compose 不直通 `/dev/dri`，不挂载宿主 OpenCL/Intel 动态库；如要恢复 GPU，先验证微型模型，再测真实模型性能和输出一致性。
 
-CLIP 固定使用 CPUExecutionProvider，2 个计算线程并关闭线程空转；移除错误的 Azure GPU 回退逻辑和镜像 OpenCL 系统依赖。OpenVINO 仍用于 OCR 的 CPU 推理，限制为 2 个计算线程、1 个流。缩略图默认并发从 4 降为 2，减少同时解码大图的内存峰值，可通过 `THUMB_WORKERS` 调整。
+CLIP 固定使用 CPUExecutionProvider，2 个计算线程并关闭线程空转；移除错误的 Azure GPU 回退逻辑和镜像 OpenCL 系统依赖。OCR 的 CPU 推理同样走 onnxruntime（2026-11-20 由 OpenVINO 迁出：OV 运行时内存地板 ~460MB，在 512 MiB 容器内叠加主进程必触发 memcg OOM 击杀 OCR 子进程；ORT 峰值 362MB、检出框数一致），2 个计算线程、1 个流。缩略图默认并发从 4 降为 2，减少同时解码大图的内存峰值，可通过 `THUMB_WORKERS` 调整。
 
 AI 队列保留：持久化新图片分类、失败重试及分类版本状态，避免已完成图片重复推理。空队列每 30 秒检查一次，不会持续执行模型。
 

@@ -61,7 +61,7 @@
 
 ## 资源限制与模型
 
-当前 Compose 使用 `mem_limit: 512m`、`cpus: 3`、只读根文件系统和 64 MiB `/tmp`。物理内存限制不等于 RAM 加 swap 的总限制：当前服务器 `MemorySwap` 为 1073741824 字节，额外允许 512 MiB swap。若需禁止 swap，需显式设置 `memswap_limit: 512m` 并重新验证，本项目当前未设置该项。
+当前 Compose 使用 `mem_limit: 640m`（2026-11-20 由 512m 上调，配合 OCR 迁移 onnxruntime）、`cpus: 3`、只读根文件系统和 64 MiB `/tmp`。物理内存限制不等于 RAM 加 swap 的总限制：Compose 未设 `memswap_limit` 时默认 `MemorySwap = 2× mem_limit`，即额外约 640 MiB swap，具体以 Docker inspect 为准。若需禁止 swap，需显式设置 `memswap_limit: 640m` 并重新验证，本项目当前未设置该项。
 
 CLIP 使用 2 个计算线程，禁用线程空转及内存 arena；闲置 300 秒后释放会话和标签向量引用，下次使用重新加载。OCR 使用 2 个计算线程、1 个推理流，只允许一个未完成任务。缩略图默认 2 个工作线程，每批最多提交工作线程数两倍的任务，路径锁使用结束后回收。`THUMB_WORKERS` 是容器环境变量；仅写入未被 Compose 传入的 `.env` 项不会生效。
 
@@ -77,7 +77,7 @@ docker compose up -d --no-build --force-recreate tgcollector
 
 历史验证：512 MiB、禁用 swap 的隔离容器中真实 CLIP 单张推理成功；另一次 1 GiB 隔离测试中 CLIP 释放前后 RSS 约为 380.1 → 51.6 MiB。这些是特定测试条件的结果，不是生产峰值保证。生产同时缓存模型、解码大图或重建向量时仍需观察内存与 swap。
 
-GPU 当前停用。原始 CLIP、FP16 单流方案和微型 ReLU 模型均在当前宿主驱动/容器组合中报 GPU 编译错误，不能简单归因为模型过大。未挂载 `/dev/dri` 或宿主 OpenCL 库；保留 OpenVINO 是为了 OCR CPU 推理。
+GPU 当前停用。原始 CLIP、FP16 单流方案和微型 ReLU 模型均在当前宿主驱动/容器组合中报 GPU 编译错误，不能简单归因为模型过大。未挂载 `/dev/dri` 或宿主 OpenCL 库；OCR CPU 推理已于 2026-11-20 迁移到 onnxruntime（内存余量考虑）。
 
 ## 图库检测与删除
 

@@ -27,11 +27,11 @@ Telegram 图片采集与图库管理服务，提供历史补采、实时监听�
 | 服务器项目目录 | `/vol1/1000/TG` |
 | 原图目录 | `/vol2/1000/TG图库`，容器内 `/data/library` |
 | Web / Bot 代理 | 容器端口 `8090` / `8091`；宿主默认 `58231` / `59311` |
-| 容器资源 | 内存上限 **512 MiB**，CPU 配额 **3 核** |
-| 推理方式 | CLIP：ONNX Runtime CPU；OCR：OpenVINO CPU |
+| 容器资源 | 内存上限 **640 MiB**，CPU 配额 **3 核**（2026-11-20 由 512 MiB 上调：OCR 换 onnxruntime 后最坏合计 ~530MB，512 MiB 无余量） |
+| 推理方式 | CLIP：ONNX Runtime CPU；OCR：onnxruntime CPU（2026-11-20 由 OpenVINO 迁出，峰值 510→362MB，检出质量一致） |
 | GPU | 不直通设备、不挂载宿主 GPU 驱动库 |
 
-Compose 未显式设置 swap 上限；最近服务器检查允许 RAM 与 swap 合计 1 GiB，即额外最多 512 MiB swap。具体以 Docker inspect 为准。CPU 配额与模型计算线程数不同，CLIP、OCR 各使用 2 个计算线程。
+Compose 未显式设置 swap 上限；mem_limit 上调后默认 MemorySwap = 2× mem_limit，额外 swap 余量以 Docker inspect 为准。CPU 配额与模型计算线程数不同，CLIP、OCR 各使用 2 个计算线程。
 
 ## 首次部署
 

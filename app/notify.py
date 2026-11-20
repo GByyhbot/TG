@@ -112,6 +112,10 @@ class TelegramNotify:
             log.exception("通知发送失败：%s", target)
             return False
 
+    async def notify(self, text):
+        """safe_notify(kind="notify") 的目标方法：与 send 同义。"""
+        return await self.send(text)
+
     async def startup(self, channel_count, proxy, library):
         if not self.report_enabled("startup"):
             return False

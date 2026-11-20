@@ -485,6 +485,7 @@ def _score_and_decide(sim, cfg, allowed, path=None, default_threshold=0.42):
     return hits, decisions, near_threshold or close_pair
 
 
+@_serialized_clip
 def clip_analyze(path, cfg):
     """运行一次 CLIP，并返回标签、完整分数、延迟、低置信度和错误状态。
 
@@ -492,6 +493,10 @@ def clip_analyze(path, cfg):
     - crop_fusion=true：整图 + 上/中/下局部裁剪各打分一次，逐标签取最大（局部特征不被中心裁剪丢失）；
     - 多 prompt（| 分隔）：每条描述生成一行向量，取该标签全部描述的最大相似度；
     - negative_prompt（可选）：扣除负面描述相似度后再按阈值取舍。
+
+    必须持 _CLIP_LOCK：否则 release_idle_model 可在本函数 _clip_load 与
+    使用 _CLIP["labels"] 之间把模型卸载（labels 变 None → AttributeError），
+    实际生产已触发过一次（2026-11-20 13:39）。
     """
     import numpy as np
     started = time.perf_counter()

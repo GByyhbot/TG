@@ -35,6 +35,14 @@ class TelegramNotifyTests(unittest.IsolatedAsyncioTestCase):
             link_preview=False,
         )
 
+    async def test_notify_alias_delegates_to_send(self):
+        # safe_notify(kind="notify") 全线依赖该方法（2026-11-20 前缺失导致 5 处通知静默失败）
+        self.assertTrue(hasattr(TelegramNotify, "notify"))
+        with patch.object(self.notifier, "send", new=AsyncMock(return_value=True)) as mock_send:
+            result = await self.notifier.notify("hi")
+        self.assertTrue(result)
+        mock_send.assert_awaited_once_with("hi")
+
     async def test_startup_template_escapes_dynamic_values(self):
         await self.notifier.startup(
             channel_count=3,
