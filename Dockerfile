@@ -27,6 +27,16 @@ RUN pip install --no-cache-dir --no-compile \
 
 COPY app /app/app
 
+# Intel 核显推理运行时（compute-runtime 26.35.39758.10 + IGC 2.41.5 + gmmlib 22.10）。
+# 飞牛自带的 26.27 及以下在容器内设备枚举段错误（Gen12 核显已知 bug，
+# 见 openvino#38101，26.35 官方修复）；镜像内自包含这套驱动后不依赖系统 GPU 栈版本。
+# deb 来源 https://github.com/intel/compute-runtime/releases/tag/26.35.39758.10，sha256 已核对。
+COPY vendor/gpu/*.deb /tmp/gpu-debs/
+RUN apt-get update -qq && apt-get install -y --no-install-recommends -qq \
+      libze1 ocl-icd-libopencl1 >/dev/null 2>&1; \
+    dpkg -i /tmp/gpu-debs/*.deb >/dev/null 2>&1; \
+    ldconfig && rm -rf /var/lib/apt/lists/* /tmp/gpu-debs
+
 # read_only 根文件系统下运行时 /root 不可写：预置 OpenVINO telemetry opt-out 文件
 # （内容 0 = DECLINED），消除 “Failed to create openvino_telemetry file” 告警并关闭遥测。
 # 放在 COPY app 之后，避免使前面的 pip 依赖层缓存失效。

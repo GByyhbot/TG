@@ -47,7 +47,12 @@ runtime:
   # 频道解析定时重检（秒）：发现运行中失效的频道。0 = 禁用。
   channel_recheck_seconds: 21600
   # ── 资源占用调优（512M / 3 核容器默认已保守，一般无需调整）──
-  # ONNX 推理计算线程数（CLIP/OCR 共用工厂）：留 1 核给主循环与下载
+  # 推理设备（CLIP / NudeNet / 文本编码器共用工厂）：
+  #   auto = 核显 GPU 优先（OpenVINO GPU，需 compose 透传 /dev/dri 与镜像内置
+  #          compute-runtime ≥26.35），失败自动回退 CPU；cpu = 强制 CPU。
+  # N100 核显实测 CLIP ~140ms/张（CPU 650-950ms），推理期间 CPU 基本空闲。
+  inference_device: gpu
+  # ONNX 推理计算线程数（CPU 路径）：留 1 核给主循环与下载
   onnx_threads: 2
   # 缩略图生成工线程数（热更生效；0 = 沿用 THUMB_WORKERS 环境变量，默认 2）
   thumb_workers: 2

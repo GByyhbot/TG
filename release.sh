@@ -53,6 +53,11 @@ validate_phase() {
   # 运行时的 512M 约束仍由 Compose 强制，此处放宽只影响验证环境。
   VALIDATE_MEM=805306368
   docker tag "$OLD_IMAGE" "tg-tgcollector:prev-$TS"
+  # GPU 驱动 deb（~112MB）不随发布包上传：从运行目录复制进构建上下文。
+  # 这里容错跳过（测试环境无 vendor 目录）；Dockerfile 的 COPY vendor/gpu/*.deb
+  # 是硬依赖，vendor 真缺失时构建阶段会明确报错。
+  mkdir -p "$STAGE/vendor/gpu"
+  cp "$PROJECT_DIR"/vendor/gpu/*.deb "$STAGE/vendor/gpu/" 2>/dev/null || true
   docker build --label "tg.release=$TS" -t "$CANDIDATE" "$STAGE"
   # Candidate environment, no live credentials, data or Telegram sessions.
   docker run --rm --network none --read-only --memory "$VALIDATE_MEM" --memory-swap "$VALIDATE_MEM" --cpus 2 --tmpfs /tmp:size=64m \

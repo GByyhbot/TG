@@ -5,14 +5,22 @@
     restart: unless-stopped
     env_file:
       - .env.admin
-    mem_limit: 640m
+    mem_limit: 1g
     cpus: 3
     init: true
     read_only: true
     security_opt:
       - no-new-privileges:true
+    # 核显推理（OpenVINO GPU）：render 节点即可，card0 供驱动查询；
+    # group 44=video 105=render，与宿主机 /dev/dri 属组一致。
+    devices:
+      - /dev/dri/renderD128
+      - /dev/dri/card0
+    group_add:
+      - "44"
+      - "105"
     tmpfs:
-      - /tmp:size=64m
+      - /tmp:size=160m
 
     healthcheck:
       test: ["CMD", "python", "-m", "app.healthcheck"]
