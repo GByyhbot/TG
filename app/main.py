@@ -2255,6 +2255,9 @@ async def rebuild_dhash_all():
 async def scan_similar_all():
     """生成相似图候选，人工确认后移入回收站。"""
     global SIMILAR_SCAN_RESULT
+    # 函数作用域导入：save_candidates 与 _plan_candidates 同用（曾因把导入
+    # 收进 _plan_candidates 局部作用域，导致此处 NameError 使扫描必失败）。
+    from . import similar_review
 
     def _do_scan():
         records = []
@@ -2287,7 +2290,6 @@ async def scan_similar_all():
     def _plan_candidates(pairs):
         """候选规划同步主体：批量取整行 + 文件存在性检查，在线程池执行，
         不再在事件循环上逐对阻塞 IO。"""
-        from . import similar_review
         records = DB.get_images_full([i for pair in pairs for i in pair])
         candidates = []
         planned_drops = set()
