@@ -126,7 +126,7 @@ body{margin:0;min-height:100vh;color:var(--text-main);background:radial-gradient
 </style>
 </head>
 <body>
-<div class="login-card">
+<div class="login-card ui-auth-shell">
   <button type="button" class="theme-toggle" id="theme-toggle" aria-label="切换深浅主题"><span aria-hidden="true">🌙</span></button>
   <div class="brand"><div class="brand-mark">TG</div><div><h1>TG 图库控制台</h1><p>采集状态、分类规则与维护操作集中管理</p></div></div>
   <form method="post" action="/admin/login" autocomplete="on">

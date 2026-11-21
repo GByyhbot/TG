@@ -4,7 +4,7 @@ GALLERY_HTML = """<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark light">
-<meta name="theme-color" content="#0b0d12">
+<meta name="theme-color" content="#0e1024">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <title>TG 私人图库</title>
@@ -36,6 +36,8 @@ button,input,select{font:inherit}
 .shell{position:relative;z-index:1;display:flex;flex-direction:column;width:min(2400px,calc(100% - var(--space-8)));min-height:100svh;margin:0 auto;padding:var(--space-5) 0 96px}
 body.sel-mode .shell{padding-bottom:156px}
 .gallery-sticky{position:sticky;top:0;z-index:60;display:flex;flex-direction:column;gap:var(--space-3);padding-top:var(--space-3)}
+/* 图库页顶栏不吸顶：筛选簇自行吸顶（避免双层粘叠） */
+.ui-topbar{position:static}
 header{display:flex;justify-content:space-between;align-items:center;gap:var(--space-4);padding:10px var(--space-4);border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--hero);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);box-shadow:var(--shadow-2)}
 .brand{display:flex;align-items:center;gap:var(--space-3)}
 .mark{display:grid;place-items:center;width:36px;height:36px;border-radius:var(--radius-md);color:var(--btn-primary-text);background:var(--grad);box-shadow:var(--shadow-1)}
@@ -43,8 +45,6 @@ header{display:flex;justify-content:space-between;align-items:center;gap:var(--s
 h1{margin:0;font-size:clamp(1.02rem,2.2vw,1.3rem);letter-spacing:.04em;font-weight:700}
 .subtitle{margin:2px 0 0;color:var(--text-sub);font-size:var(--fs-12)}
 .header-actions{display:flex;align-items:center;gap:var(--space-2)}
-.home-link{height:36px;display:inline-flex;align-items:center;padding:0 var(--space-3);color:var(--text-sub);border:1px solid var(--border);border-radius:var(--radius-md);background:transparent;text-decoration:none;font-size:var(--fs-12);font-weight:550;flex:none;transition:background var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out),border-color var(--dur-fast) var(--ease-out)}
-.home-link:hover{background:var(--soft);color:var(--text-main)}
 .theme-toggle-btn,.settings-trigger{display:grid;place-items:center;width:36px;height:36px;color:var(--text-main);border:1px solid var(--border);border-radius:var(--radius-md);background:transparent;cursor:pointer;font-size:.95rem;flex:none;transition:background var(--dur-fast) var(--ease-out),border-color var(--dur-fast) var(--ease-out)}
 .theme-toggle-btn:hover,.settings-trigger:hover{background:var(--soft);border-color:color-mix(in srgb,var(--accent) 40%,var(--border))}
 .settings-trigger svg{width:18px;height:18px}
@@ -259,7 +259,7 @@ input:focus,select:focus{border-color:color-mix(in srgb,var(--accent) 60%,var(--
 
 /* ── 响应式（1100 由 ui.css 外壳承接；页内 760/520） ── */
 @media(max-width:760px){.shell{width:min(620px,calc(100% - 18px));padding:var(--space-4) 0 96px}.gallery-sticky{gap:var(--space-2)}.header{flex-direction:column;align-items:stretch}.header-actions{width:100%;gap:6px;flex-wrap:nowrap;justify-content:flex-start;overflow-x:auto;scrollbar-width:none}.header-actions::-webkit-scrollbar{display:none}.home-link{padding:0 10px;flex:none}.image-grid{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:var(--space-2)}.album-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.category-bar{flex-wrap:wrap}.category-bar .category-tabs,.category-bar .tab-scroll-btn{order:1}.category-bar .category-tabs{flex-basis:calc(100% - 76px)}.category-bar .filter-toggle,.category-bar .view-toggle{order:2}.filter-panel{grid-template-columns:1fr 1fr}.gallery-tools{align-items:stretch}.gallery-search{flex:1 1 0;width:auto;max-width:none}.gallery-search input{min-width:0}.gallery-search button{display:none}.gallery-search-clear{padding-inline:10px}.lightbox-bottom{width:calc(100% - 32px);justify-content:center;flex-wrap:wrap}.lightbox-info{max-width:100%}}
-@media(max-width:520px){.subtitle{display:none}.header-actions .home-link:first-child{display:none}.filter-panel{grid-template-columns:1fr}.filter-toggle{flex:1}.gallery-frame{padding:6px}}
+@media(max-width:520px){.subtitle{display:none}.filter-panel{grid-template-columns:1fr}.filter-toggle{flex:1}.gallery-frame{padding:6px}}
 
 button{transition:transform 120ms var(--ease-out),background var(--dur-fast) var(--ease-out),border-color var(--dur-fast) var(--ease-out),box-shadow var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out)}
 button:active:not(:disabled){transform:scale(.97)}
@@ -269,6 +269,20 @@ button:disabled{cursor:not-allowed;opacity:.5}
 <body>
 <a href="#main-content" class="skip-link">跳到主要内容</a>
 <div id="pageBackdrop" class="page-backdrop" aria-hidden="true"></div>
+<header class="ui-topbar">
+<div class="ui-topbar-inner">
+<div class="ui-brand"><span class="ui-brand-mark" aria-hidden="true">TG</span><span class="ui-brand-name">TG 图库</span></div>
+<nav class="ui-nav" aria-label="主导航">
+<a class="ui-nav-link" href="/">🧰 工具箱</a>
+<a class="ui-nav-link active" href="/gallery" aria-current="page">🖼 图库</a>
+<a class="ui-nav-link" href="/admin">⚙ 控制台</a>
+<a class="ui-nav-link" href="/admin/similar">🔍 相似审核</a>
+</nav>
+<div class="ui-topbar-tools">
+<button id="themeToggle" class="ui-btn ghost small" type="button" title="切换主题" aria-label="切换主题">🌙</button>
+</div>
+</div>
+</header>
 <div id="lightbox" class="lightbox" role="dialog" aria-modal="true" aria-label="图片查看" hidden>
 <button class="lightbox-close" onclick="closeLightbox()" aria-label="关闭">&times;</button>
 <button class="lightbox-nav prev" id="lightboxPrev" onclick="navLightbox(-1)" aria-label="上一张">&lsaquo;</button>
@@ -290,10 +304,7 @@ button:disabled{cursor:not-allowed;opacity:.5}
 <div><h1>私人图库</h1><p class="subtitle">浏览与发现</p></div>
 </div>
 <div class="header-actions">
-<a class="home-link" href="/">&larr; 首页</a>
-<a class="home-link" href="/admin">⚙ 管理</a>
 <span id="authBadge" class="auth-badge auth-unknown" title="认证状态">…</span>
-<button id="themeToggle" class="theme-toggle-btn" type="button" title="切换主题">🌙</button>
 <div class="settings-wrap">
 <button id="settingsToggle" class="settings-trigger" type="button" aria-expanded="false" aria-controls="backgroundSettings" title="随机背景设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="3"></rect><circle cx="9" cy="10" r="2"></circle><path d="m5 18 4.4-4.3a2 2 0 0 1 2.8 0l1.4 1.4 1.2-1.2a2 2 0 0 1 2.8 0L20 16.3"></path></svg></button>
 <aside id="backgroundSettings" class="settings-popover" hidden>

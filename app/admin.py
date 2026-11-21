@@ -1274,14 +1274,14 @@ def render_ai_classify_page(
             y = py(v)
             grid += (
                 '<line x1="' + str(PL) + '" y1="' + f"{y:.1f}" + '" x2="' + str(W - PR)
-                + '" y2="' + f"{y:.1f}" + '" stroke="rgba(128,128,128,0.16)"/>'
+                + '" y2="' + f"{y:.1f}" + '" stroke="var(--line)"/>'
                 '<text x="' + str(PL - 5) + '" y="' + f"{y + 3:.1f}" + '" class="cv-t">' + f"{v:.2f}" + "</text>"
             )
         for t in (0.30, 0.40, 0.50, 0.60):
             xv = px(t)
             grid += (
                 '<line x1="' + f"{xv:.1f}" + '" y1="' + str(PT) + '" x2="' + f"{xv:.1f}"
-                + '" y2="' + str(H - PB) + '" stroke="rgba(128,128,128,0.14)"/>'
+                + '" y2="' + str(H - PB) + '" stroke="var(--line)"/>'
                 '<text x="' + f"{xv - 8:.1f}" + '" y="' + str(H - 4) + '" class="cv-t">' + f"{t:.2f}" + "</text>"
             )
         pts_p = " ".join(f"{px(p['t']):.1f},{py(p['p']):.1f}" for p in curve)
@@ -1292,21 +1292,21 @@ def render_ai_classify_page(
         if 0.30 <= cur_t <= 0.60:
             marks += (
                 '<line x1="' + f"{px(cur_t):.1f}" + '" y1="' + str(PT) + '" x2="' + f"{px(cur_t):.1f}"
-                + '" y2="' + str(H - PB) + '" stroke="#9EACEA" stroke-width="1.4" stroke-dasharray="4,3"/>'
-                '<text x="' + f"{px(cur_t) - 22:.1f}" + '" y="' + str(PT + 10) + '" class="cv-t" fill="#9EACEA">当前 ' + f"{cur_t:.2f}" + "</text>"
+                + '" y2="' + str(H - PB) + '" stroke="var(--info)" stroke-width="1.4" stroke-dasharray="4,3"/>'
+                '<text x="' + f"{px(cur_t) - 22:.1f}" + '" y="' + str(PT + 10) + '" class="cv-t" fill="var(--info)">当前 ' + f"{cur_t:.2f}" + "</text>"
             )
         if 0.30 <= sug_t <= 0.60:
             marks += (
                 '<line x1="' + f"{px(sug_t):.1f}" + '" y1="' + str(PT) + '" x2="' + f"{px(sug_t):.1f}"
-                + '" y2="' + str(H - PB) + '" stroke="#52C41A" stroke-width="1.4" stroke-dasharray="6,3"/>'
-                '<text x="' + f"{px(sug_t) + 4:.1f}" + '" y="' + str(PT + 10) + '" class="cv-t" fill="#52C41A">建议 ' + f"{sug_t:.2f}" + "</text>"
+                + '" y2="' + str(H - PB) + '" stroke="var(--success)" stroke-width="1.4" stroke-dasharray="6,3"/>'
+                '<text x="' + f"{px(sug_t) + 4:.1f}" + '" y="' + str(PT + 10) + '" class="cv-t" fill="var(--success)">建议 ' + f"{sug_t:.2f}" + "</text>"
             )
         return (
             '<svg class="ai-calib" viewBox="0 0 ' + str(W) + " " + str(H) + '" role="img" aria-label="标签 ' + str(x.get("label") or "")
-            + ' 校准曲线">' + grid + '<polyline points="' + pts_p + '" fill="none" stroke="#8BC8EA" stroke-width="2"/>'
-            + '<polyline points="' + pts_r + '" fill="none" stroke="#F4B393" stroke-width="2"/>' + marks
-            + '<text x="' + str(PL) + '" y="' + str(H - 4) + '" class="calib-legend" fill="#8BC8EA">— 精确率</text>'
-            + '<text x="' + str(PL + 80) + '" y="' + str(H - 4) + '" class="calib-legend" fill="#F4B393">— 召回率</text>'
+            + ' 校准曲线">' + grid + '<polyline points="' + pts_p + '" fill="none" stroke="var(--chart-2)" stroke-width="2"/>'
+            + '<polyline points="' + pts_r + '" fill="none" stroke="var(--warning)" stroke-width="2"/>' + marks
+            + '<text x="' + str(PL) + '" y="' + str(H - 4) + '" class="calib-legend" fill="var(--chart-2)">— 精确率</text>'
+            + '<text x="' + str(PL + 80) + '" y="' + str(H - 4) + '" class="calib-legend" fill="var(--warning)">— 召回率</text>'
             + "</svg>"
         )
     def _metric_row_short(x, csrf):
