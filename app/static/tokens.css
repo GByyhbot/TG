@@ -1,115 +1,163 @@
 /* ============================================================
-   全站设计令牌 · 靛夜（渐变玻璃）· 唯一权威
+   全站设计令牌 · 靛夜现代化 · 唯一权威（ui 重构 2026-11-21）
    ------------------------------------------------------------
-   深色为默认（靖夜），浅色经 [data-theme="light"] 覆盖（玻璃白）。
-   主强调 = 三色渐变 --grad（靛蓝→紫→青）。
-   admin 系（--primary/--surface/--soft/--hero/--card-color/--border-color/
-   --text-secondary/--btn-primary-bg/--btn-primary-text/--fill-track/--img-bg/
-   --shadow/--shadow-soft/--ctrl-radius）与前台系（--accent/--panel/--bg/
-   --radius）双名同值。
-   页面私有变量（--accent2/--err/--panel-solid）在各自页面定义。
+   品牌基准：靛蓝→紫→青三色渐变，深靛底。深色默认，
+   浅色经 [data-theme="light"] 以同名变量重定义（机主裁决 D1）。
+   标尺令牌（圆角/间距/字号/动效/阴影）为 ui.css 的唯一取值来源；
+   历史双名（admin 系 / 前台系）全部保留为别名，老页面零破坏。
    ============================================================ */
 
 :root {
   color-scheme: dark;
   font-family: Inter, "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
 
-  /* 背景：深靛夜 + 径向氛围光（光晕由 body/页面自行叠加） */
-  --bg: #0e1024;
-  --bg2: #171a35;
-  --surface: rgba(255, 255, 255, .045);
-  --soft: rgba(255, 255, 255, .07);
-  --panel: rgba(255, 255, 255, .05);
-  --hero: rgba(14, 16, 36, .72);
+  /* ── 背景：base（页面底）/ panel（面板）/ raised（浮起面） ── */
+  --bg-base: #0e1024;
+  --bg-panel: rgba(255, 255, 255, .05);
+  --bg-raised: rgba(255, 255, 255, .08);
 
-  --line: rgba(255, 255, 255, .09);
-  --fill-track: rgba(255, 255, 255, .08);
-  --img-bg: rgba(255, 255, 255, .04);
+  /* ── 边框 ── */
+  --border: rgba(255, 255, 255, .09);
+  --border-strong: rgba(255, 255, 255, .16);
 
-  --text: #f1f2f8;
-  --muted: #9aa0c3;
-  --faint: #646a94;
-  --text-secondary: #9aa0c3;
-  --border-color: rgba(255, 255, 255, .09);
-  --card-color: rgba(255, 255, 255, .045);
+  /* ── 文字：主 / 次 / 弱 ── */
+  --text-main: #f1f2f8;
+  --text-sub: #9aa0c3;
+  --text-weak: #646a94;
 
-  /* 渐变主强调（靛蓝→紫→青） */
-  --grad: linear-gradient(120deg, #818cf8, #c084fc 55%, #22d3ee);
-  --primary: #818cf8;
-  --primary-dark: #6366f1;
-  --primary-soft: rgba(129, 140, 248, .14);
+  /* ── 品牌强调（靛蓝）及其交互态 ── */
   --accent: #818cf8;
-  --accent-strong: #a5b4fc;
-  --btn-primary-bg: linear-gradient(120deg, #818cf8, #c084fc 55%, #22d3ee);
-  --btn-primary-text: #0e1024;
+  --accent-hover: #a5b4fc;
+  --accent-active: #6366f1;
+  --accent-soft: rgba(129, 140, 248, .14);
 
-  /* 状态色 */
-  --danger: #fb7185;
-  --danger-soft: rgba(251, 113, 133, .13);
+  /* ── 语义色（success / warning / danger / info） ── */
   --success: #34d399;
   --success-soft: rgba(52, 211, 153, .13);
   --warning: #fbbf24;
   --warning-soft: rgba(251, 191, 36, .13);
+  --danger: #fb7185;
+  --danger-soft: rgba(251, 113, 133, .13);
+  --info: #38bdf8;
+  --info-soft: rgba(56, 189, 248, .13);
 
-  /* 阴影：带主色光晕 */
-  --shadow-card: 0 4px 18px rgba(5, 6, 20, .35);
-  --shadow-float: 0 16px 48px rgba(5, 6, 20, .5), 0 4px 18px rgba(129, 140, 248, .12);
-  --shadow: var(--shadow-float);
-  --shadow-soft: var(--shadow-card);
-
-  /* 圆角令牌 */
-  --radius-card: 16px;
-  --radius-ctrl: 10px;
+  /* ── 圆角：8 / 12 / 16 / 999 ── */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
   --radius-pill: 999px;
-  --radius: 16px;
-  --ctrl-radius: 10px;
 
-  /* 图表分类色板（靛夜协调色） */
+  /* ── 阴影三级（1 面板 / 2 卡片 / 3 浮层，带品牌光晕） ── */
+  --shadow-1: 0 2px 10px rgba(5, 6, 20, .3);
+  --shadow-2: 0 4px 18px rgba(5, 6, 20, .35);
+  --shadow-3: 0 16px 48px rgba(5, 6, 20, .5), 0 4px 18px rgba(129, 140, 248, .12);
+
+  /* ── 间距标尺（4 的倍数） ── */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+
+  /* ── 字号标尺 ── */
+  --fs-12: 12px;
+  --fs-13: 13px;
+  --fs-14: 14px;
+  --fs-16: 16px;
+  --fs-20: 20px;
+  --fs-24: 24px;
+
+  /* ── 动效：时长与缓动（仅 transform/opacity 使用） ── */
+  --dur-fast: 150ms;
+  --dur-slow: 250ms;
+  --ease-out: cubic-bezier(.22, .61, .36, 1);
+  --ease-inout: cubic-bezier(.4, 0, .2, 1);
+
+  /* ── 品牌渐变（靛蓝→紫→青） ── */
+  --grad: linear-gradient(120deg, #818cf8, #c084fc 55%, #22d3ee);
+
+  /* ── 图表分类色板（靛夜协调色） ── */
   --chart-1: #818cf8;
   --chart-2: #22d3ee;
   --chart-3: #f472b6;
   --chart-4: #fbbf24;
   --chart-5: #34d399;
   --chart-6: #c084fc;
+
+  /* ============================================================
+     历史别名（双名同值）：admin 系 + 前台系，老页面零破坏依赖
+     ============================================================ */
+  --bg: var(--bg-base);
+  --bg2: #171a35;
+  --surface: rgba(255, 255, 255, .045);
+  --soft: rgba(255, 255, 255, .07);
+  --panel: rgba(255, 255, 255, .05);
+  --hero: rgba(14, 16, 36, .72);
+
+  --line: var(--border);
+  --fill-track: rgba(255, 255, 255, .08);
+  --img-bg: rgba(255, 255, 255, .04);
+
+  --text: var(--text-main);
+  --muted: var(--text-sub);
+  --faint: var(--text-weak);
+  --text-secondary: var(--text-sub);
+  --border-color: var(--border);
+  --card-color: var(--bg-panel);
+
+  --primary: var(--accent);
+  --primary-dark: var(--accent-active);
+  --primary-soft: var(--accent-soft);
+  --accent-strong: var(--accent-hover);
+  --btn-primary-bg: var(--grad);
+  --btn-primary-text: #0e1024;
+
+  --shadow-card: var(--shadow-2);
+  --shadow-float: var(--shadow-3);
+  --shadow: var(--shadow-3);
+  --shadow-soft: var(--shadow-2);
+
+  --radius-card: var(--radius-lg);
+  --radius-ctrl: var(--radius-md);
+  --radius: var(--radius-lg);
+  --ctrl-radius: var(--radius-md);
 }
 
 [data-theme="light"] {
   color-scheme: light;
 
-  --bg: #eef0fa;
-  --bg2: #f8f7fe;
-  --surface: rgba(255, 255, 255, .82);
-  --soft: rgba(255, 255, 255, .95);
-  --panel: rgba(255, 255, 255, .75);
-  --hero: rgba(238, 240, 250, .8);
+  --bg-base: #eef0fa;
+  --bg-panel: rgba(255, 255, 255, .75);
+  --bg-raised: rgba(255, 255, 255, .95);
 
-  --line: rgba(23, 23, 60, .1);
-  --fill-track: rgba(23, 23, 60, .07);
-  --img-bg: #e6e8f5;
+  --border: rgba(23, 23, 60, .1);
+  --border-strong: rgba(23, 23, 60, .18);
 
-  --text: #1c1e3a;
-  --muted: #5d6284;
-  --faint: #8b90b4;
-  --text-secondary: #5d6284;
-  --border-color: rgba(23, 23, 60, .1);
-  --card-color: rgba(255, 255, 255, .82);
+  --text-main: #1c1e3a;
+  --text-sub: #5d6284;
+  --text-weak: #8b90b4;
 
-  --primary: #6366f1;
-  --primary-dark: #4f46e5;
-  --primary-soft: rgba(99, 102, 241, .12);
   --accent: #6366f1;
-  --accent-strong: #4f46e5;
-  --btn-primary-text: #ffffff;
+  --accent-hover: #4f46e5;
+  --accent-active: #4338ca;
+  --accent-soft: rgba(99, 102, 241, .12);
 
-  --danger: #e11d48;
-  --danger-soft: #ffe9ee;
   --success: #059669;
   --success-soft: #e6faf2;
   --warning: #b45309;
   --warning-soft: #fef3d9;
+  --danger: #e11d48;
+  --danger-soft: #ffe9ee;
+  --info: #0284c7;
+  --info-soft: #e0f2fe;
 
-  --shadow-card: 0 4px 16px rgba(35, 38, 90, .07);
-  --shadow-float: 0 16px 40px rgba(35, 38, 90, .12), 0 4px 18px rgba(99, 102, 241, .08);
+  --shadow-1: 0 2px 8px rgba(35, 38, 90, .06);
+  --shadow-2: 0 4px 16px rgba(35, 38, 90, .07);
+  --shadow-3: 0 16px 40px rgba(35, 38, 90, .12), 0 4px 18px rgba(99, 102, 241, .08);
 
   --chart-1: #6366f1;
   --chart-2: #0891b2;
@@ -117,6 +165,31 @@
   --chart-4: #d97706;
   --chart-5: #059669;
   --chart-6: #9333ea;
+
+  /* 历史别名（浅色） */
+  --bg: var(--bg-base);
+  --bg2: #f8f7fe;
+  --surface: rgba(255, 255, 255, .82);
+  --soft: rgba(255, 255, 255, .95);
+  --panel: rgba(255, 255, 255, .75);
+  --hero: rgba(238, 240, 250, .8);
+
+  --line: var(--border);
+  --fill-track: rgba(23, 23, 60, .07);
+  --img-bg: #e6e8f5;
+
+  --text: var(--text-main);
+  --muted: var(--text-sub);
+  --faint: var(--text-weak);
+  --text-secondary: var(--text-sub);
+  --border-color: var(--border);
+  --card-color: var(--bg-panel);
+
+  --primary: var(--accent);
+  --primary-dark: var(--accent-active);
+  --primary-soft: var(--accent-soft);
+  --accent-strong: var(--accent-hover);
+  --btn-primary-text: #ffffff;
 }
 
 /* ---------- 共享原语 ---------- */
@@ -148,4 +221,13 @@
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
+  html { scroll-behavior: auto; }
 }

@@ -18,11 +18,12 @@ GALLERY_HTML = """<!doctype html>
 })();
 if('serviceWorker' in navigator){navigator.serviceWorker.register('/sw.js').catch(function(){})}
 </script>
-<link rel="stylesheet" href="/tokens.css?v=20261109a">
+<link rel="stylesheet" href="/tokens.css?v=20261121a">
+<link rel="stylesheet" href="/ui.css?v=20261121a">
 <style>
 *{box-sizing:border-box}[hidden]{display:none!important}
 body{margin:0;min-height:100vh;color:var(--text);background:radial-gradient(ellipse 60% 42% at 15% 0%,rgba(129,140,248,.13),transparent 60%),radial-gradient(ellipse 50% 40% at 85% 8%,rgba(34,211,238,.09),transparent 60%),radial-gradient(ellipse 60% 50% at 50% 115%,rgba(192,132,252,.1),transparent 60%),var(--bg);font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif}
-[data-theme="light"] body{background:radial-gradient(circle at 15% 8%,rgba(184,134,11,.05),transparent 30rem),radial-gradient(circle at 85% 92%,rgba(10,143,91,.04),transparent 30rem),var(--bg)}
+[data-theme="light"] body{background:radial-gradient(circle at 15% 8%,rgba(99,102,241,.06),transparent 30rem),radial-gradient(circle at 85% 92%,rgba(8,145,178,.05),transparent 30rem),var(--bg)}
 button,input,select{font:inherit}
 .page-backdrop{position:fixed;inset:0;z-index:0;pointer-events:none;background-position:center;background-size:cover;opacity:0;transform:scale(1.035);transition:opacity 700ms ease,background-image 300ms ease}
 .page-backdrop::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(10,11,15,.55),rgba(10,11,15,.2)),linear-gradient(to bottom,rgba(10,11,15,.05),rgba(10,11,15,.35));backdrop-filter:blur(2px)}

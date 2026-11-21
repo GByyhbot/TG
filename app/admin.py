@@ -553,7 +553,7 @@ def render_navigation(active, csrf_token=""):
 ADMIN_CSS_VERSION = "20261121a"
 ADMIN_JS_VERSION = "20261106a"
 ADMIN_THEME_JS_VERSION = "20261106a"
-TOKENS_CSS_VERSION = "20261109a"
+TOKENS_CSS_VERSION = "20261121a"
 
 
 def _theme_bootstrap_script():
@@ -578,6 +578,7 @@ def render_shell(*, title, heading, subtitle, active, body, csrf_token,
   <title>{html.escape(title)}</title>
   {_theme_bootstrap_script()}
   <link rel="stylesheet" href="/tokens.css?v={TOKENS_CSS_VERSION}">
+  <link rel="stylesheet" href="/ui.css?v=20261121a">
   <link rel="stylesheet" href="/admin.css?v={ADMIN_CSS_VERSION}">
 </head>
 <body>
@@ -679,7 +680,7 @@ def render_stats_page(
       grid+='<line x1="'+padL+'" y1="'+gy+'" x2="'+(w-padR)+'" y2="'+gy+'" stroke="var(--line)" stroke-width="1"/>';
       grid+='<text x="'+(padL-6)+'" y="'+(gy+4)+'" text-anchor="end" class="axis-label">'+Math.round(max*g/4)+'</text>';
     }
-    // 趋势线用对比色（青），与金色渐变柱分离；点上加圆点标记
+    // 趋势线用对比色（青），与靛蓝渐变柱分离；点上加圆点标记
     var line='<polyline points="'+pts.map(function(p){return p[0]+','+p[1];}).join(' ')+'" fill="none" style="stroke:var(--chart-2)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" opacity=".9"/>';
     var dots=pts.map(function(p){return '<circle cx="'+p[0]+'" cy="'+p[1]+'" r="2.5" style="fill:var(--chart-2)"/>';}).join('');
     var labels='';

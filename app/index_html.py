@@ -15,7 +15,8 @@ INDEX_HTML = """<!doctype html>
   }catch(_){}
 })();
 </script>
-<link rel="stylesheet" href="/tokens.css?v=20261109a">
+<link rel="stylesheet" href="/tokens.css?v=20261121a">
+<link rel="stylesheet" href="/ui.css?v=20261121a">
 <style>
 :root{ --panel-solid:#14161d; }
 [data-theme="light"]{ --panel-solid:#ffffff; }

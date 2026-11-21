@@ -93,7 +93,8 @@ LOGIN_HTML = """<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark light">
 <title>登录 · TG 图库控制台</title>
-<link rel="stylesheet" href="/tokens.css?v=20261109a">
+<link rel="stylesheet" href="/tokens.css?v=20261121a">
+<link rel="stylesheet" href="/ui.css?v=20261121a">
 <script>
 (function(){try{var s=localStorage.getItem('tg-theme');if(!s){s=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}document.documentElement.dataset.theme=s;}catch(_){}})();
 </script>

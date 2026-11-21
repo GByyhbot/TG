@@ -210,6 +210,16 @@ def _serve_admin_theme_js():
     except OSError:
         return Response(content='', media_type='application/javascript')
 
+@web_app.get('/ui.css', include_in_schema=False)
+def _serve_ui_css():
+    """全站共享组件层（ui.css）：统一外壳与基础组件，五页共用。"""
+    _p = os.path.join(ADMIN_STATIC_DIR, 'ui.css')
+    try:
+        with open(_p, 'rb') as _f:
+            return Response(content=_f.read(), media_type='text/css; charset=utf-8')
+    except OSError:
+        return Response(content='', media_type='text/css')
+
 # =========================================================
 # 认证相关
 # =========================================================
