@@ -18,6 +18,8 @@
   .sim-card { padding:22px 24px; background:var(--surface); border:1px solid var(--line); border-radius:16px; box-shadow:var(--shadow-soft); min-width:0; }
   .sim-card h3 { font-size:17px; letter-spacing:-.01em; margin:0 0 6px; display:flex; align-items:center; gap:9px; }
   .sim-card h3 .count { font-size:12px; font-weight:600; color:var(--primary); background:var(--primary-soft); border-radius:999px; padding:2px 10px; }
+  .trash-page-link { margin-left:auto; font-size:13px; font-weight:650; color:var(--primary); text-decoration:none; white-space:nowrap; }
+  .trash-page-link:hover { text-decoration:underline; }
   .sim-card .sub { margin:0 0 4px; color:var(--muted); font-size:13px; line-height:1.6; }
   .info-note { display:flex; gap:10px; align-items:flex-start; margin:0; padding:13px 15px; border-radius:12px; border:1px solid color-mix(in srgb,var(--primary) 22%,transparent); background:var(--primary-soft); color:var(--primary-dark); font-size:13px; line-height:1.6; }
   .info-note .ic { flex:none; font-weight:800; }
@@ -83,7 +85,7 @@
     </div>
   </div>
 </header>
-<nav class="ui-subtabs" aria-label="控制台分区"><span class="ui-subtabs-links"><a class="nav-link" href="/admin">运行概览</a><a class="nav-link" href="/admin/categories">分类配置</a><a class="nav-link" href="/admin/tag-rules">标签规则</a><a class="nav-link" href="/admin/ai-classify">AI分类</a><a class="nav-link" href="/admin/api">API管理</a><a class="nav-link" href="/admin/stats">图库统计</a><a class="nav-link" href="/admin/export">数据导出</a><a class="nav-link active" href="/admin/junk" aria-current="page">图库检测</a><a class="nav-link" href="/gallery">图库画廊</a><a class="nav-link" href="/">返回门户</a></span><form method="post" action="/admin/logout" class="logout-form"><button type="submit" class="nav-link">退出登录</button></form></nav>
+<nav class="ui-subtabs" aria-label="控制台分区"><span class="ui-subtabs-links"><a class="nav-link" href="/admin">运行概览</a><a class="nav-link" href="/admin/categories">分类配置</a><a class="nav-link" href="/admin/tag-rules">标签规则</a><a class="nav-link" href="/admin/ai-classify">AI分类</a><a class="nav-link" href="/admin/api">API管理</a><a class="nav-link" href="/admin/stats">图库统计</a><a class="nav-link" href="/admin/export">数据导出</a><a class="nav-link active" href="/admin/junk" aria-current="page">图库检测</a><a class="nav-link" href="/admin/trash">回收站</a><a class="nav-link" href="/gallery">图库画廊</a><a class="nav-link" href="/">返回门户</a></span><form method="post" action="/admin/logout" class="logout-form"><button type="submit" class="nav-link">退出登录</button></form></nav>
 
 <main id="main-content" class="page-main">
   <div class="sim-wrap">
@@ -110,7 +112,7 @@
     </section>
 
     <section class="sim-card">
-      <h3>回收站</h3>
+      <h3>回收站 <a class="trash-page-link" href="/admin/trash">打开回收站页面 →</a></h3>
       <div id="trash"></div>
     </section>
 

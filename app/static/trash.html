@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>回收站 · TG 图库控制台</title>
+<script>
+  try {
+    var savedTheme = localStorage.getItem('tg-theme');
+    document.documentElement.dataset.theme = savedTheme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  } catch (_) {}
+</script>
+<link rel="stylesheet" href="/tokens.css?v=20261121a">
+<link rel="stylesheet" href="/ui.css?v=20261121a">
+<link rel="stylesheet" href="/admin.css?v=20260920b">
+<style>
+  .trash-wrap { display:flex; flex-direction:column; gap:18px; }
+  .trash-card { padding:22px 24px; background:var(--surface); border:1px solid var(--line); border-radius:16px; box-shadow:var(--shadow-soft); min-width:0; }
+  .trash-card h3 { font-size:17px; letter-spacing:-.01em; margin:0 0 6px; display:flex; align-items:center; gap:9px; }
+  .trash-title { font-size:23px; margin:4px 0 6px; color:var(--text-main); }
+  .trash-card .sub { margin:0 0 4px; color:var(--muted); font-size:13px; line-height:1.6; }
+  .trash-stats { margin:0; padding:12px 15px; border-radius:12px; border:1px solid color-mix(in srgb,var(--primary) 22%,transparent); background:var(--primary-soft); color:var(--primary-dark); font-size:13.5px; line-height:1.6; }
+  .trash-stats b { font-weight:800; }
+  .warn-note { margin:14px 0 0; padding:12px 15px; border-radius:12px; border:1px solid color-mix(in srgb,var(--danger) 26%,transparent); background:var(--danger-soft); color:var(--danger); font-size:13px; line-height:1.6; }
+  .info-note { display:flex; gap:10px; align-items:flex-start; margin:14px 0 0; padding:13px 15px; border-radius:12px; border:1px solid color-mix(in srgb,var(--primary) 22%,transparent); background:var(--primary-soft); color:var(--primary-dark); font-size:13px; line-height:1.6; }
+  .info-note .ic { flex:none; font-weight:800; }
+  #message { position:sticky; top:8px; z-index:3; margin:0; }
+  #message.notice { padding:12px 15px; border-radius:11px; font-size:13.5px; font-weight:600; color:var(--primary-dark); background:var(--primary-soft); border:1px solid color-mix(in srgb,var(--primary) 26%,transparent); box-shadow:var(--shadow-soft); }
+  #message:empty { display:none; }
+  .trash-tools { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+  .trash-tools .btn { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:42px; padding:0 20px; border-radius:11px; font-size:14px; font-weight:650; cursor:pointer; text-decoration:none; }
+  #trash-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(250px,1fr)); gap:14px; margin-top:14px; }
+  #trash-grid .ui-empty { grid-column:1 / -1; }
+  article.trash-item { padding:14px; border:1px solid var(--line); border-radius:14px; background:var(--soft); display:flex; flex-direction:column; gap:10px; min-width:0; }
+  article.trash-item figure { margin:0; min-width:0; }
+  article.trash-item img { display:block; width:100%; height:190px; object-fit:contain; background:var(--img-bg); border:1px solid var(--line); border-radius:var(--radius-ctrl); }
+  figure.img-failed { position:relative; }
+  figure.img-failed img { opacity:0; }
+  figure.img-failed::after { content:'图片加载失败'; position:absolute; inset:0; display:grid; place-items:center; color:var(--muted); font-size:13px; background:var(--soft); border:1px dashed var(--line); border-radius:12px; }
+  .trash-meta { display:flex; flex-direction:column; gap:3px; font-size:12.5px; color:var(--muted); line-height:1.5; min-width:0; }
+  .trash-meta .name { font-size:13.5px; font-weight:700; color:var(--text); overflow-wrap:anywhere; }
+  .trash-meta .row { overflow-wrap:anywhere; }
+  .trash-remain { align-self:flex-start; display:inline-block; padding:2px 10px; border-radius:999px; font-size:12px; font-weight:650; color:var(--primary); background:var(--primary-soft); }
+  .trash-remain.expired { color:var(--danger); background:var(--danger-soft); }
+  .trash-item-actions { display:flex; gap:8px; margin-top:auto; }
+  .trash-item-actions button { flex:1; min-height:38px; padding:0 12px; border-radius:9px; font-size:13.5px; font-weight:600; cursor:pointer; color:var(--text); background:var(--surface); border:1px solid var(--line); }
+  .trash-item-actions button:hover { background:var(--primary-soft); border-color:color-mix(in srgb,var(--primary) 35%,transparent); }
+  .trash-item-actions button.danger-btn { color:var(--danger); background:var(--danger-soft); border:1px solid color-mix(in srgb,var(--danger) 24%,transparent); }
+  .trash-item-actions button.danger-btn:hover { background:color-mix(in srgb,var(--danger) 20%,transparent); }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  @media (max-width:640px){
+    .trash-card { padding:16px; }
+    #trash-grid { grid-template-columns:1fr; }
+    article.trash-item img { height:220px; }
+    .trash-tools .btn { flex:1 1 auto; }
+  }
+</style>
+</head>
+<body>
+<a href="#main-content" class="skip-link">跳到主要内容</a>
+
+<header class="ui-topbar">
+  <div class="ui-topbar-inner">
+    <div class="ui-brand"><span class="ui-brand-mark" aria-hidden="true">TG</span><span class="ui-brand-name">TG 图库</span></div>
+    <nav class="ui-nav" aria-label="主导航">
+      <a class="ui-nav-link" href="/">🧰 工具箱</a>
+      <a class="ui-nav-link" href="/gallery">🖼 图库</a>
+      <a class="ui-nav-link" href="/admin/similar">🔍 相似审核</a>
+      <a class="ui-nav-link active" href="/admin" aria-current="page">⚙ 控制台</a>
+    </nav>
+    <div class="ui-topbar-tools">
+      <button type="button" class="theme-button" id="theme-toggle" aria-label="切换深浅主题"><span class="theme-icon" aria-hidden="true">🌙</span><span class="theme-label">切换主题</span></button>
+    </div>
+  </div>
+</header>
+<nav class="ui-subtabs" aria-label="控制台分区"><span class="ui-subtabs-links"><a class="nav-link" href="/admin">运行概览</a><a class="nav-link" href="/admin/categories">分类配置</a><a class="nav-link" href="/admin/tag-rules">标签规则</a><a class="nav-link" href="/admin/ai-classify">AI分类</a><a class="nav-link" href="/admin/api">API管理</a><a class="nav-link" href="/admin/stats">图库统计</a><a class="nav-link" href="/admin/export">数据导出</a><a class="nav-link" href="/admin/junk">图库检测</a><a class="nav-link active" href="/admin/trash" aria-current="page">回收站</a><a class="nav-link" href="/gallery">图库画廊</a><a class="nav-link" href="/">返回门户</a></span><form method="post" action="/admin/logout" class="logout-form"><button type="submit" class="nav-link">退出登录</button></form></nav>
+
+<main id="main-content" class="page-main">
+  <div class="trash-wrap">
+
+    <section class="trash-card">
+      <div class="section-head">
+        <span class="eyebrow">TRASH</span>
+        <h2 class="trash-title">回收站</h2>
+        <p class="sub">已移入回收站的图片在此集中管理；到期由维护任务自动清理，哈希记录始终保留、不会重复采集。</p>
+      </div>
+      <p class="trash-stats" id="trash-stats">正在加载…</p>
+      <p class="warn-note"><b>彻底删除不可恢复</b>：仅清除回收文件与缩略图，数据库哈希记录保留以防重复采集。进行中的移动/恢复任务会被跳过。</p>
+      <div class="info-note"><span class="ic" aria-hidden="true">ⓘ</span><span>移入回收站后保留 <b id="retain-days">7</b> 天，到期由维护任务清理。</span></div>
+      <div id="message" role="status" aria-live="polite"></div>
+      <div class="trash-tools" style="margin-top:16px">
+        <button type="button" id="reload" class="btn secondary">刷新列表</button>
+        <button type="button" id="purge-all" class="btn danger">清空回收站</button>
+      </div>
+    </section>
+
+    <section class="trash-card">
+      <h3>已回收图片</h3>
+      <div id="trash-grid"></div>
+    </section>
+
+  </div>
+</main>
+
+<script>
+(function () {
+  var tb = document.getElementById('theme-toggle');
+  function updateThemeButton() {
+    var dark = document.documentElement.dataset.theme === 'dark';
+    tb.querySelector('.theme-icon').textContent = dark ? '☀' : '🌙';
+    tb.querySelector('.theme-label').textContent = dark ? '浅色模式' : '深色模式';
+    tb.setAttribute('aria-pressed', String(dark));
+  }
+  tb.addEventListener('click', function () {
+    var next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = next;
+    try { localStorage.setItem('tg-theme', next); } catch (_) {}
+    updateThemeButton();
+  });
+  updateThemeButton();
+})();
+</script>
+<script>
+(function () {
+  const el = id => document.getElementById(id);
+  const grid = el('trash-grid');
+  let busy = false, retainDays = 7;
+
+  function message(value) { el('message').textContent = value; el('message').className = value ? 'notice' : ''; }
+  function text(tag, value) { const n = document.createElement(tag); n.textContent = value; return n; }
+  // 仅禁用列表与工具按钮：导航/登出/主题按钮不受提交状态影响
+  const actionButtons = () => document.querySelectorAll('#trash-grid button,#purge-all,#reload');
+
+  function fmtBytes(bytes) {
+    if (!bytes || bytes <= 0) return '';
+    const units = ['B', 'KB', 'MB', 'GB'];
+    let v = bytes, i = 0;
+    while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+    return (i === 0 ? v : v.toFixed(2)) + ' ' + units[i];
+  }
+  function remainLabel(created, retain) {
+    const elapsedDays = Math.floor((Date.now() / 1000 - created) / 86400);
+    const remain = retain - elapsedDays;
+    if (remain <= 0) return '保留期已满，等待自动清理';
+    return '剩 ' + remain + ' 天';
+  }
+
+  function itemCard(item, info) {
+    const card = document.createElement('article');
+    card.className = 'trash-item';
+    card.dataset.id = item.image_id;
+    const fig = document.createElement('figure');
+    const img = document.createElement('img');
+    img.src = '/admin/similar/image/' + item.image_id;
+    img.alt = '回收图片 #' + item.image_id;
+    img.loading = 'lazy';
+    img.onerror = () => fig.classList.add('img-failed');
+    fig.append(img);
+    const meta = document.createElement('div');
+    meta.className = 'trash-meta';
+    const fileName = (info.file_path || '').split('/').pop() || ('#' + item.image_id);
+    const name = text('span', fileName);
+    name.className = 'name';
+    const origin = text('span', '分类：' + (info.category || '—') + ' · 频道：' + (info.channel_title || '—'));
+    origin.className = 'row';
+    meta.append(name, origin, text('span', '移入时间：' + new Date(item.created * 1000).toLocaleString()));
+    const remain = text('span', remainLabel(item.created, retainDays));
+    remain.className = 'trash-remain' + (item.created * 1000 <= Date.now() - retainDays * 86400000 ? ' expired' : '');
+    const actions = document.createElement('div');
+    actions.className = 'trash-item-actions';
+    const restoreBtn = text('button', '恢复');
+    restoreBtn.onclick = () => submit('restore', [item.image_id], card);
+    const purgeBtn = text('button', '彻底删除');
+    purgeBtn.className = 'danger-btn';
+    purgeBtn.onclick = () => {
+      if (!confirm('彻底删除 ' + fileName + '（#' + item.image_id + '）？\n回收文件与缩略图将被立即清除，此操作不可恢复。')) return;
+      submit('purge', [item.image_id], card);
+    };
+    actions.append(restoreBtn, purgeBtn);
+    card.append(fig, meta, remain, actions);
+    return card;
+  }
+
+  function renderStats(data) {
+    retainDays = data.retain_days || 7;
+    el('retain-days').textContent = retainDays;
+    const space = fmtBytes(data.total_bytes);
+    el('trash-stats').innerHTML = '';
+    el('trash-stats').append(
+      text('b', '当前 ' + data.total + ' 张'),
+      text('span', space ? ' · 占用约 ' + space + '（按记录的文件大小合计）' : (data.total ? ' · 占用空间暂不可统计' : ''))
+    );
+  }
+
+  async function load(force) {
+    // force=true：提交动作（busy=true）内部调用时仍允许刷新列表与统计
+    if (busy && !force) return;
+    busy = true; actionButtons().forEach(b => b.disabled = true);
+    try {
+      const response = await fetch('/admin/trash/list', { signal: AbortSignal.timeout(15000) });
+      if (!response.ok) throw Error('读取失败，请重新登录或重试');
+      const data = await response.json();
+      renderStats(data);
+      grid.replaceChildren();
+      if (!data.items.length) {
+        const empty = document.createElement('div');
+        empty.className = 'ui-empty';
+        empty.append(text('div', '🗑'), text('div', '回收站为空'), text('div', '从相似审核移入回收站的图片会出现在这里。'));
+        grid.append(empty);
+        return;
+      }
+      for (const item of data.items) grid.append(itemCard(item, item.image_id_info || {}));
+    } catch (e) { message(e.message); }
+    finally { busy = false; actionButtons().forEach(b => b.disabled = false); }
+  }
+
+  async function submit(action, ids, card) {
+    if (busy || !ids.length) return;
+    busy = true; actionButtons().forEach(b => b.disabled = true);
+    try {
+      const cr = await fetch('/admin/csrf');
+      if (!cr.ok) throw Error('登录已过期，请重新登录');
+      const { csrf } = await cr.json();
+      const body = new URLSearchParams({ csrf, action });
+      ids.forEach(id => body.append('ids', id));
+      const response = await fetch('/admin/similar/decide', { method: 'POST', body });
+      const result = await response.json();
+      if (action === 'purge' && result.purged === 1) {
+        if (card) card.remove();
+        message('已彻底删除 1 张' + (result.freed_bytes ? '，释放 ' + fmtBytes(result.freed_bytes) : '') + (result.skipped ? '，跳过 ' + result.skipped + ' 张' : ''));
+      } else if (result.done && result.done.length) {
+        if (card) card.remove();
+        message(action === 'restore' ? '已恢复 ' + result.done.length + ' 张' : '操作已保存');
+      } else if (result.skipped) {
+        message(result.error || ('已跳过 ' + result.skipped + ' 张（任务进行中）'));
+      } else {
+        message(result.error || '操作失败');
+      }
+      await load(true);
+    } catch (e) { message(e.message); }
+    finally { busy = false; actionButtons().forEach(b => b.disabled = false); }
+  }
+
+  el('reload').onclick = () => { message(''); load(); };
+  el('purge-all').onclick = async () => {
+    if (busy) return;
+    // 二次确认 ×2：先确认范围，再确认不可恢复
+    const stats = el('trash-stats').textContent || '';
+    if (!confirm('清空回收站：' + stats.trim() + '。\n仅彻底删除保留期内的已回收图片，进行中的移动/恢复任务会跳过。确定继续？')) return;
+    if (!confirm('最后确认：彻底删除后无法恢复（哈希记录仍保留以防重复采集）。确定清空？')) return;
+    busy = true; actionButtons().forEach(b => b.disabled = true);
+    try {
+      const cr = await fetch('/admin/csrf');
+      if (!cr.ok) throw Error('登录已过期，请重新登录');
+      const { csrf } = await cr.json();
+      const response = await fetch('/admin/similar/decide', {
+        method: 'POST',
+        body: new URLSearchParams({ csrf, action: 'purge-all' })
+      });
+      const result = await response.json();
+      const parts = ['彻底删除 ' + (result.purged || 0) + ' 张'];
+      if (result.freed_bytes) parts.push('释放 ' + fmtBytes(result.freed_bytes));
+      parts.push('跳过 ' + (result.skipped || 0) + ' 张');
+      message(parts.join('，'));
+      await load(true);
+    } catch (e) { message(e.message); }
+    finally { busy = false; actionButtons().forEach(b => b.disabled = false); }
+  };
+  // 静态页拿不到服务端 token：为登出表单补 CSRF 字段
+  (async () => {
+    try {
+      const r = await fetch('/admin/csrf');
+      if (!r.ok) return;
+      const { csrf } = await r.json();
+      const f = document.querySelector('.logout-form');
+      if (f && !f.querySelector('input[name=csrf]')) {
+        const i = document.createElement('input');
+        i.type = 'hidden'; i.name = 'csrf'; i.value = csrf;
+        f.append(i);
+      }
+    } catch (_) {}
+  })();
+  load();
+})();
+</script>
+</body>
+</html>

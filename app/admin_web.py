@@ -1315,20 +1315,82 @@ def build_admin_router(server):
             form = await _handle_post(request)
             _check_csrf(form)
             from . import similar_review as review
+            action = form.get('action', [''])[0]
+            if action == 'purge-all':
+                # 清空回收站：purge_all 仅彻底删除 state='trashed' 的行，
+                # moving/restoring 与单张失败一律跳过并在结果里计数。
+                result = await asyncio.to_thread(review.purge_all, server.db_callback(),
+                    _junk._RUNTIME['library_dir'], server.data_dir)
+                log.info("回收站 purge-all：删除 %d 张，释放 %d 字节，跳过 %d 张",
+                         result['purged'], result['freed_bytes'], result['skipped'])
+                return _secured(JSONResponse(dict(
+                    ok=True, done=[], purged=result['purged'],
+                    freed_bytes=result['freed_bytes'], skipped=result['skipped'],
+                    error='；'.join(result['errors']))))
             ids = list(dict.fromkeys(int(v) for v in form.get('ids', [])))
             if not ids or len(ids) > 100:
                 raise ValueError('每次请选择 1 至 100 张图片')
             done, errors = [], []
+            totals = {'purged': 0, 'freed_bytes': 0, 'skipped': 0}
             for image_id in ids:
                 try:
-                    await asyncio.to_thread(review.decide, server.db_callback(),
-                        _junk._RUNTIME['library_dir'], server.data_dir, image_id, form.get('action',[''])[0])
-                    done.append(image_id)
+                    if action == 'purge':
+                        result = await asyncio.to_thread(review.purge, server.db_callback(),
+                            _junk._RUNTIME['library_dir'], server.data_dir, image_id)
+                        for key, value in result.items():
+                            if key in totals:
+                                totals[key] += value
+                        if result['purged']:
+                            done.append(image_id)
+                        else:
+                            errors.append(f"#{image_id}: 已跳过（{result['reason']}）")
+                    else:
+                        await asyncio.to_thread(review.decide, server.db_callback(),
+                            _junk._RUNTIME['library_dir'], server.data_dir, image_id, action)
+                        done.append(image_id)
                 except Exception as exc:
                     errors.append(f"#{image_id}: {exc}")
-            return _secured(JSONResponse(dict(ok=not errors, done=done, error='；'.join(errors))))
+            payload = dict(ok=not errors, done=done, error='；'.join(errors))
+            if action == 'purge':
+                payload.update(totals)
+            return _secured(JSONResponse(payload))
         except Exception as exc:
             return _secured(JSONResponse(dict(ok=False,error=str(exc)),status_code=400))
+
+    @router.get("/admin/trash")
+    async def admin_trash(request: Request):
+        auth = _auth_or_login(request)
+        if auth is not None:
+            return auth
+        from pathlib import Path
+        return _secured(HTMLResponse((Path(__file__).parent / 'static' / 'trash.html').read_text(encoding='utf-8')))
+
+    @router.get("/admin/trash/list")
+    async def admin_trash_list(request: Request):
+        auth = _auth_or_login(request)
+        if auth is not None:
+            return auth
+        from . import similar_review as review
+        db = server.db_callback()
+        def listing():
+            # 回收站页全量返回（list_items limit=None 提上限）：回收站有 7 天
+            # 自动过期兜底、体量天然有界，无需分页；/admin/similar/list 维持 100 上限不变。
+            items = review.list_items(server.data_dir, 'trash', limit=None)
+            rows = db.get_images_full([item['image_id'] for item in items]) if (items and db) else {}
+            total_bytes = 0
+            for item in items:
+                row = rows.get(item['image_id'])
+                info = {
+                    k: row.get(k) for k in ('width', 'height', 'size_bytes', 'favorite', 'status',
+                                            'file_path', 'category', 'channel_title')
+                } if row else {}
+                item['image_id_info'] = info
+                # 占用合计取 images 行记录的 size_bytes（采集时落库的真实大小）；
+                # 取不到的行按 0 计，全取不到时前端只报数量。
+                total_bytes += int(info.get('size_bytes') or 0)
+            return {'items': items, 'total': len(items), 'total_bytes': total_bytes,
+                    'retain_days': review.RETAIN_DAYS}
+        return _secured(JSONResponse(await asyncio.to_thread(listing)))
 
     @router.get("/admin/csrf")
     async def admin_csrf(request: Request):

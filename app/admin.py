@@ -547,7 +547,7 @@ def render_navigation(active, csrf_token=""):
 
     输出控制台次级页签的内部内容（链接 + 登出表单）；主题按钮由 render_shell
     移入 ui 顶栏工具区（admin-theme.js 仍按 #theme-toggle 接管）。"""
-    links = (('/admin', '运行概览'), ('/admin/categories', '分类配置'), ('/admin/tag-rules', '标签规则'), ('/admin/ai-classify', 'AI分类'), ('/admin/api', 'API管理'), ('/admin/stats', '图库统计'), ('/admin/export', '数据导出'), ('/admin/junk', '图库检测'), ('/gallery', '图库画廊'), ('/', '返回门户'))
+    links = (('/admin', '运行概览'), ('/admin/categories', '分类配置'), ('/admin/tag-rules', '标签规则'), ('/admin/ai-classify', 'AI分类'), ('/admin/api', 'API管理'), ('/admin/stats', '图库统计'), ('/admin/export', '数据导出'), ('/admin/junk', '图库检测'), ('/admin/trash', '回收站'), ('/gallery', '图库画廊'), ('/', '返回门户'))
     items = []
     for path, label in links:
         current = path == active

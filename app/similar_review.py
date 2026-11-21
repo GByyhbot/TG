@@ -1,5 +1,6 @@
 """Persistent similarity review and recoverable file moves."""
 from contextlib import contextmanager
+import logging
 import os
 import errno
 import shutil
@@ -9,6 +10,10 @@ import time
 from pathlib import Path
 
 LOCK = threading.RLock()
+log = logging.getLogger("similar_review")
+
+# 回收站保留天数（与 maintain() 的 7*86400 过期阈值一致；供列表接口下发页面换算剩余天数）
+RETAIN_DAYS = 7
 
 
 @contextmanager
@@ -34,10 +39,13 @@ def save_candidates(data_dir, candidates):
         con.executemany("INSERT INTO candidates VALUES (?,?,?,?,'pending') ON CONFLICT(drop_id) DO UPDATE SET keep_id=excluded.keep_id, phash_distance=excluded.phash_distance, dhash_distance=excluded.dhash_distance WHERE candidates.state='pending'", candidates)
 
 
-def list_items(data_dir, kind):
+def list_items(data_dir, kind, limit=100):
     with LOCK, connect(data_dir) as con:
         if kind == 'trash':
-            return [dict(r) for r in con.execute("SELECT * FROM trash WHERE state IN ('trashed','moving','restoring') ORDER BY created DESC LIMIT 100")]
+            sql = "SELECT * FROM trash WHERE state IN ('trashed','moving','restoring') ORDER BY created DESC"
+            if limit is not None:
+                sql += f" LIMIT {int(limit)}"
+            return [dict(r) for r in con.execute(sql)]
         return [dict(r) for r in con.execute("SELECT * FROM candidates WHERE state='pending' ORDER BY drop_id LIMIT 100")]
 
 
@@ -113,6 +121,71 @@ def restore(db, library_dir, data_dir, image_id):
         except Exception:
             move_file(original, target)
             raise
+
+
+def purge(db, library_dir, data_dir, image_id):
+    """彻底删除单张回收站图片。
+
+    语义与 maintain() 的 7 天过期路径逐字一致：仅处理 state='trashed' 的行——
+    先置 'expiring' 并提交，再删 recycle-bin 原图，再删缩略图（沿用现有路径
+    安全校验），最后置 'expired'。images 行与哈希保留、status 保持 'trashed'
+    （防 Telegram 复采，既有设计）。state 为 'moving'/'restoring' 的行一律
+    跳过并在结果里计数，不许强删。"""
+    with LOCK, connect(data_dir, db) as con:
+        row = con.execute('SELECT * FROM trash WHERE image_id=?', (int(image_id),)).fetchone()
+        if not row or row['state'] not in ('trashed', 'moving', 'restoring'):
+            raise ValueError('图片不在回收站中')
+        if row['state'] != 'trashed':
+            # 任务进行中（moving/restoring）：跳过并计数，绝不强删。
+            log.info("回收站彻底删除跳过 #%s：state=%s（不许强删）", image_id, row['state'])
+            return {'purged': 0, 'freed_bytes': 0, 'skipped': 1, 'reason': f"state={row['state']}"}
+        original, target = paths(library_dir, data_dir, row['image_id'], row['file_path'])
+        # 可删除判定与 maintain() 的可过期判定一致：回收文件在、原位不在；
+        # 其余情况不猜（可能是中断的移动/恢复），交由 maintain() 收敛后重试。
+        if not target.is_file() or original.exists():
+            raise ValueError('文件状态已变化，请刷新列表后重试')
+        freed = target.stat().st_size
+        con.execute("UPDATE images SET status='trashed' WHERE id=?", (row['image_id'],))
+        # 意图先行：先置 expiring 并提交，再删文件；unlink 后中断由 maintain() 的
+        # expiring 分支在下次维护时收敛为 expired（与 maintain() 相同）。
+        con.execute("UPDATE trash SET state='expiring' WHERE image_id=?", (row['image_id'],))
+        con.commit()
+        target.unlink()
+        thumb = Path(data_dir) / 'thumbs' / (row['file_path'] + '.webp')
+        thumb_root = (Path(data_dir) / 'thumbs').resolve()
+        if thumb.resolve().is_relative_to(thumb_root):
+            thumb.unlink(missing_ok=True)
+        state = 'expired'  # Keep the image row and hashes to prevent recollection.
+        con.execute('UPDATE trash SET state=? WHERE image_id=?', (state, row['image_id']))
+        con.commit()
+    log.info("回收站彻底删除 #%s：数量 1，释放 %d 字节，跳过 0", image_id, freed)
+    return {'purged': 1, 'freed_bytes': freed, 'skipped': 0, 'reason': ''}
+
+
+def purge_all(db, library_dir, data_dir):
+    """清空回收站：逐张走 purge()，仅 state='trashed' 被彻底删除。
+
+    moving/restoring 及任何单张失败都跳过并在结果里计数报告，不许强删。"""
+    with LOCK, connect(data_dir, db) as con:
+        ids = [r['image_id'] for r in con.execute(
+            "SELECT image_id FROM trash WHERE state IN ('trashed','moving','restoring') ORDER BY created DESC").fetchall()]
+    purged = freed = skipped = 0
+    errors = []
+    for image_id in ids:
+        try:
+            result = purge(db, library_dir, data_dir, image_id)
+        except Exception as exc:
+            skipped += 1
+            errors.append(f"#{image_id}: {exc}")
+            log.warning("回收站清空跳过 #%s：%s", image_id, exc)
+            continue
+        purged += result['purged']
+        freed += result['freed_bytes']
+        skipped += result['skipped']
+        if result['skipped']:
+            errors.append(f"#{image_id}: 已跳过（{result['reason']}）")
+    log.info("回收站清空完成：数量 %d，释放 %d 字节，跳过 %d", purged, freed, skipped)
+    return {'purged': purged, 'freed_bytes': freed, 'skipped': skipped, 'errors': errors}
 
 
 def decide(db, library_dir, data_dir, image_id, action):
