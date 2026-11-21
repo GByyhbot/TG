@@ -27,7 +27,7 @@ Telegram 图片采集与图库管理服务，提供历史补采、实时监听�
 | 服务器项目目录 | `/vol1/1000/TG` |
 | 原图目录 | `/vol2/1000/TG图库`，容器内 `/data/library` |
 | Web / Bot 代理 | 容器端口 `8090` / `8091`；宿主默认 `58231` / `59311` |
-| 容器资源 | 内存上限 **1 GiB**，CPU 配额 **3 核**（2026-11-20 由 512 MiB 上调至 640 MiB 配合 OCR 迁移；2026-11-21 核显推理上线再调至 1 GiB） |
+| 容器资源 | 内存上限 **1 GiB**，CPU 配额 **1 核**（2026-11-20 由 512 MiB 上调至 640 MiB 配合 OCR 迁移，2026-11-21 核显推理上线再调至 1 GiB；2026-11-21 机主将 CPU 由 3 核压制至 1 核 = 宿主 4 核的 25%） |
 | 推理方式 | CLIP / NudeNet：OpenVINO 核显 GPU 优先，失败冷却 10 分钟自动重试、期间回退 onnxruntime CPU；OCR：onnxruntime CPU 子进程（2026-11-20 由 OpenVINO 迁出，峰值 510→362MB，检出质量一致） |
 | GPU | 直通 `/dev/dri`（video/render 组）；镜像内置 compute-runtime 26.35.39758.10 + IGC 2.41.5，deb 可用 `scripts/fetch_gpu_debs.sh` 拉取校验；核显 CLIP 单张 ~140ms（CPU 650-950ms） |
 

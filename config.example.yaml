@@ -46,7 +46,7 @@ runtime:
   auto_prune_threshold: 3
   # 频道解析定时重检（秒）：发现运行中失效的频道。0 = 禁用。
   channel_recheck_seconds: 21600
-  # ── 资源占用调优（1G / 3 核容器默认已保守，一般无需调整）──
+  # ── 资源占用调优（1G / 1 核容器默认已保守，一般无需调整）──
   # 推理设备（CLIP / NudeNet / 文本编码器共用工厂）：
   #   auto = 核显 GPU 优先（OpenVINO GPU，需 compose 透传 /dev/dri 与镜像内置
   #          compute-runtime ≥26.35），失败进入 10 分钟冷却并回退 CPU，冷却后

@@ -6,7 +6,10 @@
     env_file:
       - .env.admin
     mem_limit: 1g
-    cpus: 3
+    # CPU 配额 1 核 = 宿主 4 核的 25%（2026-11-21 机主压制；NAS 线上 compose 同步修改
+    # 并以 docker update 热生效，备份 docker-compose.yml.bak-cpu25）。
+    # 验证环境的 --cpus 2 是发布隔离测试的独立参数，与本配额无关。
+    cpus: 1
     init: true
     read_only: true
     security_opt:
