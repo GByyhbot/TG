@@ -30,7 +30,8 @@ class AdminFormTests(unittest.TestCase):
         page = render_stats_page('token')
         self.assertNotIn('{render_navigation', page)
         self.assertIn('href="/admin/stats" aria-current="page"', page)
-        self.assertEqual(page.count('aria-current="page"'), 1)
+        # UI 重构（D2 双层导航）：顶栏「控制台」+ 次级页签「图库统计」各一个 aria-current，1→2
+        self.assertEqual(page.count('aria-current="page"'), 2)
         self.assertIn("fetch('/api/stats/analytics?days='", page)
 
     def test_parses_enabled_category_and_deduplicates_sources(self):

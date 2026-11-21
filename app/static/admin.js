@@ -139,6 +139,11 @@ function updateDashboard(data) {
   setMetric('monitored_channels', count(data.monitored_channels, '个'));
   setMetric('database_size', data.database_size || '0 B');
   setMetric('database_backups', count(data.database_backups, '份'));
+  // 推理设备卡（D3 口径）：主用 /api/status.inference_backend，缺省回退 AI 队列 backend；OCR 设计固定 CPU
+  const backendText = { 'ov-gpu': '核显 GPU（OpenVINO）', 'ort-cpu': 'CPU（onnxruntime）' };
+  const qBackend = data.ai_classify && data.ai_classify.queue ? data.ai_classify.queue.backend : undefined;
+  const backend = data.inference_backend || qBackend || '';
+  setMetric('inference_backend', backendText[backend] || (backend ? '未知' : '尚未加载模型'), 'CLIP·NudeNet · OCR：CPU（设计固定）');
   const memoryPercent = data.memory_percent === null || data.memory_percent === undefined ? null : Number(data.memory_percent);
   const memoryTone = memoryPercent === null ? '' : memoryPercent >= 90 ? 'danger-card' : memoryPercent >= 80 ? 'warn' : '';
   const memoryDetail = memoryPercent === null ? '' : memoryPercent.toFixed(1) + '%' + (data.memory_limit ? ' / ' + data.memory_limit : '');

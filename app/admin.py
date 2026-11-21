@@ -234,6 +234,10 @@ def _render_dashboard(status, csrf_token, backups=None):
     else:
         last_image_html = '<p class="last-image muted" id="last-image"><b>最近入库</b> <span>尚无入库图片</span></p>'
     token = html.escape(csrf_token, quote=True)
+    # 推理设备卡（D3 口径：/api/status.inference_backend；OCR 设计固定 CPU，不新造字段）
+    backend_text_map = {'ov-gpu': '核显 GPU（OpenVINO）', 'ort-cpu': 'CPU（onnxruntime）'}
+    _bk = status.get('inference_backend')
+    inference_text = backend_text_map.get(_bk, ('未知' if _bk else '尚未加载模型'))
     backup_options = "".join(
         f'<option value="{html.escape(name, quote=True)}">{html.escape(name)}</option>'
         for name in (backups or [])
@@ -322,6 +326,8 @@ def _render_dashboard(status, csrf_token, backups=None):
         <article data-metric="database_size"><i aria-hidden="true">DB</i><div><span>数据库大小</span><strong>{html.escape(str(status.get('database_size', '0 B')))}</strong><small></small></div></article>
 
         <article data-metric="database_backups"><i aria-hidden="true">↺</i><div><span>数据库备份</span><strong>{int(status.get('database_backups', 0))} 份</strong><small></small></div></article>
+
+        <article class="accent" data-metric="inference_backend"><i aria-hidden="true">⚡</i><div><span>推理设备</span><strong>{inference_text}</strong><small>CLIP·NudeNet · OCR：CPU（设计固定）</small></div></article>
 
       </div>
 
@@ -537,7 +543,10 @@ def _render_categories_section(csrf_token, rows):
 
 
 def render_navigation(active, csrf_token=""):
-    """Shared navigation for every administrative page."""
+    """Shared navigation for every administrative page.
+
+    输出控制台次级页签的内部内容（链接 + 登出表单）；主题按钮由 render_shell
+    移入 ui 顶栏工具区（admin-theme.js 仍按 #theme-toggle 接管）。"""
     links = (('/admin', '运行概览'), ('/admin/categories', '分类配置'), ('/admin/tag-rules', '标签规则'), ('/admin/ai-classify', 'AI分类'), ('/admin/api', 'API管理'), ('/admin/stats', '图库统计'), ('/admin/export', '数据导出'), ('/admin/junk', '图库检测'), ('/gallery', '图库画廊'), ('/', '返回门户'))
     items = []
     for path, label in links:
@@ -546,7 +555,7 @@ def render_navigation(active, csrf_token=""):
         aria = ' aria-current="page"' if current else ""
         items.append(f'<a class="{css}" href="{path}"{aria}>{label}</a>')
     csrf_field = f'<input type="hidden" name="csrf" value="{html.escape(csrf_token, quote=True)}">' if csrf_token else ""
-    return '<nav class="hero-actions" aria-label="页面导航">' + "".join(items) + f'<form method="post" action="/admin/logout" class="logout-form">{csrf_field}<button type="submit" class="nav-link">退出登录</button></form><button type="button" class="theme-button" id="theme-toggle" aria-label="切换深浅主题"><span class="theme-icon" aria-hidden="true">🌙</span><span class="theme-label">切换主题</span></button></nav>'
+    return '<span class="ui-subtabs-links">' + "".join(items) + f'</span><form method="post" action="/admin/logout" class="logout-form">{csrf_field}<button type="submit" class="nav-link">退出登录</button></form>'
 
 
 # 静态资源版本号：改动 admin.css / admin.js 时同步递增，强制浏览器刷新缓存
@@ -566,10 +575,13 @@ def _theme_bootstrap_script():
 
 def render_shell(*, title, heading, subtitle, active, body, csrf_token,
                  extra_scripts="", include_admin_js=True, main_class="main"):
-    """全部管理页共用的 HTML 外壳：<head> + 主题引导 + 品牌头 + 导航 + <main>。"""
+    """全部管理页共用的 HTML 外壳：ui 顶栏（四项主导航 + 版本 + 主题）+ 控制台次级页签 + <main>。
+
+    heading/subtitle 参数保留兼容既有调用方（D2 裁决后品牌与副标题由顶栏承接）。"""
     from .version import build_info
     release_version = html.escape(build_info()["release"])
     admin_js = f'<script src="/admin.js?v={ADMIN_JS_VERSION}"></script>' if include_admin_js else ""
+    console_active = ' aria-current="page"' if str(active).startswith('/admin') else ""
     return f"""<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -583,12 +595,22 @@ def render_shell(*, title, heading, subtitle, active, body, csrf_token,
 </head>
 <body>
 <a href="#main-content" class="skip-link">跳到主要内容</a>
-<header class="hero">
-  <div class="hero-inner">
-    <div class="brand"><div class="brand-mark" aria-hidden="true">TG</div><div><h1>{html.escape(heading)}</h1><p>{html.escape(subtitle)} · {release_version}</p></div></div>
-    {render_navigation(active, csrf_token)}
+<header class="ui-topbar">
+  <div class="ui-topbar-inner">
+    <div class="ui-brand"><span class="ui-brand-mark" aria-hidden="true">TG</span><span class="ui-brand-name">TG 图库</span></div>
+    <nav class="ui-nav" aria-label="主导航">
+      <a class="ui-nav-link" href="/">🧰 工具箱</a>
+      <a class="ui-nav-link" href="/gallery">🖼 图库</a>
+      <a class="ui-nav-link" href="/admin/similar">🔍 相似审核</a>
+      <a class="ui-nav-link" href="/admin"{console_active}>⚙ 控制台</a>
+    </nav>
+    <div class="ui-topbar-tools">
+      <span class="ui-badge accent" title="构建版本">{release_version}</span>
+      <button type="button" class="theme-button" id="theme-toggle" aria-label="切换深浅主题"><span class="theme-icon" aria-hidden="true">🌙</span><span class="theme-label">切换主题</span></button>
+    </div>
   </div>
 </header>
+<nav class="ui-subtabs" aria-label="控制台分区">{render_navigation(active, csrf_token)}</nav>
 <main id="main-content"{f' class="{main_class}"' if main_class and main_class != "main" else ''}>
 {body}
 </main>
