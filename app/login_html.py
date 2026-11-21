@@ -59,7 +59,7 @@ button:disabled{opacity:.4;pointer-events:none}
 [hidden]{display:none!important}
 .version{position:fixed;bottom:16px;left:0;right:0;text-align:center;color:var(--text-weak);font-size:var(--fs-12);z-index:1;opacity:.75}
 </style></head>
-<body><main class="shell">
+<body><main class="shell ui-auth-shell">
 <div class="nav-links"><a href="/gallery">图库浏览</a><a href="/admin">管理</a><a href="/">首页</a><button class="theme-toggle-btn" id="themeToggle" type="button" title="切换主题">🌙</button></div>
 <div class="panel">
 <div class="brand"><div class="mark">TG</div><div><h1>Telegram 登录</h1><p class="subtitle" id="statusHint">扫码或使用手机号登录</p></div></div>
