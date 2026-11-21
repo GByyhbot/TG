@@ -31,7 +31,7 @@ body{margin:0;min-height:100vh;color:var(--text-main);
 .skip-link:focus{top:12px}
 
 /* ── Hero：标题 + 实时统计 chips ── */
-.ui-portal{flex:1;width:min(860px,calc(100% - var(--space-8)));margin:0 auto;padding:var(--space-8) 0 var(--space-6);display:flex;flex-direction:column}
+.ui-portal{flex:1;width:min(860px,calc(100% - var(--space-12)));margin:0 auto;padding:var(--space-8) 0 var(--space-6);display:flex;flex-direction:column}
 .ui-hero{text-align:center;margin-top:var(--space-4)}
 .ui-hero-title{margin:0 0 var(--space-2);font-size:var(--fs-24);font-weight:750;letter-spacing:-.02em;color:var(--text-main)}
 .ui-hero-sub{margin:0;color:var(--text-sub);font-size:var(--fs-14);line-height:1.55}
@@ -91,7 +91,7 @@ body{margin:0;min-height:100vh;color:var(--text-main);
   .ui-hero-title{font-size:var(--fs-20)}
 }
 @media(max-width:520px){
-  .ui-portal{width:calc(100% - var(--space-6))}
+  .ui-portal{width:calc(100% - var(--space-8))}
   .overview{grid-template-columns:1fr 1fr}
   .ov-item{padding:var(--space-3)}
   .card{padding:var(--space-4)}

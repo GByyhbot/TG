@@ -559,7 +559,7 @@ def render_navigation(active, csrf_token=""):
 
 
 # 静态资源版本号：改动 admin.css / admin.js 时同步递增，强制浏览器刷新缓存
-ADMIN_CSS_VERSION = "20261121a"
+ADMIN_CSS_VERSION = "20261121b"
 ADMIN_JS_VERSION = "20261106a"
 ADMIN_THEME_JS_VERSION = "20261106a"
 TOKENS_CSS_VERSION = "20261121a"

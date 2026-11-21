@@ -12,41 +12,41 @@
 </script>
 <link rel="stylesheet" href="/tokens.css?v=20261121a">
 <link rel="stylesheet" href="/ui.css?v=20261121a">
-<link rel="stylesheet" href="/admin.css?v=20260920b">
+<link rel="stylesheet" href="/admin.css?v=20261121b">
 <style>
   .sim-wrap { display:flex; flex-direction:column; gap:18px; }
-  .sim-card { padding:22px 24px; background:var(--surface); border:1px solid var(--line); border-radius:16px; box-shadow:var(--shadow-soft); min-width:0; }
+  .sim-card { padding:22px 24px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-lg); box-shadow:var(--shadow-soft); min-width:0; }
   .sim-card h3 { font-size:17px; letter-spacing:-.01em; margin:0 0 6px; display:flex; align-items:center; gap:9px; }
-  .sim-card h3 .count { font-size:12px; font-weight:600; color:var(--primary); background:var(--primary-soft); border-radius:999px; padding:2px 10px; }
+  .sim-card h3 .count { font-size:12px; font-weight:600; color:var(--primary); background:var(--primary-soft); border-radius:var(--radius-pill); padding:2px 10px; }
   .trash-page-link { margin-left:auto; font-size:13px; font-weight:650; color:var(--primary); text-decoration:none; white-space:nowrap; }
   .trash-page-link:hover { text-decoration:underline; }
   .sim-card .sub { margin:0 0 4px; color:var(--muted); font-size:13px; line-height:1.6; }
-  .info-note { display:flex; gap:10px; align-items:flex-start; margin:0; padding:13px 15px; border-radius:12px; border:1px solid color-mix(in srgb,var(--primary) 22%,transparent); background:var(--primary-soft); color:var(--primary-dark); font-size:13px; line-height:1.6; }
+  .info-note { display:flex; gap:10px; align-items:flex-start; margin:0; padding:13px 15px; border-radius:var(--radius-md); border:1px solid color-mix(in srgb,var(--primary) 22%,transparent); background:var(--primary-soft); color:var(--primary-dark); font-size:13px; line-height:1.6; }
   .info-note .ic { flex:none; font-weight:800; }
   #message { position:sticky; top:8px; z-index:3; margin:0; }
-  #message.notice { padding:12px 15px; border-radius:11px; font-size:13.5px; font-weight:600; color:var(--primary-dark); background:var(--primary-soft); border:1px solid color-mix(in srgb,var(--primary) 26%,transparent); box-shadow:var(--shadow-soft); }
+  #message.notice { padding:12px 15px; border-radius:var(--radius-md); font-size:13.5px; font-weight:600; color:var(--primary-dark); background:var(--primary-soft); border:1px solid color-mix(in srgb,var(--primary) 26%,transparent); box-shadow:var(--shadow-soft); }
   #message:empty { display:none; }
   .sim-tools { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
-  .sim-tools .btn { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:42px; padding:0 20px; border-radius:11px; font-size:14px; font-weight:650; cursor:pointer; text-decoration:none; }
-  article.sim-item { padding:18px; border:1px solid var(--line); border-radius:14px; margin:14px 0 0; background:var(--soft); }
+  .sim-tools .btn { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:42px; padding:0 20px; border-radius:var(--radius-md); font-size:14px; font-weight:650; cursor:pointer; text-decoration:none; }
+  article.sim-item { padding:18px; border:1px solid var(--line); border-radius:var(--radius-md); margin:14px 0 0; background:var(--soft); }
   .pair { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
   figure { margin:0; min-width:0; }
   figure img { display:block; width:100%; height:320px; object-fit:contain; background:var(--img-bg); border:1px solid var(--line); border-radius:var(--radius-ctrl); }
   figcaption { padding:10px 2px 0; font-size:12.5px; color:var(--muted); line-height:1.5; overflow-wrap:anywhere; }
   figcaption b { color:var(--text); font-weight:700; }
   .sim-score { margin:12px 0 0; font-size:13px; color:var(--muted); }
-  .sim-score .tag { display:inline-block; margin-right:8px; padding:2px 9px; border-radius:999px; font-size:12px; font-weight:650; color:var(--primary); background:var(--primary-soft); }
+  .sim-score .tag { display:inline-block; margin-right:8px; padding:2px 9px; border-radius:var(--radius-pill); font-size:12px; font-weight:650; color:var(--primary); background:var(--primary-soft); }
   .choices { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:14px; }
   .choices label { display:inline-flex; align-items:center; gap:8px; font-size:13.5px; color:var(--text); cursor:pointer; margin-right:4px; }
   .choices input[type=checkbox] { width:19px; height:19px; accent-color:var(--primary); cursor:pointer; }
-  .choices button, #trash article.sim-item button { min-height:38px; padding:0 15px; border-radius:9px; font-size:13.5px; font-weight:600; cursor:pointer; }
+  .choices button, #trash article.sim-item button { min-height:38px; padding:0 15px; border-radius:var(--radius-sm); font-size:13.5px; font-weight:600; cursor:pointer; }
   .choices button:nth-of-type(1) { color:var(--btn-primary-text); background:var(--btn-primary-bg); border:1px solid transparent; box-shadow:0 5px 14px color-mix(in srgb,var(--primary) 24%,transparent); }
   .choices button:nth-of-type(2), #trash article.sim-item button { color:var(--text); background:var(--surface); border:1px solid var(--line); }
   .choices button:nth-of-type(2):hover, #trash article.sim-item button:hover { background:var(--primary-soft); border-color:color-mix(in srgb,var(--primary) 35%,transparent); }
-  #candidates > p, #trash > p { margin:14px 0 0; padding:26px 20px; text-align:center; color:var(--muted); font-size:14px; background:var(--soft); border:1px dashed var(--line); border-radius:12px; }
+  #candidates > p, #trash > p { margin:14px 0 0; padding:26px 20px; text-align:center; color:var(--muted); font-size:14px; background:var(--soft); border:1px dashed var(--line); border-radius:var(--radius-md); }
   figure.img-failed { position:relative; }
   figure.img-failed img { opacity:0; }
-  figure.img-failed::after { content:'图片加载失败'; position:absolute; top:0; left:0; right:0; height:320px; display:grid; place-items:center; color:var(--muted); font-size:13px; background:var(--soft); border:1px dashed var(--line); border-radius:12px; }
+  figure.img-failed::after { content:'图片加载失败'; position:absolute; top:0; left:0; right:0; height:320px; display:grid; place-items:center; color:var(--muted); font-size:13px; background:var(--soft); border:1px dashed var(--line); border-radius:var(--radius-md); }
   #trash article.sim-item .pair { grid-template-columns:1fr; max-width:420px; }
   button:disabled { opacity:.5; cursor:not-allowed; }
   .sim-title { font-size:23px; margin:4px 0 6px; color:var(--text-main); }
