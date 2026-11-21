@@ -18,6 +18,7 @@ class ReviewTests(unittest.TestCase):
             (self.root/f'{n}.jpg').write_bytes(b'original')
         review.save_candidates(self.root,[(1,2,19,19)])
     def tearDown(self):
+        review.close_cached_connections()
         self.db.close();self.tmp.cleanup()
     def test_review_moves_and_restores_without_losing_hashes(self):
         review.decide(self.db,self.root,self.root,1,'recycle')

@@ -51,6 +51,7 @@ class RecoveryTests(unittest.TestCase):
         self.db = Database(self.root / 'collector.db')
 
     def tearDown(self):
+        review.close_cached_connections()
         self.db.close()
         self.temp.cleanup()
 

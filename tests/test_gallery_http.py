@@ -104,6 +104,8 @@ class GalleryHTTPTests(unittest.TestCase):
                     thread.join(5)
                     self.assertFalse(thread.is_alive())
             finally:
+                from app import similar_review as _review  # C12 连接缓存随临时目录释放
+                _review.close_cached_connections()
                 if server:
                     server.should_exit = True
                 if thread:

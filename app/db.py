@@ -12,12 +12,13 @@ log = logging.getLogger("tgcollector")
 # 数据库结构
 # =========================================================
 
+# cache_size 与 configure_conn 对齐为 8 MiB（此处曾写 −1024，把主连接降回 1 MiB——C8 根因）
 SCHEMA_TABLES = """
 PRAGMA journal_mode=WAL;
 PRAGMA synchronous=NORMAL;
 PRAGMA temp_store=FILE;
 PRAGMA wal_autocheckpoint=1000;
-PRAGMA cache_size=-1024;
+PRAGMA cache_size=-8192;
 
 CREATE TABLE IF NOT EXISTS images (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

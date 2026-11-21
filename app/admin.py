@@ -238,6 +238,11 @@ def _render_dashboard(status, csrf_token, backups=None):
     backend_text_map = {'ov-gpu': '核显 GPU（OpenVINO）', 'ort-cpu': 'CPU（onnxruntime）'}
     _bk = status.get('inference_backend')
     inference_text = backend_text_map.get(_bk, ('未知' if _bk else '尚未加载模型'))
+    _fb = int(status.get('inference_fallback_count') or 0)
+    _fb_at = str(status.get('inference_last_fallback') or '')
+    inference_sub = 'CLIP·NudeNet · OCR：CPU（设计固定）'
+    if _fb > 0:
+        inference_sub += ' · GPU 回退 %d 次%s' % (_fb, ('（最近 ' + _fb_at + '）') if _fb_at else '')
     backup_options = "".join(
         f'<option value="{html.escape(name, quote=True)}">{html.escape(name)}</option>'
         for name in (backups or [])
@@ -327,7 +332,7 @@ def _render_dashboard(status, csrf_token, backups=None):
 
         <article data-metric="database_backups"><i aria-hidden="true">↺</i><div><span>数据库备份</span><strong>{int(status.get('database_backups', 0))} 份</strong><small></small></div></article>
 
-        <article class="accent" data-metric="inference_backend"><i aria-hidden="true">⚡</i><div><span>推理设备</span><strong>{inference_text}</strong><small>CLIP·NudeNet · OCR：CPU（设计固定）</small></div></article>
+        <article class="accent" data-metric="inference_backend"><i aria-hidden="true">⚡</i><div><span>推理设备</span><strong>{inference_text}</strong><small>{inference_sub}</small></div></article>
 
       </div>
 

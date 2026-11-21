@@ -13,7 +13,7 @@ LOCK = threading.RLock()
 # 不再使用「一次失败永久 CPU」的粘性回退——那会让启动早期的瞬时失败把 GPU
 # 打入假死状态且只能靠重启恢复。
 GPU_COOLDOWN_SECONDS = 600
-_GPU_STATE = {"cooldown_until": 0.0, "last_error": ""}
+_GPU_STATE = {"cooldown_until": 0.0, "last_error": "", "fallback_count": 0, "last_fallback_at": ""}
 _OV_CORE = None
 _LAST_BACKEND = {"backend": None, "path": None}
 _DEVICE_CFG_CACHE = {"value": None, "at": 0.0}
@@ -37,8 +37,14 @@ def _inference_device():
 
 
 def backend_info():
-    """当前推理后端（供状态快照/日志展示）：ov-gpu / ort-cpu / None（尚未创建会话）。"""
-    return dict(_LAST_BACKEND)
+    """当前推理后端（供状态快照/日志展示）：ov-gpu / ort-cpu / None（尚未创建会话）。
+
+    附 GPU 回退可观测口径：fallback_count 累计回退次数（成功复位不清零），
+    last_fallback_at 为最近一次回退的本地时间字符串。"""
+    info = dict(_LAST_BACKEND)
+    info["fallback_count"] = int(_GPU_STATE.get("fallback_count", 0))
+    info["last_fallback_at"] = _GPU_STATE.get("last_fallback_at", "")
+    return info
 
 
 class OVSession:
@@ -154,7 +160,9 @@ def _ov_gpu_session(path):
 
 
 def _gpu_fail(reason):
-    _GPU_STATE.update(cooldown_until=time.monotonic() + GPU_COOLDOWN_SECONDS, last_error=reason)
+    _GPU_STATE.update(cooldown_until=time.monotonic() + GPU_COOLDOWN_SECONDS, last_error=reason,
+                      fallback_count=int(_GPU_STATE.get("fallback_count", 0)) + 1,
+                      last_fallback_at=time.strftime("%Y-%m-%d %H:%M:%S"))
     log.warning("OpenVINO GPU 初始化失败（%s），冷却 %d 秒后自动重试，期间使用 CPU 推理",
                 reason, GPU_COOLDOWN_SECONDS)
 

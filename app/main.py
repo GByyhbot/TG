@@ -1920,6 +1920,8 @@ async def admin_status_snapshot():
             reason=BACKGROUND_JOBS.get('AI 自动分类', {}).get('detail', '')
             if BACKGROUND_JOBS.get('AI 自动分类', {}).get('state') == 'queued' else '') if database_ok else {}),
         "inference_backend": backend_info().get("backend"),
+        "inference_fallback_count": backend_info().get("fallback_count", 0),
+        "inference_last_fallback": backend_info().get("last_fallback_at", ""),
         "quota": {
             "today_downloads": DOWNLOAD_LIMITER.today_count(),
             "daily_limit": DOWNLOAD_LIMITER.limits.get("day", 0),

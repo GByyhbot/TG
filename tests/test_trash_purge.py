@@ -100,6 +100,7 @@ class TrashPurgeTests(unittest.TestCase):
 
     def tearDown(self):
         self.db.close()
+        review.close_cached_connections()
         self.tmp.cleanup()
 
     def trash_state(self, image_id=1):
@@ -190,6 +191,7 @@ class TrashRouteTests(unittest.IsolatedAsyncioTestCase):
 
     def tearDown(self):
         self.db.close()
+        review.close_cached_connections()
         self.tmp.cleanup()
         from app import junk_detect
         junk_detect.set_runtime(None, None, None)

@@ -47,6 +47,8 @@ class LogicAuditTests(unittest.TestCase):
         self.db = Database(self.root / 'db.sqlite')
 
     def tearDown(self):
+        from app import similar_review as _review
+        _review.close_cached_connections()
         self.db.close()
         self.temp.cleanup()
 

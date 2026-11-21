@@ -16,21 +16,41 @@ log = logging.getLogger("similar_review")
 RETAIN_DAYS = 7
 
 
+# 连接复用缓存（键=库文件路径）：调用方全部持有模块 LOCK，串行访问；
+# DDL 每连接只跑一次，不再每次调用新建连接 + 全量建表（C12）。
+_CONN_CACHE = {}
+
+
+def close_cached_connections():
+    """关闭并清空按路径复用的连接（测试临时目录清理 / 关闭钩子用）。"""
+    for con in list(_CONN_CACHE.values()):
+        try:
+            con.close()
+        except Exception:
+            pass
+    _CONN_CACHE.clear()
+
+
 @contextmanager
 def connect(data_dir, db=None):
     path = getattr(db, "path", None) or Path(data_dir) / "collector.db"
-    con = sqlite3.connect(str(path), timeout=30)
-    from .db import configure_conn
-    configure_conn(con)
-    con.row_factory = sqlite3.Row
-    # DDL 单一来源：migrations.REVIEW_SCHEMA（与 db.SCHEMA 拼接的同一份）
-    from .migrations import REVIEW_SCHEMA
-    con.executescript(REVIEW_SCHEMA)
+    key = str(path)
+    con = _CONN_CACHE.get(key)
+    if con is None:
+        con = sqlite3.connect(key, timeout=30, check_same_thread=False)
+        from .db import configure_conn
+        configure_conn(con)
+        con.row_factory = sqlite3.Row
+        # DDL 单一来源：migrations.REVIEW_SCHEMA（与 db.SCHEMA 拼接的同一份）；每连接一次
+        from .migrations import REVIEW_SCHEMA
+        con.executescript(REVIEW_SCHEMA)
+        con.commit()
+        _CONN_CACHE[key] = con
     try:
         with con:
             yield con
-    finally:
-        con.close()
+    except Exception:
+        raise
 
 
 def save_candidates(data_dir, candidates):

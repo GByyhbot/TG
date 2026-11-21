@@ -64,6 +64,7 @@ class SimilarScanScopeTests(unittest.TestCase):
         self.assertEqual(len(pending), 1)
         # 保留判定：文件更大者保留（#1 size 100 > #2 size 50）
         self.assertEqual((pending[0]['drop_id'], pending[0]['keep_id']), (2, 1))
+        review.close_cached_connections()
         tmp.cleanup()
 
 
