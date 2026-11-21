@@ -47,6 +47,13 @@
   figure.img-failed::after { content:'图片加载失败'; position:absolute; top:0; left:0; right:0; height:320px; display:grid; place-items:center; color:var(--muted); font-size:13px; background:var(--soft); border:1px dashed var(--line); border-radius:12px; }
   #trash article.sim-item .pair { grid-template-columns:1fr; max-width:420px; }
   button:disabled { opacity:.5; cursor:not-allowed; }
+  .sim-title { font-size:23px; margin:4px 0 6px; color:var(--text-main); }
+  .info-note { margin-top:14px; }
+  .sim-progress { margin:14px 0 0; padding:10px 14px; border-radius:var(--radius-md); font-size:13.5px; font-weight:700; color:var(--accent); background:var(--accent-soft); border:1px solid color-mix(in srgb,var(--accent) 26%,transparent); }
+  .sim-actionbar { position:fixed; left:50%; bottom:16px; transform:translateX(-50%); z-index:90; display:flex; align-items:center; gap:14px; padding:10px 16px; border:1px solid var(--border); border-radius:var(--radius-pill); background:color-mix(in srgb,var(--bg-raised) 90%,transparent); backdrop-filter:blur(14px); box-shadow:var(--shadow-3); max-width:min(720px,calc(100% - 24px)); flex-wrap:wrap; justify-content:center; }
+  .sim-actionbar .sim-active { font-size:13px; color:var(--text-sub); }
+  .sim-actionbar .sim-actionbar-btns { display:flex; gap:8px; }
+  .sim-actionbar .ui-btn { min-height:42px; }
   @media (max-width:640px){
     .sim-card { padding:16px; }
     .pair { grid-template-columns:1fr; }
@@ -54,18 +61,29 @@
     figure.img-failed::after { height:240px; }
     .sim-tools .btn { flex:1 1 auto; }
     .choices button { flex:1 1 140px; }
+    .sim-actionbar { bottom:10px; }
+    .sim-actionbar .sim-active { flex-basis:100%; text-align:center; }
   }
 </style>
 </head>
 <body>
 <a href="#main-content" class="skip-link">跳到主要内容</a>
 
-<header class="hero">
-  <div class="hero-inner">
-    <div class="brand"><div class="brand-mark" aria-hidden="true">TG</div><div><h1>TG 图库控制台</h1><p>相似图审核与回收站</p></div></div>
-    <nav class="hero-actions" aria-label="页面导航"><a class="nav-link" href="/admin">运行概览</a><a class="nav-link" href="/admin/categories">分类配置</a><a class="nav-link" href="/admin/tag-rules">标签规则</a><a class="nav-link" href="/admin/ai-classify">AI分类</a><a class="nav-link" href="/admin/api">API管理</a><a class="nav-link" href="/admin/stats">图库统计</a><a class="nav-link" href="/admin/export">数据导出</a><a class="nav-link active" href="/admin/junk" aria-current="page">图库检测</a><a class="nav-link" href="/gallery">图库画廊</a><a class="nav-link" href="/">返回门户</a><form method="post" action="/admin/logout" class="logout-form"><button type="submit" class="nav-link">退出登录</button></form><button type="button" class="theme-button" id="theme-toggle" aria-label="切换深浅主题"><span class="theme-icon" aria-hidden="true">🌙</span><span class="theme-label">切换主题</span></button></nav>
+<header class="ui-topbar">
+  <div class="ui-topbar-inner">
+    <div class="ui-brand"><span class="ui-brand-mark" aria-hidden="true">TG</span><span class="ui-brand-name">TG 图库</span></div>
+    <nav class="ui-nav" aria-label="主导航">
+      <a class="ui-nav-link" href="/">🧰 工具箱</a>
+      <a class="ui-nav-link" href="/gallery">🖼 图库</a>
+      <a class="ui-nav-link active" href="/admin/similar" aria-current="page">🔍 相似审核</a>
+      <a class="ui-nav-link" href="/admin">⚙ 控制台</a>
+    </nav>
+    <div class="ui-topbar-tools">
+      <button type="button" class="theme-button" id="theme-toggle" aria-label="切换深浅主题"><span class="theme-icon" aria-hidden="true">🌙</span><span class="theme-label">切换主题</span></button>
+    </div>
   </div>
 </header>
+<nav class="ui-subtabs" aria-label="控制台分区"><span class="ui-subtabs-links"><a class="nav-link" href="/admin">运行概览</a><a class="nav-link" href="/admin/categories">分类配置</a><a class="nav-link" href="/admin/tag-rules">标签规则</a><a class="nav-link" href="/admin/ai-classify">AI分类</a><a class="nav-link" href="/admin/api">API管理</a><a class="nav-link" href="/admin/stats">图库统计</a><a class="nav-link" href="/admin/export">数据导出</a><a class="nav-link active" href="/admin/junk" aria-current="page">图库检测</a><a class="nav-link" href="/gallery">图库画廊</a><a class="nav-link" href="/">返回门户</a></span><form method="post" action="/admin/logout" class="logout-form"><button type="submit" class="nav-link">退出登录</button></form></nav>
 
 <main id="main-content" class="page-main">
   <div class="sim-wrap">
@@ -73,10 +91,11 @@
     <section class="sim-card">
       <div class="section-head">
         <span class="eyebrow">SIMILAR</span>
-        <h2 style="font-size:23px;margin:4px 0 6px">相似图审核与回收站</h2>
+        <h2 class="sim-title">相似图审核与回收站</h2>
         <p class="sub">比较两张原图后再确认。收藏、分辨率、文件大小依次作为保留建议；哈希得分仅供参考。</p>
       </div>
-      <div class="info-note" style="margin-top:14px"><span class="ic" aria-hidden="true">ⓘ</span><span>确认移入回收站后保留 <b>7 天</b>，到期由维护任务清理。回收期间与到期后均保留去重记录，不会重复下载。</span></div>
+      <div class="info-note"><span class="ic" aria-hidden="true">ⓘ</span><span>确认移入回收站后保留 <b>7 天</b>，到期由维护任务清理。回收期间与到期后均保留去重记录，不会重复下载。</span></div>
+      <p class="sim-progress" id="sim-progress">尚未加载</p>
       <div id="message" role="status" aria-live="polite"></div>
       <div class="sim-tools" style="margin-top:16px">
         <button type="button" id="reload" class="btn secondary">刷新列表</button>
@@ -95,6 +114,13 @@
       <div id="trash"></div>
     </section>
 
+  </div>
+  <div class="sim-actionbar" id="sim-actionbar">
+    <span class="sim-active" id="sim-active">未选中候选组（悬停/点按候选后可用，←/→ 切换）</span>
+    <span class="sim-actionbar-btns">
+      <button type="button" id="bar-recycle" class="ui-btn danger" disabled>移入回收站</button>
+      <button type="button" id="bar-keep" class="ui-btn primary" disabled>保留两张</button>
+    </span>
   </div>
 </main>
 
