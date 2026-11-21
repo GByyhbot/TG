@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 from app.phash import hamming_distance, perceptual_hash, similar_hash_pairs
 
@@ -73,3 +74,28 @@ class PerceptualHashTests(unittest.TestCase):
         pairs, candidates = similar_hash_pairs(records, 12, 12)
         self.assertEqual(pairs, [(1, 2)])
         self.assertEqual(candidates, 1)
+
+
+class DctPathAgreementTests(unittest.TestCase):
+    """numpy 矩阵乘 DCT 与纯 Python 循环 DCT 输出逐位一致（2026-11-21
+    在 1000 张存量真实图上对拍 1000/1000；此处再用合成图锁住两条路径）。"""
+
+    def setUp(self):
+        from app import phash as ph
+        self.ph = ph
+
+    @unittest.skipIf(Image is None, 'Pillow is installed in the container only')
+    def test_numpy_and_python_paths_agree(self):
+        import random
+        if self.ph._np is None:
+            self.skipTest('numpy is installed in the container only')
+        rng = random.Random(20261121)
+        image = Image.new('L', (320, 240))
+        image.putdata([(x * 3 + y * 7 + rng.randrange(64)) % 256
+                       for y in range(240) for x in range(320)])
+        with image:
+            h_default = self.ph.perceptual_hash(image)      # numpy 路径
+            with patch.object(self.ph, '_np', None):
+                h_fallback = self.ph.perceptual_hash(image)  # 纯 Python 回退
+        self.assertEqual(len(h_default), 16)
+        self.assertEqual(h_default, h_fallback)

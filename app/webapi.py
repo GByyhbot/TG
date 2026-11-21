@@ -392,21 +392,28 @@ def _hidden_gallery_tags():
 
 
 def _tag_counts():
-    """热门 AI 标签计数（60s TTL 缓存）：统计 images.tags 逗号拆分出现次数，
-    按数量降序，已过滤隐藏标签。同步阻塞函数，调用方需放线程池。"""
+    """热门 AI 标签计数（60s TTL 缓存）：对 image_tag_sources 做 GROUP BY 聚合
+    （每图每标签去重后计图数），按数量降序，已过滤隐藏标签。同步阻塞函数，
+    调用方需放线程池。
+
+    口径与旧「images.tags 逗号拆分计数」在当前库快照上逐项一致
+    （2026-11-21 对拍 11652 图 / 11 标签 / 17896 计数，scripts/tag_counts_compare.py）；
+    SQL 聚合避免把全表 tags 拉进 Python 拆分（大库时是周期性 CPU 尖峰）。
+    """
     now = time.time()
     if now - _TAG_COUNTS_CACHE["ts"] > _TAG_COUNTS_TTL:
         conn = _db_conn()
         counter = {}
         try:
             rows = conn.execute(
-                "SELECT tags FROM images WHERE status='active' AND tags!=''"
+                "SELECT s.tag AS tag, COUNT(DISTINCT s.image_id) AS n "
+                "FROM image_tag_sources s "
+                "JOIN images i ON i.id = s.image_id "
+                "WHERE i.status='active' AND s.tag != '' "
+                "GROUP BY s.tag"
             ).fetchall()
-            for (tags,) in rows:
-                for t in str(tags).split(","):
-                    t = t.strip()
-                    if t:
-                        counter[t] = counter.get(t, 0) + 1
+            for row in rows:
+                counter[row["tag"]] = int(row["n"])
         finally:
             conn.close()
         items = [{"tag": k, "count": v} for k, v in counter.items()]
@@ -421,7 +428,7 @@ def _tag_counts():
 
 @web_app.get("/api/tags")
 async def api_tags(limit: int = Query(50, ge=1, le=200), key: str = Query(""), request: Request = None):
-    """热门 AI 标签：统计 images.tags 逗号拆分后的出现次数，按数量降序。"""
+    """热门 AI 标签：image_tag_sources 聚合计数（每图每标签去重），按数量降序。"""
     _check_auth(key, request)
     items = await asyncio.to_thread(_tag_counts)
     return JSONResponse({"code": 200, "data": items[:limit]})

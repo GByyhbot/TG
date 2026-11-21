@@ -2399,8 +2399,12 @@ class AdminServer:
             self.loop,
         )
         return future.result(timeout=60)
-    def _status(self, max_age=10.0):
-        """运行状态快照（TTL 缓存 max_age 秒，默认 10s）。调用方只读，不得修改返回值。"""
+    def _status(self, max_age=60.0):
+        """运行状态快照（TTL 缓存 max_age 秒，默认 60s）。调用方只读，不得修改返回值。
+
+        60s：快照内的图库统计含全盘 scandir+stat（大库时是周期性尖峰），前端
+        15s 轮询 /api/status 会放大它；任务进度条走 /admin/junk/list 直读
+        SCAN_STATE（实时路径），不受本 TTL 影响。"""
         now = time.monotonic()
         cached = self._status_cache
         if cached["ts"] is not None and now - cached["ts"] <= max_age:

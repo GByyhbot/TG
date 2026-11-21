@@ -170,7 +170,17 @@ stateDiagram-v2
 
 进程启动后执行 gc.freeze（启动期长命对象移出 GC 回收集）并调高 GC 阈值，降低常驻 GC 开销；事件循环优先使用 uvloop（依赖缺失时回退标准 asyncio）。ONNX 推理线程与缩略图工线程可经 runtime 配置（onnx_threads / thumb_workers）。当前 Compose 限制物理内存 1 GiB、CPU 配额 3 核。Compose 未显式设置 swap，默认 MemorySwap = 2× mem_limit，实际额度需用 Docker inspect 核对。512 MiB 禁用 swap 的隔离测试已通过真实 CLIP 单张推理（历史条件），不代表所有并行任务或模型组合都能在当前额度运行。
 
-推理后端由 `runtime.inference_device` 控制（auto 默认 / gpu / cpu）：auto 与 gpu 经 `model_runtime` 工厂优先创建 OpenVINO GPU 会话，失败进入 10 分钟冷却并回退 onnxruntime CPU，冷却结束自动重试（成功即复位）；`cpu` 直达 CPU。2026-11-21 核显推理上线：Compose 直通 `/dev/dri`（video/render 组），镜像内置 compute-runtime 26.35.39758.10 + IGC 2.41.5，deb 由 `scripts/fetch_gpu_debs.sh` 按 sha256 清单拉取校验。历史根因：2026-09-28 在宿主自带 26.27 驱动的容器中，原始 CLIP、FP16 与仅含 ReLU 的微型模型编译均报 `CL_OUT_OF_HOST_MEMORY`，微型模型也失败说明与模型大小无关；后定位为 26.27 在 Gen12 核显容器内设备枚举段错误的驱动 bug（openvino#38101），升级 compute-runtime ≥ 26.35 解决。GPU JIT 编译缓存在持久卷 `/data/ov_cache`（实测约 201 MB，重启不失效）；核显 CLIP 单张约 140ms（CPU 650-950ms）。
+推理后端由 `runtime.inference_device` 控制（auto 默认 / gpu / cpu）：auto 与 gpu 经 `model_runtime` 工厂优先创建 OpenVINO GPU 会话，失败进入 10 分钟冷却并回退 onnxruntime CPU，冷却结束自动重试（成功即复位）；`cpu` 直达 CPU。2026-11-21 核显推理上线：Compose 直通 `/dev/dri`（video/render 组），镜像内置 compute-runtime 26.35.39758.10 + IGC 2.41.5，deb 由 `scripts/fetch_gpu_debs.sh` 按 sha256 清单拉取校验。历史根因：2026-09-28 在宿主自带 26.27 驱动的容器中，原始 CLIP、FP16 与仅含 ReLU 的微型模型编译均报 `CL_OUT_OF_HOST_MEMORY`，微型模型也失败说明与模型大小无关；后定位为 26.27 在 Gen12 核显容器内设备枚举段错误的驱动 bug（openvino#38101），升级 compute-runtime ≥ 26.35 解决。GPU JIT 编译缓存在持久卷 `/data/ov_cache`（实测约 201 MB，重启不失效）。
+
+compile 配置选型（2026-11-21 实测，`scripts/gpu_config_bench.py`，100 张真实库图 + 生产同款预处理，P50 为主）：
+
+| 配置 | 编译 | 单图延迟 mean/p50/max | 对 (a) 分数漂移 | 结论 |
+| --- | --- | --- | --- | --- |
+| (a) 仅 CACHE_DIR（现状） | 11.05s | 116.4 / 113.7 / 150.1 ms | — | 维持 |
+| (b) INFERENCE_PRECISION_HINT=f16 | 7.59s | 116.1 / 113.9 / 143.3 ms | 0（阈值/argmax/top3 零翻转） | 不采纳：GPU 插件默认已按 FP16 执行，hint 无增益 |
+| (c) PERFORMANCE_HINT=THROUGHPUT + NUM_STREAMS=2 | 9.54s | 118.4 / 114.6 / 165.3 ms | 0 | 不采纳：队列串行喂数，流式无收益且尾部更差 |
+
+核显 CLIP 单张延迟锚点：项目自测 ~140ms，本次 100 样本 p50 ~114ms（CPU 650-950ms）。
 
 CLIP / NudeNet 在 GPU 上经 `OVSession` 适配器执行（兼容 onnxruntime 会话的 run/get_inputs 接口），CPU 路径 2 个计算线程并关闭线程空转；移除错误的 Azure GPU 回退逻辑。OCR 的 CPU 推理走 onnxruntime 子进程（2026-11-20 由 OpenVINO 迁出：OV 运行时内存地板 ~460MB，在 512 MiB 容器内叠加主进程必触发 memcg OOM 击杀 OCR 子进程；ORT 峰值 362MB、检出框数一致），2 个计算线程、1 个流，cv2/OMP 线程同步限为 2。缩略图默认并发从 4 降为 2，减少同时解码大图的内存峰值，可通过 `THUMB_WORKERS` 调整。
 
