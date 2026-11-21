@@ -532,7 +532,7 @@ button,.btn{border-radius:var(--radius-ctrl)}
 }
 
 /* ===== 统一外壳：控制台次级页签（D2 裁决：8 子页入口转页内页签行，不删入口） ===== */
-.ui-subtabs{position:sticky;top:56px;z-index:40;max-width:1280px;margin:0 auto;padding:8px 24px 0;display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap}
+.ui-subtabs{position:sticky;top:56px;z-index:50;/* 顶栏 60 之下、内容之上（吸顶层注释见 ui.css） */max-width:1280px;margin:0 auto;padding:8px 24px 0;display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap;background:color-mix(in srgb,var(--bg-base) 96%,transparent);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border-bottom:1px solid var(--line);box-shadow:var(--shadow-1)}
 .ui-subtabs .ui-subtabs-links{display:flex;align-items:center;gap:2px;overflow-x:auto;scrollbar-width:none;flex:1;min-width:0;padding:4px 0}
 .ui-subtabs .ui-subtabs-links::-webkit-scrollbar{display:none}
 .ui-subtabs .logout-form .nav-link:hover{background:var(--danger-soft);color:var(--danger)}

@@ -11,14 +11,18 @@
    ============================================================ */
 
 /* ============ 应用外壳：顶栏 / 主导航 / 页脚 ============ */
+/* 吸顶层 z-index 基准：顶栏/吸顶簇 60（高于图库网格悬停 z-2、控制台内容），
+   Toast 1100、弹窗 1000、频道选择器 1200 在其上（注释统一取值口径） */
 .ui-topbar {
   position: sticky;
   top: 0;
-  z-index: 50;
-  background: color-mix(in srgb, var(--bg-base) 78%, transparent);
+  z-index: 60;
+  /* 实底打底（≥92%）+ backdrop-filter 装饰：滚动时下方内容不透出 */
+  background: color-mix(in srgb, var(--bg-base) 96%, transparent);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
   border-bottom: 1px solid var(--border);
+  box-shadow: var(--shadow-1);
 }
 .ui-topbar-inner {
   max-width: 1280px;
@@ -362,9 +366,9 @@
   word-break: break-all;
   animation: ui-pop-in var(--dur-fast) var(--ease-out);
 }
-.ui-toast.success { color: var(--success); background: color-mix(in srgb, var(--bg-base) 86%, var(--success)); border-color: color-mix(in srgb, var(--success) 35%, transparent); }
-.ui-toast.error { color: var(--danger); background: color-mix(in srgb, var(--bg-base) 86%, var(--danger)); border-color: color-mix(in srgb, var(--danger) 35%, transparent); }
-.ui-toast.info { color: var(--info); background: color-mix(in srgb, var(--bg-base) 86%, var(--info)); border-color: color-mix(in srgb, var(--info) 35%, transparent); }
+.ui-toast.success { color: var(--success); background: color-mix(in srgb, var(--bg-base) 94%, var(--success)); border-color: color-mix(in srgb, var(--success) 35%, transparent); }
+.ui-toast.error { color: var(--danger); background: color-mix(in srgb, var(--bg-base) 94%, var(--danger)); border-color: color-mix(in srgb, var(--danger) 35%, transparent); }
+.ui-toast.info { color: var(--info); background: color-mix(in srgb, var(--bg-base) 94%, var(--info)); border-color: color-mix(in srgb, var(--info) 35%, transparent); }
 .ui-toast.out { opacity: 0; transition: opacity 300ms var(--ease-out); }
 
 /* ============ 空状态 ============ */
