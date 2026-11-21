@@ -61,6 +61,7 @@ def record_result(db, image_id, version, state, tags=(), error=''):
 
 
 def queue_summary(db, paused=False, reason='', now=None):
+    from .model_runtime import backend_info
     now = time.time() if now is None else now
     with db._lock:
         rows = db.conn.execute("""
@@ -76,7 +77,8 @@ def queue_summary(db, paused=False, reason='', now=None):
             ORDER BY a.updated_at DESC LIMIT 1""").fetchone()
     result = dict(pending=0, failed=0, missing=0, retry_waiting=0, retry_due=0,
                   succeeded=0, no_hit=0, next_retry=None, paused=paused,
-                  reason=reason or ('已暂停或未启用' if paused else ''), last_error=error[0] if error else '')
+                  reason=reason or ('已暂停或未启用' if paused else ''), last_error=error[0] if error else '',
+                  backend=backend_info().get("backend"))
     for row in rows:
         result[row['state']] = row['count']
         if row['state'] in ('failed', 'missing'):

@@ -127,8 +127,13 @@ def visual_flatness(path, grid=FLAT_GRID, levels=FLAT_LEVELS):
     """
     try:
         with Image.open(path) as im:
-            im = im.convert('RGB')
+            # draft：JPEG 在解码阶段降采样（信号只需 grid x grid 像素），
+            # 避免全分辨率解码+转换；PNG/WebP 无 draft 支持时静默回退。
+            im.draft('RGB', (grid * 8, grid * 8))
+            if im.mode == 'P':
+                im = im.convert('RGB')  # 调色板图先展开，避免按索引插值出错误颜色
             im.thumbnail((grid, grid), Image.Resampling.BILINEAR)
+            im = im.convert('RGB')
             data = im.tobytes()
         step = max(1, 256 // max(2, int(levels)))
         cap = int(levels) ** 3

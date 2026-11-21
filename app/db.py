@@ -156,7 +156,7 @@ def configure_conn(conn, readonly=False):
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=NORMAL")
     conn.execute("PRAGMA busy_timeout=30000")
-    conn.execute("PRAGMA cache_size=-1024")
+    conn.execute("PRAGMA cache_size=-8192")  # 8 MiB 页缓存：画廊/统计查询少打盘
 
 
 class Database:

@@ -1091,10 +1091,12 @@ def render_ai_queue(queue):
     counts = ' · '.join(f'{label} {int(queue.get(key) or 0)}' for key, label in (
         ('pending', '待处理'), ('retry_waiting', '等待重试'), ('retry_due', '已到重试时间'),
         ('missing', '原图缺失'), ('failed', '推理失败')))
+    backend = {'ov-gpu': '核显 GPU（OpenVINO）', 'ort-cpu': 'CPU（onnxruntime）'}.get(
+        queue.get('backend'), '尚未加载模型')
     detail = html.escape(str(queue.get('reason') or '新图自动入队，成功记录不重复推理'))
     error = html.escape(str(queue.get('last_error') or '无'))
     return (f'<section class="ai-queue-card"><h3>AI 队列：{state}</h3><p>{counts}</p>'
-            f'<p>{detail}<br>下次重试：{next_text}<br>最近失败原因：{error}</p>'
+            f'<p>{detail}<br>推理后端：{backend}<br>下次重试：{next_text}<br>最近失败原因：{error}</p>'
             '<small>重试计数包含失败和缺失项；已暂停时不会执行到期任务。</small></section>')
 
 

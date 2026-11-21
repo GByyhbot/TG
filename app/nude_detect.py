@@ -63,7 +63,11 @@ def _detect_nude(path, model_path, floor):
     """返回 {类别名: 置信度}（已忽略 MALE_*/脸/肢体等无关类）。失败返回 {}。"""
     try:
         sess = _get_session(model_path)
-        img = Image.open(path).convert("RGB")
+        # draft：JPEG 等格式在解码阶段即降采样到 ~640px（模型输入仅 320x320），
+        # 避免为 320 输入付全分辨率解码；PNG/WebP 无 draft 支持时静默回退原路径。
+        with Image.open(path) as src:
+            src.draft("RGB", (640, 640))
+            img = src.convert("RGB")
         # YOLO-NAS 前处理：拉伸到 320x320 + 0-1 归一化
         arr = (np.asarray(img.resize((320, 320), Image.BILINEAR), dtype=np.float32) / 255.0)
         arr = arr.transpose(2, 0, 1)[None, ...]

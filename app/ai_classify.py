@@ -390,8 +390,9 @@ def _clip_load(cfg):
         _CLIP["names"] = list(names)
         _CLIP["spans"] = list(spans)
         _CLIP["negative"] = negative
+        from .model_runtime import backend_info
         log.info("CLIP 本地模型已加载：%s（%d 标签 / %d 条描述，device=%s）",
-                 mp, len(names), total, "cpu")
+                 mp, len(names), total, backend_info().get("backend") or "unknown")
         return sess
     except Exception as e:
         _CLIP["failed"] = True

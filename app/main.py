@@ -1728,6 +1728,7 @@ async def send_daily_report():
 
 async def admin_status_snapshot():
     from .ai_jobs import queue_summary
+    from .model_runtime import backend_info
     database_ok = False
     library_stats = {
         "total": {
@@ -1918,6 +1919,7 @@ async def admin_status_snapshot():
             DB, paused=ai_classify_paused() or not get_ai_classify_cfg().get('enabled', True),
             reason=BACKGROUND_JOBS.get('AI 自动分类', {}).get('detail', '')
             if BACKGROUND_JOBS.get('AI 自动分类', {}).get('state') == 'queued' else '') if database_ok else {}),
+        "inference_backend": backend_info().get("backend"),
         "quota": {
             "today_downloads": DOWNLOAD_LIMITER.today_count(),
             "daily_limit": DOWNLOAD_LIMITER.limits.get("day", 0),
