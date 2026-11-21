@@ -356,7 +356,15 @@ async def protect_media(request: Request, call_next):
             return JSONResponse({'detail': '图片链接无效或已过期，请重新加载图库'}, status_code=403,
                                 headers={'Cache-Control': 'private, no-store'})
     response = await call_next(request)
-    if path.startswith(('/images/', '/thumbs/', '/api/', '/admin')):
+    if path.startswith('/thumbs/'):
+        # 缩略图内容仅随原图重生成而变（低频），签名 URL 的 expires 使每次页面渲染
+        # 都是新地址，浏览器缓存只对同 URL 的翻页/回退/刷新生效。200 允许本地缓存
+        # 1h，避免重复拉取与解码；非 200（懒生成失败/过期）不缓存，避免负结果
+        # 在修复后仍被浏览器按 3600s 粘住。原图 /images/ 维持 no-store。
+        response.headers['Cache-Control'] = ('private, max-age=3600' if response.status_code == 200
+                                             else 'private, no-store')
+        response.headers['Referrer-Policy'] = 'same-origin'
+    elif path.startswith(('/images/', '/api/', '/admin')):
         response.headers['Cache-Control'] = 'private, no-store'
         response.headers['Referrer-Policy'] = 'same-origin'
     return response
@@ -1287,7 +1295,7 @@ async def gallery_thumbnail(thumb_path: str):
     return FileResponse(
         dst,
         media_type="image/webp",
-        headers={"Cache-Control": "public, max-age=86400"},
+        headers={"Cache-Control": "private, max-age=3600"},
     )
 @web_app.get("/gallery", response_class=HTMLResponse)
 async def gallery_page():

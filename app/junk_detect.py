@@ -35,6 +35,23 @@ except ImportError:
 
 OCR_TIMEOUT = 30
 
+# 扫描 checkpoint 触发阈值：每 200 张或每 30 秒（取先），代替原「每 24 张」——
+# checkpoint 全量重写 junk_scan.json，写放大 = 候选总数/触发张数，候选上万时
+# 每 24 张就重写 MB 级 JSON 与扫描抢 IO。代价是崩溃恢复粒度变粗：最多重扫
+# 一个间隔内的图片（OCR 可重复执行，候选经 mark_images_scanned 已防丢失）。
+CHECKPOINT_MIN_IMAGES = 200
+CHECKPOINT_MIN_SECONDS = 30.0
+
+
+def _checkpoint_due(last_scanned, last_ts, scanned, now=None):
+    """是否该写扫描 checkpoint：期间有新进度，且张数或时间阈值满足其一。"""
+    if scanned <= last_scanned:
+        return False
+    if now is None:
+        now = time.time()
+    return (scanned - last_scanned >= CHECKPOINT_MIN_IMAGES
+            or now - last_ts >= CHECKPOINT_MIN_SECONDS)
+
 # 运行时依赖（由 main.py 启动时注入）
 _RUNTIME = {"db": None, "library_dir": None, "data_dir": None}
 
@@ -316,6 +333,7 @@ def scan_all_images(db, library_dir, data_dir, min_boxes=DEFAULT_MIN_BOXES,
             if marked_batch:
                 db.mark_images_scanned(marked_batch)
                 marked_batch.clear()
+        ckpt_scanned, ckpt_ts = scanned, time.time()
         checkpoint()
         page_size = 96
         while True:
@@ -380,8 +398,9 @@ def scan_all_images(db, library_dir, data_dir, min_boxes=DEFAULT_MIN_BOXES,
                                 row["id"], rel, n, round(ratio, 4), texts[:12],
                                 SCAN_STATE["started"], reason,
                             )
-                if scanned % 24 == 0:
+                if _checkpoint_due(ckpt_scanned, ckpt_ts, scanned):
                     checkpoint()
+                    ckpt_scanned, ckpt_ts = scanned, time.time()
                 if scanned % 40 == 0 and log:
                     log.info("垃圾图扫描进度：%d/%d，发现 %d", scanned, total, found)
         SCAN_STATE["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")

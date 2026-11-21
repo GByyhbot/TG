@@ -51,6 +51,11 @@ def ensure_thumbnail(
                 return str(dst_path)
             os.makedirs(os.path.dirname(str(dst_path)), exist_ok=True)
             with Image.open(src_path) as img:
+                # draft：JPEG 在解码阶段降采样到约 2×目标长边，避免为 480px 缩略图
+                # 付全分辨率解码（PNG/WebP/GIF 无 draft 支持时静默回退全解码）。
+                # mode 传 None 不动像素模式：RGBA/调色板图行为与全解码路径一致，
+                # 颜色转换仍由下方统一逻辑处理。
+                img.draft(None, (max_edge * 2, max_edge * 2))
                 img.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
                 if img.mode not in ("RGB", "RGBA"):
                     img = img.convert("RGB")

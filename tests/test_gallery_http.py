@@ -66,13 +66,17 @@ class GalleryHTTPTests(unittest.TestCase):
                     self.assertTrue(meta['date_min'] and meta['date_max'])
                     item = json.loads(data)['items'][0]
                     self.assertIn('sig=', item['url'])
-                    for url in (item['url'], item['thumbnail_url']):
-                        body, headers = get(url)
-                        self.assertTrue(body)
-                        self.assertEqual(headers['Cache-Control'], 'private, no-store')
+                    body, headers = get(item['url'])
+                    self.assertTrue(body)
+                    self.assertEqual(headers['Cache-Control'], 'private, no-store')
+                    body, headers = get(item['thumbnail_url'])
+                    self.assertTrue(body)
+                    # 缩略图 200 可本地缓存 1h（签名 URL 时效内翻页/回退复用）；原图维持 no-store
+                    self.assertEqual(headers['Cache-Control'], 'private, max-age=3600')
                     with self.assertRaises(urllib.error.HTTPError) as error:
                         get(base + '/images/cat/photo.jpg')
                     self.assertEqual(error.exception.code, 403)
+                    self.assertEqual(error.exception.headers['Cache-Control'], 'private, no-store')
                     error.exception.close()
                     payload = json.dumps({'ids': [1]}).encode()
                     request = urllib.request.Request(base + '/api/gallery/delete?key=reader', data=payload,
@@ -93,6 +97,8 @@ class GalleryHTTPTests(unittest.TestCase):
                     with self.assertRaises(urllib.error.HTTPError) as error:
                         get(item['thumbnail_url'])
                     self.assertEqual(error.exception.code, 404)
+                    # 非 200 的缩略图响应不得缓存，避免懒生成失败修复后 404 被 3600s 粘住
+                    self.assertEqual(error.exception.headers['Cache-Control'], 'private, no-store')
                     error.exception.close()
                     server.should_exit = True
                     thread.join(5)

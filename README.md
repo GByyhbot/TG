@@ -27,9 +27,9 @@ Telegram 图片采集与图库管理服务，提供历史补采、实时监听�
 | 服务器项目目录 | `/vol1/1000/TG` |
 | 原图目录 | `/vol2/1000/TG图库`，容器内 `/data/library` |
 | Web / Bot 代理 | 容器端口 `8090` / `8091`；宿主默认 `58231` / `59311` |
-| 容器资源 | 内存上限 **640 MiB**，CPU 配额 **3 核**（2026-11-20 由 512 MiB 上调：OCR 换 onnxruntime 后最坏合计 ~530MB，512 MiB 无余量） |
-| 推理方式 | CLIP：ONNX Runtime CPU；OCR：onnxruntime CPU（2026-11-20 由 OpenVINO 迁出，峰值 510→362MB，检出质量一致） |
-| GPU | 不直通设备、不挂载宿主 GPU 驱动库 |
+| 容器资源 | 内存上限 **1 GiB**，CPU 配额 **3 核**（2026-11-20 由 512 MiB 上调至 640 MiB 配合 OCR 迁移；2026-11-21 核显推理上线再调至 1 GiB） |
+| 推理方式 | CLIP / NudeNet：OpenVINO 核显 GPU 优先，失败冷却 10 分钟自动重试、期间回退 onnxruntime CPU；OCR：onnxruntime CPU 子进程（2026-11-20 由 OpenVINO 迁出，峰值 510→362MB，检出质量一致） |
+| GPU | 直通 `/dev/dri`（video/render 组）；镜像内置 compute-runtime 26.35.39758.10 + IGC 2.41.5，deb 可用 `scripts/fetch_gpu_debs.sh` 拉取校验；核显 CLIP 单张 ~140ms（CPU 650-950ms） |
 
 Compose 未显式设置 swap 上限；mem_limit 上调后默认 MemorySwap = 2× mem_limit，额外 swap 余量以 Docker inspect 为准。CPU 配额与模型计算线程数不同，CLIP、OCR 各使用 2 个计算线程。
 
@@ -79,6 +79,6 @@ docker logs --tail 100 tgcollector
 docker inspect -f '{{.State.Health.Status}}' tgcollector
 ```
 
-最近一次完整候选镜像验证为 **180 项测试通过**（2026-09-28，Python 3.12）；2026-11-06 全面精简后本地 193 项，2026-11-08 UI/逻辑/性能优化后 **197 项测试通过**（3 项 Windows 环境性跳过），并以实际测试输出为准。512 MiB 隔离容器已通过真实 CLIP 单张推理，但不代表所有模型和任务组合都能在该额度内运行。
+最近一次完整候选镜像验证为 **180 项测试通过**（2026-09-28，Python 3.12）；2026-11-06 全面精简后本地 193 项，2026-11-08 UI/逻辑/性能优化后 197 项，2026-11-21 GPU 上线与性能优化后 **213 项测试通过**（3 项 Windows 环境性跳过），并以实际测试输出为准。512 MiB 隔离容器已通过真实 CLIP 单张推理，但不代表所有模型和任务组合都能在该额度内运行。
 
 真实配置、密码、令牌、Telegram Session、数据库、模型和原图不提交到 Git。文档不保存凭据；维护和发布保留现有密码。

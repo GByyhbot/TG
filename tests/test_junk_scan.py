@@ -1,3 +1,4 @@
+import itertools
 import tempfile
 import unittest
 from pathlib import Path
@@ -130,3 +131,71 @@ class JunkScanTests(unittest.TestCase):
     def test_interrupted_run_is_not_reported_completed(self):
         result=junk.progress_state({},dict(progress_version=2,total=3,scanned=1,finished=''))
         self.assertTrue(result['error'])
+
+
+class CheckpointThrottleTests(unittest.TestCase):
+    """checkpoint 节流：每 200 张或每 30 秒触发（取先），不再每 24 张全量重写 JSON。"""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.db = Database(self.root/'test.db')
+        junk.reset_scan_state()
+
+    def tearDown(self):
+        self.db.close(); self.temp.cleanup(); junk.reset_scan_state()
+
+    def _add_rows(self, count):
+        for number in range(1, count + 1):
+            self.db.save_image_and_mark_processed(
+                category='test', channel_key='channel', channel_title='test', message_id=number,
+                message_date=None, file_path=f'{number}.jpg', sha256=str(number),
+                phash=None, dhash=None, width=1, height=1, size_bytes=1)
+
+    def _scan_counting_checkpoints(self):
+        calls = []
+        with patch.object(junk, 'save_scan', side_effect=lambda *a, **k: (calls.append(a), True)[1]):
+            junk.scan_all_images(self.db, self.root, self.root)
+        return calls
+
+    def test_checkpoint_due_pure_logic(self):
+        self.assertFalse(junk._checkpoint_due(10, 100.0, 10))          # 无新进度
+        self.assertFalse(junk._checkpoint_due(10, 100.0, 5))           # 进度回退
+        self.assertFalse(junk._checkpoint_due(10, 100.0, 100, now=110.0))   # 张数/时间都未到
+        self.assertTrue(junk._checkpoint_due(10, 100.0, 210, now=110.0))    # 张数 ≥200
+        self.assertTrue(junk._checkpoint_due(10, 100.0, 11, now=131.0))     # 时间 ≥30s
+        self.assertFalse(junk._checkpoint_due(0, 100.0, 199, now=125.0))    # 差 1 张、差 5s：都不满足
+        self.assertTrue(junk._checkpoint_due(0, 100.0, 200, now=125.0))     # 恰好 200 张
+
+    def test_small_fast_scan_has_no_mid_checkpoint(self):
+        """少量图片 + 时间未推移：只有开场和收尾两次写盘（原逻辑每 24 张即触发）。"""
+        self._add_rows(3)
+        frozen = patch.object(junk.time, 'time', return_value=1000.0)
+        with frozen:
+            calls = self._scan_counting_checkpoints()
+        self.assertEqual(len(calls), 2)
+
+    def test_time_threshold_triggers_mid_checkpoint(self):
+        """时间每步前进 31s：每处理 1 张即触发 checkpoint。"""
+        self._add_rows(3)
+        fake = _SteppingClock(step=31.0)
+        with patch.object(junk.time, 'time', side_effect=fake):
+            calls = self._scan_counting_checkpoints()
+        # 开场 1 + 每张 1（时间跳变）+ 收尾 1
+        self.assertEqual(len(calls), 5)
+
+    def test_count_threshold_triggers_mid_checkpoint_at_200(self):
+        """时间冻结：仅张数阈值生效，第 200 张恰好触发一次中途 checkpoint。"""
+        self._add_rows(201)
+        with patch.object(junk.time, 'time', return_value=1000.0):
+            calls = self._scan_counting_checkpoints()
+        self.assertEqual(len(calls), 3)  # 开场 + 第 200 张 + 收尾
+
+
+class _SteppingClock:
+    """time.time 替身：每次调用比上次前进 step 秒（itertools.count 保证单调）。"""
+    def __init__(self, start=1000.0, step=31.0):
+        self._values = itertools.count(start, step)
+
+    def __call__(self):
+        return next(self._values)

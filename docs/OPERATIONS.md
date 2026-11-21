@@ -24,7 +24,7 @@
 
 保存有效配置后刷新运行参数；频道变化会重新解析并触发补采。历史游标用于补齐消息，失败记录可重试；重试查询限定于当前启用且成功解析的来源。采集完成不等待 AI。
 
-资源占用调优（512M / 3 核容器默认已保守）：`runtime.onnx_threads` 控制 CLIP/OCR 推理线程数（默认 2，降为 1 可再省 CPU 但推理变慢）；`runtime.thumb_workers` 控制缩略图工线程数（热更生效）；`download.concurrency` 控制下载并发槽（热更生效，峰值内存随并发上升）。下载并发槽与 ONNX 线程是内存峰值的主要旋钮；CLIP 会话闲置 5 分钟自动释放并 malloc_trim，OCR 在独立子进程运行、超时即杀。事件循环自动使用 uvloop（不可用时回退标准 asyncio）。
+资源占用调优（1G / 3 核容器默认已保守）：`runtime.onnx_threads` 控制 CLIP/OCR 推理线程数（默认 2，降为 1 可再省 CPU 但推理变慢）；`runtime.thumb_workers` 控制缩略图工线程数（热更生效）；`download.concurrency` 控制下载并发槽（热更生效，峰值内存随并发上升）。下载并发槽与 ONNX 线程是内存峰值的主要旋钮；CLIP 会话闲置 5 分钟自动释放并 malloc_trim，OCR 在独立子进程运行、超时即杀。事件循环自动使用 uvloop（不可用时回退标准 asyncio）。
 
 失效频道源自动清除：频道源（sources 中的条目）连续 3 轮解析失败（默认每 6 小时定时重检一轮，配置变化与手动「解析频道」也计数）后，将从 config.yaml 自动移除并推送通知；分组被删空时自动停用。判定带健康轮守卫——本轮至少 1 个来源解析成功才计数，全网解析失败视为网络故障不误删。被移除的来源可从 `data/config-backups` 恢复（保留最近 10 份）。开关与阈值在 `runtime.auto_prune_channels` / `auto_prune_threshold` / `channel_recheck_seconds`（0 = 关闭定时重检）。
 
@@ -61,7 +61,7 @@
 
 ## 资源限制与模型
 
-当前 Compose 使用 `mem_limit: 640m`（2026-11-20 由 512m 上调，配合 OCR 迁移 onnxruntime）、`cpus: 3`、只读根文件系统和 64 MiB `/tmp`。物理内存限制不等于 RAM 加 swap 的总限制：Compose 未设 `memswap_limit` 时默认 `MemorySwap = 2× mem_limit`，即额外约 640 MiB swap，具体以 Docker inspect 为准。若需禁止 swap，需显式设置 `memswap_limit: 640m` 并重新验证，本项目当前未设置该项。
+当前 Compose 使用 `mem_limit: 1g`（2026-11-20 由 512m 上调至 640m 配合 OCR 迁移，2026-11-21 核显推理上线再调至 1g）、`cpus: 3`、只读根文件系统、160 MiB `/tmp` tmpfs，并直通 `/dev/dri/renderD128` 与 `/dev/dri/card0`（宿主组 44/105）供核显推理。物理内存限制不等于 RAM 加 swap 的总限制：Compose 未设 `memswap_limit` 时默认 `MemorySwap = 2× mem_limit`，即额外约 1 GiB swap，具体以 Docker inspect 为准。若需禁止 swap，需显式设置 `memswap_limit: 1g` 并重新验证，本项目当前未设置该项。
 
 CLIP 使用 2 个计算线程，禁用线程空转及内存 arena；闲置 300 秒后释放会话和标签向量引用，下次使用重新加载。OCR 使用 2 个计算线程、1 个推理流，只允许一个未完成任务。缩略图默认 2 个工作线程，每批最多提交工作线程数两倍的任务，路径锁使用结束后回收。`THUMB_WORKERS` 是容器环境变量；仅写入未被 Compose 传入的 `.env` 项不会生效。
 
@@ -77,7 +77,7 @@ docker compose up -d --no-build --force-recreate tgcollector
 
 历史验证：512 MiB、禁用 swap 的隔离容器中真实 CLIP 单张推理成功；另一次 1 GiB 隔离测试中 CLIP 释放前后 RSS 约为 380.1 → 51.6 MiB。这些是特定测试条件的结果，不是生产峰值保证。生产同时缓存模型、解码大图或重建向量时仍需观察内存与 swap。
 
-GPU 当前停用。原始 CLIP、FP16 单流方案和微型 ReLU 模型均在当前宿主驱动/容器组合中报 GPU 编译错误，不能简单归因为模型过大。未挂载 `/dev/dri` 或宿主 OpenCL 库；OCR CPU 推理已于 2026-11-20 迁移到 onnxruntime（内存余量考虑）。
+GPU 已于 2026-11-21 上线：Compose 直通 `/dev/dri`，镜像内置 compute-runtime 26.35.39758.10 + IGC 2.41.5（宿主自带 26.27 在容器内设备枚举段错误，升级后解决，见 openvino#38101；deb 缺失时用 `scripts/fetch_gpu_debs.sh` 按 sha256 清单拉取）。CLIP / NudeNet 推理默认核显 GPU，失败进入 10 分钟冷却后自动重试，冷却期回退 onnxruntime CPU（管理台 AI 队列卡片显示当前推理后端）；JIT 编译缓存在持久卷 `/data/ov_cache`（实测约 201 MB，重启不失效）。历史记录：2026-09-28 宿主驱动 26.27 下原始 CLIP、FP16 与微型 ReLU 模型均报 GPU 编译错误。OCR 仍为 CPU 子进程（2026-11-20 由 OpenVINO 迁出，内存余量考虑）。
 
 ## 图库检测与删除
 

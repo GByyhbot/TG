@@ -16,5 +16,8 @@ data/tmp/*
 data/config-backups/
 data/db-backups/
 
+# GPU 驱动 deb（~112MB）不入库：构建机本地保存，缺失时用 scripts/fetch_gpu_debs.sh 拉取校验
+vendor/
+
 # 工作区记忆与会话数据
 .workbuddy/

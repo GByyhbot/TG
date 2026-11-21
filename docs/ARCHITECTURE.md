@@ -168,11 +168,11 @@ stateDiagram-v2
 
 主进程维护配置监听、历史补采、索引、连接监控、数据库维护、磁盘告警、去重、清理、日报、停滞监控和频道重检任务。频道重检（默认每 6 小时）重跑频道解析：连续 3 轮解析失败的来源经管理台安全写回路径（备份 + dump 回验）从 config.yaml 自动移除并通知，判定带健康轮守卫（本轮至少一个来源成功才计数），防止网络故障误删。管理后台保存或外部修改有效配置后，运行快照、下载限速、规则与 AI 缓存会自动刷新；频道变化会重新解析并补采。所有常驻任务都纳入关闭流程。OCR、CLIP、向量重建、缩略图批处理、相似扫描和数据库维护通过统一重任务锁限制资源争用；任务状态写入 `background-jobs.json`，支持去重提交、取消和重启后标记中断。管理台运行快照带 10 秒 TTL 缓存并复用于 `/healthz`，避免每渲染一页都在 webapi 事件循环上等待主循环的全图库扫描；标签规则全库应用与数据库备份同样在线程池执行。快照读缓存意味着保存配置后页面数据最多延迟 10 秒刷新。
 
-进程启动后执行 gc.freeze（启动期长命对象移出 GC 回收集）并调高 GC 阈值，降低常驻 GC 开销；事件循环优先使用 uvloop（依赖缺失时回退标准 asyncio）。ONNX 推理线程与缩略图工线程可经 runtime 配置（onnx_threads / thumb_workers）。当前 Compose 限制物理内存 512 MiB、CPU 配额 3 核；最近服务器的 RAM 加 swap 总上限为 1 GiB。Compose 未显式设置 swap，实际额度需用 Docker inspect 核对。512 MiB 禁用 swap 的隔离测试已通过真实 CLIP 单张推理，不代表所有并行任务或模型组合都能在该额度运行。
+进程启动后执行 gc.freeze（启动期长命对象移出 GC 回收集）并调高 GC 阈值，降低常驻 GC 开销；事件循环优先使用 uvloop（依赖缺失时回退标准 asyncio）。ONNX 推理线程与缩略图工线程可经 runtime 配置（onnx_threads / thumb_workers）。当前 Compose 限制物理内存 1 GiB、CPU 配额 3 核。Compose 未显式设置 swap，默认 MemorySwap = 2× mem_limit，实际额度需用 Docker inspect 核对。512 MiB 禁用 swap 的隔离测试已通过真实 CLIP 单张推理（历史条件），不代表所有并行任务或模型组合都能在当前额度运行。
 
-当前服务器使用 CPU 推理。2026-09-28 在 1 GiB 隔离容器中测试：原始 CLIP、FP16 固定单张输入/单流/单编译线程，以及仅含 ReLU 的微型模型，均在 GPU 编译时报 `CL_OUT_OF_HOST_MEMORY`。微型模型也失败，因此不能归因于模型太大，当前宿主驱动与容器运行时组合未通过验证，具体根因尚未确定。Compose 不直通 `/dev/dri`，不挂载宿主 OpenCL/Intel 动态库；如要恢复 GPU，先验证微型模型，再测真实模型性能和输出一致性。
+推理后端由 `runtime.inference_device` 控制（auto 默认 / gpu / cpu）：auto 与 gpu 经 `model_runtime` 工厂优先创建 OpenVINO GPU 会话，失败进入 10 分钟冷却并回退 onnxruntime CPU，冷却结束自动重试（成功即复位）；`cpu` 直达 CPU。2026-11-21 核显推理上线：Compose 直通 `/dev/dri`（video/render 组），镜像内置 compute-runtime 26.35.39758.10 + IGC 2.41.5，deb 由 `scripts/fetch_gpu_debs.sh` 按 sha256 清单拉取校验。历史根因：2026-09-28 在宿主自带 26.27 驱动的容器中，原始 CLIP、FP16 与仅含 ReLU 的微型模型编译均报 `CL_OUT_OF_HOST_MEMORY`，微型模型也失败说明与模型大小无关；后定位为 26.27 在 Gen12 核显容器内设备枚举段错误的驱动 bug（openvino#38101），升级 compute-runtime ≥ 26.35 解决。GPU JIT 编译缓存在持久卷 `/data/ov_cache`（实测约 201 MB，重启不失效）；核显 CLIP 单张约 140ms（CPU 650-950ms）。
 
-CLIP 固定使用 CPUExecutionProvider，2 个计算线程并关闭线程空转；移除错误的 Azure GPU 回退逻辑和镜像 OpenCL 系统依赖。OCR 的 CPU 推理同样走 onnxruntime（2026-11-20 由 OpenVINO 迁出：OV 运行时内存地板 ~460MB，在 512 MiB 容器内叠加主进程必触发 memcg OOM 击杀 OCR 子进程；ORT 峰值 362MB、检出框数一致），2 个计算线程、1 个流。缩略图默认并发从 4 降为 2，减少同时解码大图的内存峰值，可通过 `THUMB_WORKERS` 调整。
+CLIP / NudeNet 在 GPU 上经 `OVSession` 适配器执行（兼容 onnxruntime 会话的 run/get_inputs 接口），CPU 路径 2 个计算线程并关闭线程空转；移除错误的 Azure GPU 回退逻辑。OCR 的 CPU 推理走 onnxruntime 子进程（2026-11-20 由 OpenVINO 迁出：OV 运行时内存地板 ~460MB，在 512 MiB 容器内叠加主进程必触发 memcg OOM 击杀 OCR 子进程；ORT 峰值 362MB、检出框数一致），2 个计算线程、1 个流，cv2/OMP 线程同步限为 2。缩略图默认并发从 4 降为 2，减少同时解码大图的内存峰值，可通过 `THUMB_WORKERS` 调整。
 
 AI 队列保留：持久化新图片分类、失败重试及分类版本状态，避免已完成图片重复推理。空队列每 30 秒检查一次，不会持续执行模型。
 

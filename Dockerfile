@@ -30,7 +30,8 @@ COPY app /app/app
 # Intel 核显推理运行时（compute-runtime 26.35.39758.10 + IGC 2.41.5 + gmmlib 22.10）。
 # 飞牛自带的 26.27 及以下在容器内设备枚举段错误（Gen12 核显已知 bug，
 # 见 openvino#38101，26.35 官方修复）；镜像内自包含这套驱动后不依赖系统 GPU 栈版本。
-# deb 来源 https://github.com/intel/compute-runtime/releases/tag/26.35.39758.10，sha256 已核对。
+# deb 来源 https://github.com/intel/compute-runtime/releases/tag/26.35.39758.10，sha256 已核对；
+# 重新拉取/校验用 scripts/fetch_gpu_debs.sh（URL + sha256 清单，含 ghfast.top 镜像回退）。
 COPY vendor/gpu/*.deb /tmp/gpu-debs/
 RUN apt-get update -qq && apt-get install -y --no-install-recommends -qq \
       libze1 ocl-icd-libopencl1 >/dev/null 2>&1; \

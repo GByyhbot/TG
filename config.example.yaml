@@ -46,10 +46,12 @@ runtime:
   auto_prune_threshold: 3
   # 频道解析定时重检（秒）：发现运行中失效的频道。0 = 禁用。
   channel_recheck_seconds: 21600
-  # ── 资源占用调优（512M / 3 核容器默认已保守，一般无需调整）──
+  # ── 资源占用调优（1G / 3 核容器默认已保守，一般无需调整）──
   # 推理设备（CLIP / NudeNet / 文本编码器共用工厂）：
   #   auto = 核显 GPU 优先（OpenVINO GPU，需 compose 透传 /dev/dri 与镜像内置
-  #          compute-runtime ≥26.35），失败自动回退 CPU；cpu = 强制 CPU。
+  #          compute-runtime ≥26.35），失败进入 10 分钟冷却并回退 CPU，冷却后
+  #          自动重试（成功即复位）；cpu = 强制 CPU。
+  # GPU JIT 编译缓存写入持久卷 /data/ov_cache，容器重启不失效。
   # N100 核显实测 CLIP ~140ms/张（CPU 650-950ms），推理期间 CPU 基本空闲。
   inference_device: gpu
   # ONNX 推理计算线程数（CPU 路径）：留 1 核给主循环与下载
