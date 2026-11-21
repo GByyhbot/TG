@@ -32,8 +32,9 @@ function updateProgress(){
   const idx=(hoverCard&&document.contains(hoverCard))?list.indexOf(hoverCard):-1;
   el('sim-progress').textContent=list.length?`第 ${idx>=0?idx+1:'–'} / ${list.length} 组 · 已处理 ${processed} 组`:'候选已清空';
   const active=idx>=0;
-  el('sim-active').textContent=active?`当前组 #${hoverCard.dataset.id}`:'未选中候选组（悬停/点按候选后可用，←/→ 切换）';
+  el('sim-active').textContent=active?`第 ${idx+1} / ${list.length} 组`:'未选中候选组 · ←/→ 切换';
   el('bar-recycle').disabled=!active;el('bar-keep').disabled=!active;
+  const dock=el('sim-actionbar');if(dock)dock.classList.toggle('idle',!active);
 }
 updateProgress();
 el('bar-recycle').onclick=()=>{if(hoverCard&&document.contains(hoverCard))submit('recycle',[hoverCard.dataset.id],hoverCard);};

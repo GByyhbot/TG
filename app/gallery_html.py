@@ -260,6 +260,7 @@ input:focus,select:focus{border-color:color-mix(in srgb,var(--accent) 60%,var(--
 /* ── 响应式（1100 由 ui.css 外壳承接；页内 760/520） ── */
 @media(max-width:760px){.shell{width:min(620px,calc(100% - 18px));padding:var(--space-4) 0 96px}.gallery-sticky{gap:var(--space-1);padding-top:var(--space-1)}.gallery-sticky header{flex-wrap:wrap;row-gap:var(--space-1);align-items:center;padding:6px var(--space-4)}.brand{flex:none;min-width:0;white-space:nowrap}.brand h1{white-space:nowrap}.brand .mark{width:30px;height:30px}.brand .mark svg{width:16px;height:16px}.header-actions{display:contents}.settings-wrap{order:1;flex:none;margin-left:auto}.settings-trigger{width:32px;height:32px}.gallery-tools{order:2;flex:1 1 100%;max-width:none;justify-content:flex-start;margin-bottom:0}.gallery-search input{height:36px}.gallery-search-clear{height:36px}.home-link{padding:0 10px;flex:none}.image-grid{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:var(--space-2)}.album-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.category-bar{flex-wrap:wrap}.category-bar .category-tabs,.category-bar .tab-scroll-btn{order:1}.category-bar .category-tabs{flex-basis:calc(100% - 80px)}.category-bar .filter-toggle,.category-bar .view-toggle,.category-bar .tag-toggle{order:2}.filter-panel{grid-template-columns:1fr 1fr}.gallery-tools{align-items:stretch}.gallery-search{flex:1 1 0;width:auto;max-width:none}.gallery-search input{min-width:0}.gallery-search button{display:none}.gallery-search-clear{padding-inline:10px}.lightbox-bottom{width:calc(100% - 32px);justify-content:center;flex-wrap:wrap}.lightbox-info{max-width:100%}}
 @media(max-width:520px){.subtitle{display:none}.filter-panel{grid-template-columns:1fr}.filter-toggle{flex:1}.gallery-frame{padding:6px}}
+@media(max-width:640px){body.sel-mode .shell{padding-bottom:216px}}
 
 button{transition:transform 120ms var(--ease-out),background var(--dur-fast) var(--ease-out),border-color var(--dur-fast) var(--ease-out),box-shadow var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out)}
 button:active:not(:disabled){transform:scale(.97)}
@@ -378,6 +379,7 @@ button:disabled{cursor:not-allowed;opacity:.5}
 <div id="toastBox" class="toast-box" aria-live="polite"></div>
 
 </main>
+<script src="/ui-dialog.js"></script>
 <script>
 (function(){
 var themeToggle=document.getElementById("themeToggle");
@@ -404,7 +406,7 @@ gallerySearch.addEventListener('keydown',function(event){if(event.key==='Enter')
 gallerySearch.addEventListener('input',function(){clearTimeout(searchTimer);searchTimer=setTimeout(applySearch,350);});
 function fmtBytes(b){if(!Number.isFinite(b)||b<0)return'\u2014';if(b===0)return'0 B';var u=['B','KB','MB','GB','TB'];var i=Math.min(Math.floor(Math.log(b)/Math.log(1024)),u.length-1);var v=b/Math.pow(1024,i);return(v>=100||i===0?v.toFixed(0):v>=10?v.toFixed(1):v.toFixed(2))+' '+u[i];}
 // 轻提示（替代 alert）：success/error/info 三种，3 秒自动消失
-function notify(msg,kind){var box=$('toastBox');if(!box){alert(msg);return;}var t=document.createElement('div');t.className='toast '+(kind||'info');t.textContent=msg;box.append(t);setTimeout(function(){t.classList.add('out');setTimeout(function(){t.remove();},300);},3000);}
+function notify(msg,kind){var box=$('toastBox');if(!box){window.uiAlert(msg);return;}var t=document.createElement('div');t.className='toast '+(kind||'info');t.textContent=msg;box.append(t);setTimeout(function(){t.classList.add('out');setTimeout(function(){t.remove();},300);},3000);}
 function emptyState(msg){var w=document.createElement('div');w.className='grid-empty ui-empty';var ic=document.createElement('div');ic.className='ui-empty-icon';ic.textContent='🖼️';var p=document.createElement('p');p.textContent=msg;w.append(ic,p);if((currentSearch||(filterChannel&&filterChannel.value)||currentTags.length||favOnly||untaggedOnly||(filterRatio&&filterRatio.value)||(filterDateFrom&&filterDateFrom.value)||(filterDateTo&&filterDateTo.value)||(filterMinW&&filterMinW.value)||(filterMaxW&&filterMaxW.value)||(filterMinH&&filterMinH.value)||(filterMaxH&&filterMaxH.value))&&typeof filterReset!=='undefined'){var b=document.createElement('button');b.type='button';b.className='ui-btn ghost small';b.textContent='清除筛选';b.onclick=function(){filterReset.click();};w.append(b);}return w.outerHTML;}
 // 筛选状态同步到 URL：刷新/分享不丢状态
 function syncUrl(){try{var f=currentFilters();var p=new URLSearchParams();if(f.category)p.set('category',f.category);if(f.tag)p.set('tag',f.tag);if(f.favorite)p.set('fav','1');if(f.untagged)p.set('untagged','1');if(f.q)p.set('q',f.q);if(f.channel)p.set('channel',f.channel);if(f.min_width)p.set('min_w',f.min_width);if(f.max_width)p.set('max_w',f.max_width);if(f.min_height)p.set('min_h',f.min_height);if(f.max_height)p.set('max_h',f.max_height);if(f.ratio)p.set('ratio',f.ratio);if(f.date_from)p.set('from',f.date_from);if(f.date_to)p.set('to',f.date_to);var s=p.toString();history.replaceState(null,'',location.pathname+(s?'?'+s:''));}catch(_){}}
@@ -597,10 +599,10 @@ if(selToggle)selToggle.addEventListener('click',function(){setSelMode(!selMode);
 if(selCancel)selCancel.addEventListener('click',function(){setSelMode(false);});
 if(selTag)selTag.addEventListener('click',function(){if(!selSet.size){notify('请先选择图片','info');return;}openSelTagModal();});
 if(selDelTag)selDelTag.addEventListener('click',function(){if(!selSet.size){notify('请先选择图片','info');return;}openSelDelTagModal();});
-if(selDelete)selDelete.addEventListener('click',function(){
+if(selDelete)selDelete.addEventListener('click',async function(){
   if(!selSet.size)return;
   var ids=Array.from(selSet);
-  var _f=currentFilters?currentFilters():null;var _tag=_f?String(_f.tag||'').trim():'';var _warn=_tag?('将从整个图库删除（移入回收站），不仅是移出「'+_tag+'」标签。'):'删除后移入回收站，7 天内可在管理端恢复。';if(!confirm('确定删除选中的 '+ids.length+' 张图片？\\n'+_warn))return;
+  var _f=currentFilters?currentFilters():null;var _tag=_f?String(_f.tag||'').trim():'';var _warn=_tag?('将从整个图库删除（移入回收站），不仅是移出「'+_tag+'」标签。'):'删除后移入回收站，7 天内可在管理端恢复。';if(!await uiConfirm('确定删除选中的 '+ids.length+' 张图片？\\n'+_warn,{danger:true}))return;
   selDelete.disabled=true;selDelete.textContent='删除中...';
   (function(){var sk='';try{sk=sessionStorage.getItem('tg-api-key')||'';}catch(_){sk='';}return fetch('/api/gallery/delete'+(sk?'?key='+encodeURIComponent(sk):''),{method:'POST',headers:{'Content-Type':'application/json','X-Requested-With':'XMLHttpRequest'},body:JSON.stringify({ids:ids})});})()
   .then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json();})

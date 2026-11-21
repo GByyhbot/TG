@@ -1,6 +1,16 @@
 
 const form = document.getElementById('config-form');
-if (form) form.addEventListener('submit', (e) => { if (!confirmEmptySave()) e.preventDefault(); });
+if (form) form.addEventListener('submit', (e) => {
+  if (form._uiConfirmed) { form._uiConfirmed = false; return; }
+  const rows = [...document.querySelectorAll('.category-row')];
+  if (rows.length) return;
+  e.preventDefault();
+  window.uiConfirm('当前没有任何分类配置，保存后采集将停止接收新图片。\n确认要清空并保存吗？', { danger: true }).then((ok) => {
+    if (!ok) return;
+    form._uiConfirmed = true;
+    if (form.requestSubmit) form.requestSubmit(); else form.submit();
+  });
+});
 const searchInput = document.getElementById('category-search');
 let dirty = false;
 function setDirty(value = true) {
@@ -21,13 +31,6 @@ function updateRowSummary(row) {
   row.querySelector('.danger').setAttribute('aria-label', '删除分类 ' + name);
   status.className = 'status ' + (enabled ? 'on' : 'off');
   status.innerHTML = '<i></i>' + (enabled ? '监控中' : '已停用');
-}
-function confirmEmptySave() {
-  const rows = [...document.querySelectorAll('.category-row')];
-  if (!rows.length) {
-    return confirm('当前没有任何分类配置，保存后采集将停止接收新图片。\n确认要清空并保存吗？');
-  }
-  return true;
 }
 function renumber() {
   const rows = [...document.querySelectorAll('.category-row')];
@@ -60,9 +63,10 @@ function filterRows() {
 function removeRow(button) {
   const row = button.closest('.category-row');
   const name = row.querySelector('.name-input').value.trim() || '未命名分类';
-  if (confirm('确认删除“' + name + '”分类配置？保存后才会生效。')) {
+  window.uiConfirm('确认删除“' + name + '”分类配置？保存后才会生效。', { danger: true }).then((ok) => {
+    if (!ok) return;
     row.remove(); renumber(); setDirty(); filterRows();
-  }
+  });
 }
 function addRow() {
   const host = document.getElementById('rows');

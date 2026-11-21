@@ -1,0 +1,109 @@
+/* ui-dialog.js · 全站统一弹窗（替代原生 confirm/alert/prompt）
+   ------------------------------------------------------------
+   Promise 式接口：
+     uiAlert(msg)                     → 关闭即 resolve
+     uiConfirm(msg, {danger, okText}) → bool（确定 true / 取消·Esc·遮罩 false）
+     uiPrompt(msg, def)               → string | null
+   表单辅助（服务端渲染表单的内联处理器用）：
+     uiConfirmSubmit(event, msg, {danger})  — form onsubmit；确认后放行提交
+     uiConfirmClick(event, msg, {danger})   — 按钮 onclick；确认后 requestSubmit(submitter)
+   样式在 ui.css（.ui-dialog-*），令牌靛夜系；Esc/点遮罩 = 取消；
+   z-index 1200：高于操作坞(90)/吸顶层(60)，与频道选择器同档。 */
+(function () {
+  'use strict';
+  let root = null, textEl = null, inputEl = null, cancelBtn = null, okBtn = null;
+  let activeResolve = null, lastFocus = null, mode = null;
+
+  function ensure() {
+    if (root) return;
+    root = document.createElement('div');
+    root.id = 'ui-dialog-root';
+    root.className = 'ui-dialog-mask';
+    root.hidden = true;
+    root.innerHTML =
+      '<div class="ui-dialog-card" role="dialog" aria-modal="true" aria-label="确认对话框">' +
+      '<p class="ui-dialog-text"></p>' +
+      '<input class="ui-dialog-input" type="text" hidden>' +
+      '<div class="ui-dialog-actions">' +
+      '<button type="button" class="ui-btn ghost ui-dialog-cancel">取消</button>' +
+      '<button type="button" class="ui-btn primary ui-dialog-ok">确定</button>' +
+      '</div></div>';
+    document.body.appendChild(root);
+    textEl = root.querySelector('.ui-dialog-text');
+    inputEl = root.querySelector('.ui-dialog-input');
+    cancelBtn = root.querySelector('.ui-dialog-cancel');
+    okBtn = root.querySelector('.ui-dialog-ok');
+    root.addEventListener('click', e => { if (e.target === root) finish(null); });
+    cancelBtn.addEventListener('click', () => finish(null));
+    okBtn.addEventListener('click', () => finish(mode === 'prompt' ? inputEl.value : true));
+    document.addEventListener('keydown', e => {
+      if (root.hidden) return;
+      if (e.key === 'Escape') { e.stopPropagation(); finish(null); }
+      else if (e.key === 'Enter' && mode === 'prompt') { e.preventDefault(); finish(inputEl.value); }
+    });
+  }
+
+  function finish(value) {
+    if (!activeResolve) return;
+    const resolve = activeResolve;
+    activeResolve = null;
+    mode = null;
+    root.hidden = true;
+    if (lastFocus && document.contains(lastFocus)) { try { lastFocus.focus(); } catch (_) { /* 焦点丢失可忽略 */ } }
+    lastFocus = null;
+    resolve(value);
+  }
+
+  function open(opts) {
+    ensure();
+    if (activeResolve) finish(null); // 串行：新弹窗顶掉旧窗（按取消结算）
+    lastFocus = document.activeElement;
+    textEl.textContent = String(opts.text == null ? '' : opts.text);
+    if (opts.input !== undefined) { mode = 'prompt'; inputEl.hidden = false; inputEl.value = String(opts.input); }
+    else { mode = null; inputEl.hidden = true; }
+    okBtn.textContent = opts.okText || '确定';
+    okBtn.className = 'ui-btn ui-dialog-ok ' + (opts.danger ? 'danger' : 'primary');
+    cancelBtn.hidden = !!opts.hideCancel;
+    root.hidden = false;
+    const focusEl = opts.input !== undefined ? inputEl : (opts.hideCancel || opts.defaultFocusOk ? okBtn : cancelBtn);
+    setTimeout(() => { try { focusEl.focus(); if (opts.input !== undefined) inputEl.select(); } catch (_) { /* 元素可能已移除 */ } }, 0);
+    return new Promise(resolve => { activeResolve = resolve; });
+  }
+
+  window.uiAlert = function (msg, opts) {
+    opts = opts || {};
+    return open({ text: msg, okText: opts.okText || '确定', hideCancel: true, defaultFocusOk: true });
+  };
+  window.uiConfirm = function (msg, opts) {
+    opts = opts || {};
+    return open({ text: msg, okText: opts.okText || '确定', danger: !!opts.danger }).then(v => v === true);
+  };
+  window.uiPrompt = function (msg, def) {
+    return open({ text: msg, input: def === undefined ? '' : String(def) }).then(v => (typeof v === 'string') ? v : null);
+  };
+  window.uiConfirmSubmit = function (event, msg, opts) {
+    const form = event.target;
+    if (!form || form.tagName !== 'FORM') return true;
+    if (form._uiConfirmed) { form._uiConfirmed = false; return true; }
+    event.preventDefault();
+    window.uiConfirm(msg, opts).then(ok => {
+      if (!ok) return;
+      form._uiConfirmed = true;
+      if (form.requestSubmit) form.requestSubmit(); else form.submit();
+    });
+    return false;
+  };
+  window.uiConfirmClick = function (event, msg, opts) {
+    const btn = event.target.closest('button');
+    const form = btn && btn.form;
+    if (!form) return true;
+    event.preventDefault();
+    window.uiConfirm(msg, opts).then(ok => {
+      if (!ok) return;
+      form._uiConfirmed = true;
+      if (form.requestSubmit) { try { form.requestSubmit(btn); } catch (_) { form.requestSubmit(); } }
+      else form.submit();
+    });
+    return false;
+  };
+})();

@@ -207,7 +207,7 @@ def _render_dashboard(status, csrf_token, backups=None):
         safe_label = html.escape(str(job.get("label", "")), quote=True)
         return (
             ' <form method="post" action="/admin/tasks/cancel" class="job-cancel-form" '
-            'onsubmit="return confirm(\'确定取消任务「%s」？\');">'
+            'onsubmit="return uiConfirmSubmit(event,\'确定取消任务「%s」？\');">'
             '<input type="hidden" name="csrf" value="%s">'
             '<input type="hidden" name="label" value="%s">'
             '<button type="submit" class="job-cancel-btn">取消</button></form>'
@@ -250,7 +250,7 @@ def _render_dashboard(status, csrf_token, backups=None):
 
           <div><b>配置备份</b><small>恢复前会再备份一次当前配置</small></div>
 
-          <form method="post" action="/restore" class="restore" onsubmit="return confirm('恢复后将覆盖当前配置，确认继续？')">
+          <form method="post" action="/restore" class="restore" onsubmit="return uiConfirmSubmit(event,'恢复后将覆盖当前配置，确认继续？',{{danger:true}})">
 
             <input type="hidden" name="csrf" value="{token}">
 
@@ -580,7 +580,8 @@ def render_shell(*, title, heading, subtitle, active, body, csrf_token,
     heading/subtitle 参数保留兼容既有调用方（D2 裁决后品牌与副标题由顶栏承接）。"""
     from .version import build_info
     release_version = html.escape(build_info()["release"])
-    admin_js = f'<script src="/admin.js?v={ADMIN_JS_VERSION}"></script>' if include_admin_js else ""
+    admin_js = ('<script src="/ui-dialog.js"></script>'
+               + f'<script src="/admin.js?v={ADMIN_JS_VERSION}"></script>') if include_admin_js else ""
     console_active = ' aria-current="page"' if str(active).startswith('/admin') else ""
     return f"""<!doctype html>
 <html lang="zh-CN">
@@ -938,7 +939,7 @@ def render_tag_rules_page(
             f'<input type="hidden" name="index" value="{idx}">'
             f'{_tag_rule_fields(r)}'
             f'<div class="rule-actions"><button type="submit" class="btn primary">保存</button>'
-            f'<button type="submit" formaction="/admin/tag-rules/delete" class="btn danger" formnovalidate onclick="return confirm(\'确定删除该规则？删除后不可恢复。\')">删除</button></div>'
+            f'<button type="submit" formaction="/admin/tag-rules/delete" class="btn danger" formnovalidate onclick="return uiConfirmClick(event,\'确定删除该规则？删除后不可恢复。\',{{danger:true}})">删除</button></div>'
             f'</form>'
         )
     if not rows_html:
@@ -1093,7 +1094,7 @@ def render_ai_validation_section(
           <button class="btn"{generate_disabled}>{generate_text}</button>
         </form>
         <form id="ai-validation-reset" method="post" action="/admin/ai-classify/validation/reset"
-              onsubmit="return confirm('将删除全部 {reviewed} 条复核记录并重新生成第一轮候选（旧数据自动备份为 archive），确定继续？')">
+              onsubmit="return uiConfirmSubmit(event,'将删除全部 {reviewed} 条复核记录并重新生成第一轮候选（旧数据自动备份为 archive），确定继续？',{{danger:true}})">
           <input type="hidden" name="csrf" value="{_html.escape(csrf_token, quote=True)}">
           <button class="btn danger" {' disabled' if generation_running else ''}>重置验证集重新开始</button>
         </form>
@@ -1175,7 +1176,7 @@ def render_ai_classify_page(
             f'<td style="padding:6px"><input type="text" name="label_name" value="{_html.escape(n)}" style="width:100%"></td>'
             f'<td><textarea class="ai-prompt" name="label_prompt" rows="2" placeholder="使用具体中文描述，重建向量后生效">{_html.escape(p)}</textarea></td>'
             f'<td><input class="ai-threshold" type="number" step="0.01" min="0" max="1" name="label_threshold" value="{_html.escape(str(th))}" placeholder="阈值（缺失用 0.42）"></td>'
-            f'<td><button type="submit" formaction="/admin/ai-label/delete" formnovalidate name="label" value="{_html.escape(n, quote=True)}" class="btn danger" onclick="return confirm(\'确定删除标签「{_html.escape(n)}」？已打该标签的图片不受影响，但后续不再识别该标签。\')">删除</button></td>'
+            f'<td><button type="submit" formaction="/admin/ai-label/delete" formnovalidate name="label" value="{_html.escape(n, quote=True)}" class="btn danger" onclick="return uiConfirmClick(event,\'确定删除标签「{_html.escape(n)}」？已打该标签的图片不受影响，但后续不再识别该标签。\',{{danger:true}})">删除</button></td>'
             "</tr>"
         )
     ai_result = ai_result or {}
@@ -1354,7 +1355,7 @@ def render_ai_classify_page(
     apply_threshold_button = (
         f'<form method="post" action="/admin/ai-classify/validation/apply-thresholds" class="rule-actions">'
         f'<input type="hidden" name="csrf" value="{_html.escape(csrf_token, quote=True)}">'
-        f'<button class="btn" onclick="return confirm(\'仅应用样本充分、建议精确率至少 80%、召回率至少 25% 且 F0.5 明显提升的 {applicable_thresholds} 个阈值，确认继续？\')">应用 {applicable_thresholds} 个可靠建议</button></form>'
+        f'<button class="btn" onclick="return uiConfirmClick(event,\'仅应用样本充分、建议精确率至少 80%、召回率至少 25% 且 F0.5 明显提升的 {applicable_thresholds} 个阈值，确认继续？\')">应用 {applicable_thresholds} 个可靠建议</button></form>'
         if applicable_thresholds else ""
     )
     body = f"""
@@ -1383,7 +1384,7 @@ def render_ai_classify_page(
         <button type="submit" name="action" value="ai_classify" class="btn primary"{res_btn_disabled}>开始全库分类</button>
         {stop_btn}
         <button type="submit" name="action" value="rebuild_embeddings" class="btn">重建标签向量</button>
-        <button type="submit" name="action" value="reset_ai_classify" class="btn danger" onclick="return confirm('将删除全部已分类数据并重新识别全库，确定执行？')">删除分类数据重新识别</button>
+        <button type="submit" name="action" value="reset_ai_classify" class="btn danger" onclick="return uiConfirmClick(event,'将删除全部已分类数据并重新识别全库，确定执行？',{danger:true})">删除分类数据重新识别</button>
       </form>
     </div></div>
 
@@ -1733,7 +1734,7 @@ def render_junk_page(
       </form>
       <form method="post" action="/admin/junk/complete" class="inline-form" id="junk-complete-form">
         <input type="hidden" name="csrf" value="{_html.escape(csrf_token, quote=True)}">
-        <button type="submit" class="btn" id="junk-complete-btn" {"disabled" if (running or not pending) else ""} onclick="return confirm('确认完成本轮？待确认的 {len(pending)} 张将标记为保留并归档，不再列出，下次也不再扫描；之后新入库图片将自动开始新一轮扫描。')">完成本轮（{len(pending)}）</button>
+        <button type="submit" class="btn" id="junk-complete-btn" {"disabled" if (running or not pending) else ""} onclick="return uiConfirmClick(event,'确认完成本轮？待确认的 {len(pending)} 张将标记为保留并归档，不再列出，下次也不再扫描；之后新入库图片将自动开始新一轮扫描。')">完成本轮（{len(pending)}）</button>
       </form>'''
     body = f"""
     {notice}
@@ -1776,7 +1777,7 @@ def render_junk_page(
 
           <input type="hidden" name="csrf" value="{_html.escape(csrf_token, quote=True)}">
           <button type="button" class="btn secondary" id="junk-select-all" onclick="toggleAllJunk()">全选</button>
-          <button type="submit" class="btn danger" id="junk-delete-btn" disabled onclick="return confirm('确认删除勾选的图片？此操作不可恢复。')">删除选中（0）</button>
+          <button type="submit" class="btn danger" id="junk-delete-btn" disabled onclick="return uiConfirmClick(event,'确认删除勾选的图片？此操作不可恢复。',{{danger:true}})">删除选中（0）</button>
 
       </div>
 
@@ -1945,8 +1946,8 @@ def render_junk_page(
           if (tok) sp.set('csrf', tok);
           fetch(action, {{ method: 'POST', body: sp, headers: {{ 'X-Requested-With': 'fetch', 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' }} }})
             .then(function (r) {{ return r.json().catch(function () {{ return {{ ok: false, error: '响应异常' }}; }}); }})
-            .then(function (d) {{ if (d && d.ok) {{ poll(); }} else {{ alert((d && d.error) || '操作失败'); }} }})
-            .catch(function () {{ alert('网络错误'); }});
+            .then(function (d) {{ if (d && d.ok) {{ poll(); }} else {{ uiAlert((d && d.error) || '操作失败'); }} }})
+            .catch(function () {{ uiAlert('网络错误'); }});
         }});
       }});
     }}
@@ -1961,7 +1962,7 @@ def render_junk_page(
         var boxes = grid ? grid.querySelectorAll('input.junk-check') : [];
         var ids = [];
         for (var i = 0; i < boxes.length; i++) {{ if (boxes[i].checked) ids.push(boxes[i].value); }}
-        if (!ids.length) {{ alert('未选择任何图片'); return; }}
+        if (!ids.length) {{ uiAlert('未选择任何图片'); return; }}
         var sp = new URLSearchParams();
         getCsrf().then(function (tok) {{
           sp.set('csrf', tok || '');
@@ -1980,10 +1981,10 @@ def render_junk_page(
                 updateCount();
                 poll();
               }} else {{
-                alert((d && d.error) || '删除失败');
+                uiAlert((d && d.error) || '删除失败');
               }}
             }})
-            .catch(function () {{ alert('网络错误'); }});
+            .catch(function () {{ uiAlert('网络错误'); }});
         }});
       }});
     }}

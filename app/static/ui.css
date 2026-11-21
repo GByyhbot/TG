@@ -454,3 +454,14 @@
 @media (pointer: coarse) {
   .ui-nav-link, .ui-btn, .ui-load-more-btn { min-height: 40px; }
 }
+
+/* ============ 统一弹窗（ui-dialog.js · 替代原生 confirm/alert/prompt） ============ */
+.ui-dialog-mask{position:fixed;inset:0;z-index:1200;display:flex;align-items:center;justify-content:center;padding:var(--space-5);background:color-mix(in srgb,var(--bg-base) 72%,transparent);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);animation:ui-dialog-fade var(--dur-fast) var(--ease-out)}
+.ui-dialog-mask[hidden]{display:none}
+.ui-dialog-card{width:min(92vw,400px);max-height:86vh;overflow:auto;background:var(--bg-raised);border:1px solid var(--border);border-radius:var(--radius-lg);box-shadow:var(--shadow-3);padding:var(--space-5);animation:ui-dialog-pop 160ms var(--ease-out)}
+.ui-dialog-text{margin:0;font-size:var(--fs-14);line-height:1.6;color:var(--text-main);overflow-wrap:anywhere;white-space:pre-line}
+.ui-dialog-input{display:block;width:100%;min-height:42px;margin-top:var(--space-3);padding:0 var(--space-4);color:var(--text-main);background:var(--soft);border:1px solid var(--border);border-radius:var(--radius-md);font:inherit;font-size:var(--fs-14);outline:none}
+.ui-dialog-input:focus{border-color:color-mix(in srgb,var(--accent) 60%,var(--border));box-shadow:0 0 0 3px var(--accent-soft)}
+.ui-dialog-actions{display:flex;gap:var(--space-2);justify-content:flex-end;margin-top:var(--space-4)}
+@keyframes ui-dialog-fade{from{opacity:0}to{opacity:1}}
+@keyframes ui-dialog-pop{from{opacity:0;transform:scale(.96)}to{opacity:1;transform:none}}

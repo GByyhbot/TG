@@ -52,12 +52,13 @@
   .sim-title { font-size:23px; margin:4px 0 6px; color:var(--text-main); }
   .info-note { margin-top:14px; }
   .sim-progress { margin:14px 0 0; padding:10px 14px; border-radius:var(--radius-md); font-size:13.5px; font-weight:700; color:var(--accent); background:var(--accent-soft); border:1px solid color-mix(in srgb,var(--accent) 26%,transparent); }
-  .sim-actionbar { position:fixed; left:50%; bottom:16px; transform:translateX(-50%); z-index:90; display:flex; align-items:center; gap:14px; padding:10px 16px; border:1px solid var(--border); border-radius:var(--radius-pill); background:color-mix(in srgb,var(--bg-base) 94%,transparent); backdrop-filter:blur(14px); box-shadow:var(--shadow-3); max-width:min(720px,calc(100% - 24px)); flex-wrap:wrap; justify-content:center; }
-  /* 底部固定操作栏（约 64px 高 + 16px 底距）不遮内容：主容器额外留白 */
-  main#main-content { padding-bottom: 112px; }
-  .sim-actionbar .sim-active { font-size:13px; color:var(--text-sub); }
-  .sim-actionbar .sim-actionbar-btns { display:flex; gap:8px; }
-  .sim-actionbar .ui-btn { min-height:42px; }
+  .sim-actionbar { position:fixed; left:50%; bottom:calc(16px + env(safe-area-inset-bottom)); transform:translateX(-50%); z-index:90; display:flex; align-items:center; gap:var(--space-4); padding:10px 16px; border:1px solid var(--border); border-radius:var(--radius-lg); background:color-mix(in srgb,var(--bg-base) 94%,transparent); backdrop-filter:blur(14px); box-shadow:var(--shadow-3); width:max-content; max-width:calc(100vw - 24px); }
+  .sim-actionbar.idle { opacity:.55; pointer-events:none; }
+  .sim-actionbar .sim-active { font-size:12px; color:var(--text-weak); white-space:nowrap; }
+  .sim-actionbar .sim-actionbar-btns { display:flex; gap:var(--space-2); }
+  .sim-actionbar .ui-btn { min-height:36px; padding:0 var(--space-4); font-size:13px; white-space:nowrap; }
+  /* 底部紧凑操作坞（实测 58px 高 + 16px 底距）不遮内容：主容器留白 = 占用 + 24px 安全隙 */
+  main#main-content { padding-bottom: 98px; }
   @media (max-width:640px){
     .sim-card { padding:16px; }
     .pair { grid-template-columns:1fr; }
@@ -65,8 +66,6 @@
     figure.img-failed::after { height:240px; }
     .sim-tools .btn { flex:1 1 auto; }
     .choices button { flex:1 1 140px; }
-    .sim-actionbar { bottom:10px; }
-    .sim-actionbar .sim-active { flex-basis:100%; text-align:center; }
   }
 </style>
 </head>
@@ -120,7 +119,7 @@
 
   </div>
   <div class="sim-actionbar" id="sim-actionbar">
-    <span class="sim-active" id="sim-active">未选中候选组（悬停/点按候选后可用，←/→ 切换）</span>
+    <span class="sim-active" id="sim-active" title="悬停或点按候选卡片选择当前组，←/→ 键切换；快捷键：1=移入回收站 2=保留两张 s=批量回收勾选项。确认后候选移入回收站并保留 7 天。">未选中候选组 · ←/→ 切换</span>
     <span class="sim-actionbar-btns">
       <button type="button" id="bar-recycle" class="ui-btn danger" disabled>移入回收站</button>
       <button type="button" id="bar-keep" class="ui-btn primary" disabled>保留两张</button>
@@ -146,6 +145,7 @@
   updateThemeButton();
 })();
 </script>
+<script src="/ui-dialog.js"></script>
 <script src="/admin/similar.js"></script>
 </body>
 </html>

@@ -201,6 +201,16 @@ def _serve_admin_js():
     except OSError:
         return Response(content='', media_type='application/javascript')
 
+@web_app.get('/ui-dialog.js', include_in_schema=False)
+def _serve_ui_dialog_js():
+    """全站统一弹窗组件（替代原生 confirm/alert/prompt）。"""
+    _p = os.path.join(ADMIN_STATIC_DIR, 'ui-dialog.js')
+    try:
+        with open(_p, 'rb') as _f:
+            return Response(content=_f.read(), media_type='application/javascript; charset=utf-8')
+    except OSError:
+        return Response(content='', media_type='application/javascript')
+
 @web_app.get('/admin-theme.js', include_in_schema=False)
 def _serve_admin_theme_js():
     _p = os.path.join(ADMIN_STATIC_DIR, 'admin-theme.js')

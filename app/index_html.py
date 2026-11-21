@@ -169,6 +169,7 @@ body{margin:0;min-height:100vh;color:var(--text-main);
 </main>
 <footer class="ui-footer" id="portalFooter" hidden></footer>
 
+<script src="/ui-dialog.js"></script>
 <script>
 (function(){
 var themeToggle=document.getElementById("themeToggle");

@@ -13,6 +13,7 @@
 <link rel="stylesheet" href="/tokens.css?v=20261121a">
 <link rel="stylesheet" href="/ui.css?v=20261121a">
 <link rel="stylesheet" href="/admin.css?v=20261121b">
+<script src="/ui-dialog.js"></script>
 <style>
   .trash-wrap { display:flex; flex-direction:column; gap:18px; }
   .trash-card { padding:22px 24px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-lg); box-shadow:var(--shadow-soft); min-width:0; }
@@ -172,8 +173,8 @@
     restoreBtn.onclick = () => submit('restore', [item.image_id], card);
     const purgeBtn = text('button', '彻底删除');
     purgeBtn.className = 'danger-btn';
-    purgeBtn.onclick = () => {
-      if (!confirm('彻底删除 ' + fileName + '（#' + item.image_id + '）？\n回收文件与缩略图将被立即清除，此操作不可恢复。')) return;
+    purgeBtn.onclick = async () => {
+      if (!await uiConfirm('彻底删除 ' + fileName + '（#' + item.image_id + '）？\n回收文件与缩略图将被立即清除，此操作不可恢复。', { danger: true })) return;
       submit('purge', [item.image_id], card);
     };
     actions.append(restoreBtn, purgeBtn);
@@ -246,8 +247,8 @@
     if (busy) return;
     // 二次确认 ×2：先确认范围，再确认不可恢复
     const stats = el('trash-stats').textContent || '';
-    if (!confirm('清空回收站：' + stats.trim() + '。\n仅彻底删除保留期内的已回收图片，进行中的移动/恢复任务会跳过。确定继续？')) return;
-    if (!confirm('最后确认：彻底删除后无法恢复（哈希记录仍保留以防重复采集）。确定清空？')) return;
+    if (!await uiConfirm('清空回收站：' + stats.trim() + '。\n仅彻底删除保留期内的已回收图片，进行中的移动/恢复任务会跳过。确定继续？', { danger: true })) return;
+    if (!await uiConfirm('最后确认：彻底删除后无法恢复（哈希记录仍保留以防重复采集）。确定清空？', { danger: true })) return;
     busy = true; actionButtons().forEach(b => b.disabled = true);
     try {
       const cr = await fetch('/admin/csrf');
