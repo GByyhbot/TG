@@ -115,5 +115,29 @@ class SimilarDockCompactTests(unittest.TestCase):
             self.assertIn('<script src="/ui-dialog.js"></script>', text)
 
 
+
+
+class MobileInspectionGuardTests(unittest.TestCase):
+    """批四巡检销账守卫：图库 header 选择器污染、推理卡回退行可见性。"""
+
+    def test_gallery_header_selector_scoped_to_sticky(self):
+        """裸 header{} 会把 ui-topbar 污染成卡片盒（390 档 8px 横向溢出来源）。"""
+        import re as _re
+        gallery = (ROOT / 'app' / 'gallery_html.py').read_text(encoding='utf-8')
+        self.assertIn('.gallery-sticky header{display:flex', gallery)
+        # 不得存在未加 .gallery-sticky 前缀的 header{ 规则
+        self.assertEqual(_re.findall(r'(?<!sticky )header\{', gallery), [])
+
+    def test_inference_card_fallback_wraps_not_ellipsized(self):
+        admin_css = (ROOT / 'app' / 'static' / 'admin.css').read_text(encoding='utf-8')
+        self.assertIn('.cards article[data-metric="inference_backend"] small', admin_css)
+        self.assertIn('-webkit-line-clamp:2', admin_css)
+
+    def test_inference_card_short_text_and_title(self):
+        admin = (ROOT / 'app' / 'admin.py').read_text(encoding='utf-8-sig')
+        self.assertIn("'GPU 回退 %d 次 · CLIP·NudeNet · OCR：CPU' % _fb", admin)
+        self.assertIn('<small title="{inference_title}">', admin)
+
+
 if __name__ == '__main__':
     unittest.main()

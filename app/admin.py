@@ -241,8 +241,12 @@ def _render_dashboard(status, csrf_token, backups=None):
     _fb = int(status.get('inference_fallback_count') or 0)
     _fb_at = str(status.get('inference_last_fallback') or '')
     inference_sub = 'CLIP·NudeNet · OCR：CPU（设计固定）'
+    inference_title = inference_sub
     if _fb > 0:
-        inference_sub += ' · GPU 回退 %d 次%s' % (_fb, ('（最近 ' + _fb_at + '）') if _fb_at else '')
+        # 缩文案（销账 #0）：回退信息前置，窄卡折行钳位内可见；全量细节进 title
+        inference_sub = 'GPU 回退 %d 次 · CLIP·NudeNet · OCR：CPU' % _fb
+        inference_title = 'GPU 回退 %d 次%s · CLIP·NudeNet · OCR：CPU（设计固定）' % (
+            _fb, ('，最近 ' + _fb_at) if _fb_at else '')
     backup_options = "".join(
         f'<option value="{html.escape(name, quote=True)}">{html.escape(name)}</option>'
         for name in (backups or [])
@@ -332,7 +336,7 @@ def _render_dashboard(status, csrf_token, backups=None):
 
         <article data-metric="database_backups"><i aria-hidden="true">↺</i><div><span>数据库备份</span><strong>{int(status.get('database_backups', 0))} 份</strong><small></small></div></article>
 
-        <article class="accent" data-metric="inference_backend"><i aria-hidden="true">⚡</i><div><span>推理设备</span><strong>{inference_text}</strong><small>{inference_sub}</small></div></article>
+        <article class="accent" data-metric="inference_backend"><i aria-hidden="true">⚡</i><div><span>推理设备</span><strong>{inference_text}</strong><small title="{inference_title}">{inference_sub}</small></div></article>
 
       </div>
 
@@ -564,7 +568,7 @@ def render_navigation(active, csrf_token=""):
 
 
 # 静态资源版本号：改动 admin.css / admin.js 时同步递增，强制浏览器刷新缓存
-ADMIN_CSS_VERSION = "20261121b"
+ADMIN_CSS_VERSION = "20261121c"
 ADMIN_JS_VERSION = "20261106a"
 ADMIN_THEME_JS_VERSION = "20261106a"
 TOKENS_CSS_VERSION = "20261121a"

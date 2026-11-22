@@ -38,7 +38,7 @@ body.sel-mode .shell{padding-bottom:156px}
 .gallery-sticky{position:sticky;top:0;z-index:60;/* 吸顶层基准 60，弹窗 1000+ 在其上（注释口径见 ui.css） */display:flex;flex-direction:column;gap:var(--space-3);padding-top:var(--space-3);background:var(--bg-base);border-bottom:1px solid var(--border);box-shadow:var(--shadow-2)}
 /* 图库页顶栏不吸顶：筛选簇自行吸顶（避免双层粘叠） */
 .ui-topbar{position:static}
-header{display:flex;justify-content:space-between;align-items:center;gap:var(--space-4);padding:10px var(--space-4);border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--bg-base);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);box-shadow:var(--shadow-1)}
+.gallery-sticky header{display:flex;justify-content:space-between;align-items:center;gap:var(--space-4);padding:10px var(--space-4);border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--bg-base);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);box-shadow:var(--shadow-1)}
 .brand{display:flex;align-items:center;gap:var(--space-3)}
 .mark{display:grid;place-items:center;width:36px;height:36px;border-radius:var(--radius-md);color:var(--btn-primary-text);background:var(--grad);box-shadow:var(--shadow-1)}
 .mark svg{width:19px;height:19px}

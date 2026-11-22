@@ -46,8 +46,9 @@ class InferenceFallbackObservabilityTests(unittest.TestCase):
             'healthy': True, 'inference_backend': 'ort-cpu',
             'inference_fallback_count': 3, 'inference_last_fallback': '2026-11-22 01:00:00',
         })
-        self.assertIn('GPU 回退 3 次', page)
-        self.assertIn('（最近 2026-11-22 01:00:00）', page)
+        self.assertIn('GPU 回退 3 次 · CLIP·NudeNet · OCR：CPU', page)
+        self.assertIn('最近 2026-11-22 01:00:00', page)
+        self.assertIn('title="GPU 回退 3 次，最近 2026-11-22 01:00:00', page)
 
     def test_console_card_plain_when_no_fallback(self):
         from app.admin import render_page
