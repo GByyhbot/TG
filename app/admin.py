@@ -1,4 +1,4 @@
-import asyncio
+﻿import asyncio
 import base64
 import binascii
 import hmac
@@ -586,7 +586,7 @@ def render_shell(*, title, heading, subtitle, active, body, csrf_token,
     from .version import build_info
     release_version = html.escape(build_info()["release"])
     admin_js = ('<script src="/ui-dialog.js"></script>'
-               + f'<script src="/admin.js?v={ADMIN_JS_VERSION}"></script>') if include_admin_js else ""
+               + (f'<script src="/admin.js?v={ADMIN_JS_VERSION}"></script>' if include_admin_js else ""))
     console_active = ' aria-current="page"' if str(active).startswith('/admin') else ""
     return f"""<!doctype html>
 <html lang="zh-CN">
@@ -1389,7 +1389,7 @@ def render_ai_classify_page(
         <button type="submit" name="action" value="ai_classify" class="btn primary"{res_btn_disabled}>开始全库分类</button>
         {stop_btn}
         <button type="submit" name="action" value="rebuild_embeddings" class="btn">重建标签向量</button>
-        <button type="submit" name="action" value="reset_ai_classify" class="btn danger" onclick="return uiConfirmClick(event,'将删除全部已分类数据并重新识别全库，确定执行？',{danger:true})">删除分类数据重新识别</button>
+        <button type="submit" name="action" value="reset_ai_classify" class="btn danger" onclick="return uiConfirmClick(event,'将删除全部已分类数据并重新识别全库，确定执行？',{{danger:true}})">删除分类数据重新识别</button>
       </form>
     </div></div>
 
