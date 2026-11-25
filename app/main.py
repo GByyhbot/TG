@@ -2769,18 +2769,60 @@ async def interval_task(name, run, *, is_enabled, get_interval, heavy=True):
         await asyncio.sleep(get_interval())
 
 
+# M-14 补跑判定要跨重启生效：日期只记在内存里的话，每次容器重启都会把
+# 「今天已经过了点」当成新的一天——日报重复推送、全库去重反复重跑。
+DAILY_RUN_FILE = DATA_DIR / "daily-last-run.json"
+# 失败后当日再试的间隔：窗口从「正好那一分钟」放开成「过点即试」之后，
+# 不节流会把网络故障刷成忙循环（每 30 s 一次直到午夜）。
+DAILY_RETRY_SECONDS = 600
+
+
+def _load_daily_runs():
+    try:
+        rows = json.loads(DAILY_RUN_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    if not isinstance(rows, dict):
+        return {}
+    return {str(key): str(value) for key, value in rows.items()}
+
+
+def _mark_daily_run(name, date_str):
+    runs = _load_daily_runs()
+    runs[str(name)] = str(date_str)
+    temp = DAILY_RUN_FILE.with_suffix(".tmp")
+    try:
+        temp.write_text(json.dumps(runs, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(temp, DAILY_RUN_FILE)  # M-24：同目录原子改名
+    except Exception:
+        log.warning("每日任务运行日期落盘失败（重启后当天可能重复补跑）", exc_info=True)
+
+
 async def daily_task(name, run, *, get_schedule, heavy=True, mark_before_run=False):
-    """每天 hour:minute 执行一次（按日期去重）；get_schedule() 返回 (enabled, hour, minute)。
+    """每天 hour:minute 之后执行一次（按日期去重，补跑跨重启）。
     mark_before_run=True 时失败当天不重试（去重类任务），False 时失败在窗口内重试（日报类）。"""
     log.info("%s任务启动，配置变化后自动调整", name)
-    last_date = None
+    # M-14：触发条件从「时钟正好等于 hour:minute」改成「已过当日计划时刻且当天没跑成」。
+    # 事件循环被卡住超过 60 秒时，旧写法会整段错过窗口——当天既不补跑也不留一行日志。
+    last_date = _load_daily_runs().get(str(name))
+    next_try = 0.0
     while True:
         enabled, hour, minute = get_schedule()
+        # get_schedule 的值不一定经过 load_config 的区间校验（这两项不在
+        # numeric_settings 清单里），越界值会把 replace 打成 ValueError 杀死任务。
         now = now_local()
+        due = now.replace(
+            hour=min(23, max(0, int(hour))),
+            minute=min(59, max(0, int(minute))),
+            second=0,
+            microsecond=0,
+        )
         current_date = now.strftime("%Y-%m-%d")
-        if enabled and now.hour == hour and now.minute == minute and last_date != current_date:
+        if (enabled and now >= due and last_date != current_date
+                and time.monotonic() >= next_try):
             if mark_before_run:
                 last_date = current_date
+                _mark_daily_run(name, current_date)
             try:
                 if heavy:
                     await wait_for_background_resources()
@@ -2790,8 +2832,10 @@ async def daily_task(name, run, *, get_schedule, heavy=True, mark_before_run=Fal
                     await run()
                 if not mark_before_run:
                     last_date = current_date
+                    _mark_daily_run(name, current_date)
             except Exception:
                 log.exception("%s执行失败", name)
+                next_try = time.monotonic() + DAILY_RETRY_SECONDS
         await asyncio.sleep(30)
 
 
@@ -2909,7 +2953,14 @@ async def repair_missing_library_records():
 
 async def run_database_maintenance(force=False):
     from . import similar_review
-    await asyncio.to_thread(similar_review.maintain, DB, LIBRARY_DIR, DATA_DIR)
+    # M-13：审核数据维护失败（NAS 只读/权限导致 unlink 反复失败）不能拖垮整个维护窗口。
+    # 这里单独 try/except 并告警，让 quick_check、孤儿统计、每日备份照常跑——
+    # 备份是最后防线，绝不能因为候选清理失败而被跳过，还每天重复报同一个错。
+    try:
+        await asyncio.to_thread(similar_review.maintain, DB, LIBRARY_DIR, DATA_DIR)
+    except Exception as exc:  # noqa: BLE001
+        log.exception("审核数据维护失败（跳过该步，继续数据库维护）：%s", exc)
+        await safe_notify("error", "审核数据维护失败", repr(exc))
     backup_dir = DATA_DIR / "db-backups"
     maintenance_cfg = CFG.get("maintenance", {}) or {}
 
@@ -3115,14 +3166,20 @@ async def cleanup_task():
 
 async def channel_recheck_task():
     """定时重检频道解析：发现运行中失效的频道（被移出群组/频道删除等），
-    累计失败计数并触发自动清除。间隔 0 = 禁用。"""
+    累计失败计数并触发自动清除。间隔 0 = 禁用（可热更新，改回非 0 即恢复）。"""
 
     def cfg():
         return CFG.get("runtime", {}) or {}
 
-    interval = max(0, int(cfg().get("channel_recheck_seconds", 21600)))
-    if interval <= 0:
-        return
+    def recheck_seconds():
+        """is_enabled 与 get_interval 的唯一口径：<=0 禁用；启用后最低 600s。
+
+        M-15：此前 is_enabled 用 `> 0`、get_interval 又 `max(600, …)`，两处口径
+        不一致（300 秒会被判启用却睡 600 秒）；且启动时读到 0 就 return 会让
+        任务永久消失，之后改成非 0 也不复活。现禁用判断完全交给 is_enabled 每轮重读。
+        """
+        raw = int(cfg().get("channel_recheck_seconds", 21600) or 0)
+        return 0 if raw <= 0 else max(600, raw)
 
     async def run():
         # 未连接时 get_entity 必然全失败，重检无意义且会污染失败计数
@@ -3136,8 +3193,8 @@ async def channel_recheck_task():
         "频道重检",
         run,
         is_enabled=lambda: bool(cfg().get("auto_prune_channels", True))
-        and int(cfg().get("channel_recheck_seconds", 21600)) > 0,
-        get_interval=lambda: max(600, int(cfg().get("channel_recheck_seconds", 21600))),
+        and recheck_seconds() > 0,
+        get_interval=recheck_seconds,
         heavy=False,
     )
 
