@@ -278,7 +278,12 @@ def _load_background_jobs():
             if job.get("state") in ("running", "queued"):
                 job.update(state="interrupted", detail="容器重启时任务被中断，可重新提交")
         return jobs
-    except Exception:
+    except FileNotFoundError:
+        return {}  # 首次运行没有状态文件，属正常空状态
+    except Exception as exc:
+        # L-02：文件损坏/结构不符以前也返回 {}，面板空了却看不出原因。
+        # 留一条日志，让「没有任务」和「状态文件读坏了」可区分。
+        log.warning("读取后台任务状态失败（按空状态启动）：%s", exc, exc_info=True)
         return {}
 
 

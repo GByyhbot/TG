@@ -1180,9 +1180,16 @@ async def tg_login_qr_status(login_id: str = Query(...)):
                         },
                     })
             except asyncio.TimeoutError:
-                pass
-            except Exception:
-                pass
+                pass  # 0.5 秒内没人扫码是常态，下一轮继续报 waiting
+            except Exception as exc:
+                # L-01：非超时的 wait() 异常（二维码被撤销、授权被拒、连接断开）
+                # 以前整吞并持续返回 waiting，用户只能看「等待扫码」到 600 秒过期。
+                # 登录页已支持 status:error；同一 login_id 只记一次日志，
+                # 免得 2 秒一轮的轮询把异常刷满容器日志。
+                if not state.get("qr_wait_error"):
+                    state["qr_wait_error"] = str(exc)
+                    log.warning("QR 等待异常（login_id=%s）：%r", login_id, exc, exc_info=True)
+                return JSONResponse({"code": 200, "data": {"status": "error", "msg": str(exc)}})
         return JSONResponse({"code": 200, "data": {"status": "waiting"}})
     except Exception as exc:
         log.exception("QR 状态查询失败")

@@ -67,6 +67,8 @@
 
 CLIP 使用 2 个计算线程，禁用线程空转及内存 arena；闲置 300 秒后释放会话和标签向量引用，下次使用重新加载。OCR 使用 2 个计算线程、1 个推理流，只允许一个未完成任务。缩略图默认 2 个工作线程，每批最多提交工作线程数两倍的任务，路径锁使用结束后回收。`THUMB_WORKERS` 是容器环境变量；仅写入未被 Compose 传入的 `.env` 项不会生效。
 
+画廊懒生成的缩略图与批量预热共用同一规模（`runtime.thumb_workers`，默认 2），但走一条独立线程通道，上限为该值 + 8 个排队槽，不再占用事件循环的默认执行器（下载、AI、维护任务共用那一批线程）。超出上限或单张解码超过 20 秒时接口直接回 `503` 并带 `Retry-After`（忙 2 秒、超时 5 秒），浏览器稍后重试即可，请求不会挂在队列里；`app.thumbs.lazy_lane_stats()` 是通道规模与在途数的只读口径（供排查时在容器内调用，未挂到管理台接口）。N100 一核容器上，这条通道的作用是把首屏几十张 480px 解码的峰值挡在采集与接口延迟之外，而不是让它们把容器推到 OOM。
+
 ```bash
 # 查看实际生效额度、健康、OOM 与重启次数
 docker inspect -f 'memory={{.HostConfig.Memory}} memory_swap={{.HostConfig.MemorySwap}} health={{.State.Health.Status}} oom={{.State.OOMKilled}} restarts={{.RestartCount}}' tgcollector

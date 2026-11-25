@@ -22,6 +22,7 @@ import hashlib
 import hmac
 import html
 import logging
+import os
 import time
 from urllib.parse import parse_qs, quote, urlencode
 
@@ -41,6 +42,9 @@ log = logging.getLogger("admin_web")
 # ── 会话 Cookie ──────────────────────────────────────
 SESSION_COOKIE = "tg_admin_session"
 SESSION_TTL = 7 * 24 * 3600  # 7 天
+# M-09（批次 5 部分）：Secure 由环境变量开，默认关。NAS 上多数是纯 HTTP 直连，
+# 写死 secure=True 会让所有人立刻登不上；有 TLS/反代时置 TG_COOKIE_SECURE=1。
+COOKIE_SECURE = str(os.getenv("TG_COOKIE_SECURE", "")).strip().lower() in ("1", "true", "yes")
 
 # ── 登录失败锁定（与 AdminServer._auth_blocked 同一套滑动窗口：5 次/5 分钟）──
 _LOGIN_LOCK_SECONDS = 300
@@ -390,6 +394,12 @@ def build_admin_router(server):
             chunks.append(chunk)
         return b"".join(chunks)
 
+    def _parse_form(body: bytes):
+        # L-18：非 UTF-8 请求体以前直接抛 UnicodeDecodeError，登录路径没有任何捕获，
+        # 页面收到 500。replace 后非法字节变成 U+FFFD，最多是认证失败或字段校验报错，
+        # 两者都是用户看得懂的结果。
+        return parse_qs(body.decode("utf-8", errors="replace"), keep_blank_values=True)
+
     @router.post("/admin/login")
     async def admin_login_submit(request: Request):
         # 登录失败锁定：与 Basic Auth 共用 AdminServer 的滑动窗口（5 次/5 分钟）
@@ -402,7 +412,7 @@ def build_admin_router(server):
             ))
         # 不用 request.form()（需 python-multipart），改用手动解析 body，零依赖
         body = await _read_body_limited(request, _LOGIN_BODY_MAX, "登录表单")
-        form = parse_qs(body.decode("utf-8"), keep_blank_values=True) if body else {}
+        form = _parse_form(body) if body else {}
         username = form.get("username", [""])[0]
         password = form.get("password", [""])[0]
         try:
@@ -420,6 +430,7 @@ def build_admin_router(server):
                 max_age=SESSION_TTL,
                 httponly=True,
                 samesite="lax",
+                secure=COOKIE_SECURE,
                 path="/",
             )
             return response
@@ -635,7 +646,7 @@ def build_admin_router(server):
         body = await _read_body_limited(request, MAX_BODY_BYTES, "表单")
         if not body:
             raise ValueError("请求内容为空。")
-        return parse_qs(body.decode("utf-8"), keep_blank_values=True)
+        return _parse_form(body)
 
     @router.post("/admin/save")
     async def admin_save(request: Request):
@@ -832,6 +843,9 @@ def build_admin_router(server):
         error = ""
         if query.get("saved") == "1":
             message = "AI 分类配置已保存，对之后入库的新图立即生效。"
+            warn = query.get("warn")
+            if warn:
+                message = f"{message}注意：{warn}"
         if query.get("deleted") == "1":
             message = "标签已删除（已打该标签的图片不受影响）。"
         if query.get("started") == "1":
@@ -1021,8 +1035,14 @@ def build_admin_router(server):
         try:
             form = await _handle_post(request)
             _check_csrf(form)
-            server._save_ai_classify(form)
-            return _secured(RedirectResponse(url="/admin/ai-classify?saved=1#labels", status_code=303))
+            warns = []
+            server._save_ai_classify(form, warns)
+            # L-26：非法阈值以前静默丢弃，页面只显示「已保存」。现在把被忽略的行
+            # 一起带回成功提示，用户知道哪些值没写进去。
+            url = "/admin/ai-classify?saved=1#labels"
+            if warns:
+                url = f"/admin/ai-classify?saved=1&warn={quote('；'.join(warns))}#labels"
+            return _secured(RedirectResponse(url=url, status_code=303))
         except Exception as error:
             log.exception("保存 AI 分类配置失败")
             from urllib.parse import quote as _quote

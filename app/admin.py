@@ -1708,6 +1708,19 @@ def render_junk_page(
     )
 
 
+def _threshold_value(raw):
+    """逐标签阈值的唯一校验口径：0~1 的浮点，非法返回 None（L-26）。
+
+    返回 None 而不是抛错，调用方据此记一条「这一行没写进去」的可见警告。"""
+    try:
+        value = float(str(raw).strip())
+    except (TypeError, ValueError):
+        return None
+    if not 0.0 <= value <= 1.0:
+        return None
+    return value
+
+
 class AdminServer:
     def __init__(
         self,
@@ -1967,13 +1980,18 @@ class AdminServer:
         cfg.setdefault("model", {})
         cfg.setdefault("labels", [])
         return cfg
-    def _save_ai_classify(self, values):
+    def _save_ai_classify(self, values, warnings=None):
+        """保存 AI 分类配置。传入 `warnings` 列表时，把「表单值非法但已按默认处理」
+        的行收集进去，供页面在保存成功提示里说明（L-26）。"""
         import yaml
         def _v(key, default=""):
             val = values.get(key)
             if isinstance(val, list):
                 val = val[0] if val else default
             return val or default
+        def _warn(text):
+            if warnings is not None:
+                warnings.append(text)
         # 读取旧配置（仅此一次）：字段缺失时保留旧值，防止空提交覆盖标签/关键词
         try:
             with self.config_path.open("r", encoding="utf-8") as file:
@@ -2000,6 +2018,7 @@ class AdminServer:
             model_max_tags = max(1, min(8, int(_v("model_max_tags") or 3)))
         except Exception:
             model_max_tags = 3
+            _warn("每图标签数上限不是数字，已按默认 3 处理")
         # 严格阈值：保留仍存在的旧值，被表单行覆盖；新增行带阈值则写入
         strict = dict(cur_model.get("strict_thresholds") or {})
         if not isinstance(strict, dict):
@@ -2020,20 +2039,24 @@ class AdminServer:
                 continue
             p = str(lps[i] if i < len(lps) else "").strip()
             labels.append({"name": n, "prompt": p or n})
-            try:
-                if i < len(lts) and str(lts[i] or "").strip():
-                    strict[n] = float(lts[i])
-            except Exception:
-                pass
+            raw_threshold = str(lts[i] if i < len(lts) else "").strip()
+            if raw_threshold:
+                threshold = _threshold_value(raw_threshold)
+                if threshold is None:
+                    _warn(f"第 {i + 1} 行标签「{n}」的阈值「{raw_threshold}」不是 0~1 的数字，未写入")
+                else:
+                    strict[n] = threshold
         new_name = str(_v("new_label_name")).strip()
         if new_name:
             new_p = str(_v("new_label_prompt")).strip()
             labels.append({"name": new_name, "prompt": new_p or new_name})
-            try:
-                if str(_v("new_label_threshold") or "").strip():
-                    strict[new_name] = float(_v("new_label_threshold"))
-            except Exception:
-                pass
+            raw_threshold = str(_v("new_label_threshold")).strip()
+            if raw_threshold:
+                threshold = _threshold_value(raw_threshold)
+                if threshold is None:
+                    _warn(f"新标签「{new_name}」的阈值「{raw_threshold}」不是 0~1 的数字，未写入")
+                else:
+                    strict[new_name] = threshold
         model = {
             "enabled": bool((values.get("model_enabled") or [""])[0]),
             "model_path": str(cur_model.get("model_path") or "/data/model/cn_clip_visual.onnx"),
