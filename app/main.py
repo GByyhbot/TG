@@ -369,7 +369,16 @@ def start_background(coroutine, label=None, heavy=False, cancel_hook=None):
                     if label:
                         BACKGROUND_JOBS[label].update(state="running", detail="正在执行")
                         _persist_background_jobs()
-                    result = await coroutine
+                    # M-03：重任务的 to_thread 一旦开跑，task.cancel() 只能打断
+                    # 「等待」，打断不了线程本身——而 async with 会立刻放锁，下一个
+                    # 重任务随即进场，两个全库计算叠加，互斥形同失效。shield 让
+                    # coroutine 脱离本次取消，等它真跑完再放锁（同 ai_jobs.classify_pending）。
+                    work = asyncio.ensure_future(coroutine)
+                    try:
+                        result = await asyncio.shield(work)
+                    except asyncio.CancelledError:
+                        await work
+                        raise
             else:
                 result = await coroutine
         except asyncio.CancelledError:
@@ -2186,6 +2195,11 @@ _AUTO_SCAN_FLAG = {"active": False}
 
 async def _auto_scan_junk():
     """新图入库后自动触发的增量扫描。"""
+    # M-04：置位放进协程首行。此前在调用方 start_background 之前置 True，
+    # 若同名任务仍在跑（finally 已复位但 task 未 done），新协程会被
+    # .close() 丢弃、finally 永不执行 → 标志永久卡 True、自动扫描静默停用。
+    # 只有真正开始执行的协程才置位，而被 .close() 的协程根本没跑到这一行。
+    _AUTO_SCAN_FLAG["active"] = True
     try:
         await scan_junk_all(auto=True)
     finally:
@@ -2198,7 +2212,7 @@ def maybe_auto_scan_junk():
         if _junk.SCAN_STATE["running"] or _AUTO_SCAN_FLAG["active"]:
             return
         if DB.unscanned_count() > 0:
-            _AUTO_SCAN_FLAG["active"] = True
+            # M-04：不再在此置位（改由 _auto_scan_junk 首行），避免去重丢协程时卡标志
             start_background(_auto_scan_junk(), "垃圾图自动扫描", heavy=True,
                              cancel_hook=lambda: _junk.SCAN_STATE.__setitem__("cancelled", True))
     except Exception:
