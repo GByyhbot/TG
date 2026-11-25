@@ -156,6 +156,7 @@ ON deleted_hashes(sha256);
 
 # 审查候选/回收站 DDL 单一来源：migrations.REVIEW_SCHEMA（similar_review.connect 同样引用它）
 from .migrations import REVIEW_SCHEMA as _REVIEW_DDL  # noqa: E402
+from .migrations import run_migrations  # noqa: E402  M-21：一次性迁移的唯一清单
 
 SCHEMA = SCHEMA_TABLES + _REVIEW_DDL + SCHEMA_INDEXES
 
@@ -230,96 +231,20 @@ class Database:
             SCHEMA_TABLES + _REVIEW_DDL
         )
 
-        # 幂等迁移：为已有库补充 favorite / tags 列（新库 SCHEMA 中已含）。
-        # 必须在索引创建之前执行：老库 images 缺 status/dhash 等列时，
-        # 引用这些列的索引会因列不存在而建失败。
+        # M-21：所有一次性结构迁移收进 app/migrations.MIGRATIONS 的有序清单，
+        # 台账是 schema_migrations(name)。必须留在 SCHEMA_INDEXES 之前：老库
+        # images 缺 status/dhash 等列时，引用这些列的索引会因列不存在而建失败。
+        # 迁移失败不能静默吞掉：缺列/缺索引会让后续查询整体报错，
+        # 显式记录再抛出，让启动方（健康检查/日志）第一时间暴露问题。
         try:
-            cols = {r[1] for r in self.conn.execute("PRAGMA table_info(images)").fetchall()}
-            if "favorite" not in cols:
-                self.conn.execute("ALTER TABLE images ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0")
-            if "tags" not in cols:
-                self.conn.execute("ALTER TABLE images ADD COLUMN tags TEXT NOT NULL DEFAULT ''")
-            if "dhash" not in cols:
-                self.conn.execute("ALTER TABLE images ADD COLUMN dhash TEXT")
-            if "status" not in cols:
-                self.conn.execute("ALTER TABLE images ADD COLUMN status TEXT NOT NULL DEFAULT 'active'")
-            if "junk_scanned" not in cols:
-                self.conn.execute("ALTER TABLE images ADD COLUMN junk_scanned INTEGER NOT NULL DEFAULT 0")
-            if "ai_scanned" not in cols:
-                self.conn.execute("ALTER TABLE images ADD COLUMN ai_scanned INTEGER NOT NULL DEFAULT 0")
-            self.conn.execute("CREATE INDEX IF NOT EXISTS idx_images_junk_scanned ON images(junk_scanned)")
-            self.conn.execute("CREATE INDEX IF NOT EXISTS idx_images_ai_scanned ON images(ai_scanned)")
-            self.conn.execute("CREATE INDEX IF NOT EXISTS idx_images_favorite ON images(favorite)")
-            self.conn.execute("CREATE INDEX IF NOT EXISTS idx_images_dhash ON images(dhash)")
-            self.conn.commit()
+            run_migrations(self)
         except Exception:
-            # 迁移失败不能静默吞掉：缺列/缺索引会让后续查询整体报错，
-            # 显式记录再抛出，让启动方（健康检查/日志）第一时间暴露问题。
             log.exception("数据库结构迁移失败：%s", self.path)
             raise
 
         self.conn.executescript(SCHEMA_INDEXES)
 
         self.conn.commit()
-        from .migrations import migrate_review
-        migrate_review(self.path)
-        self.conn.executescript("""
-            CREATE TABLE IF NOT EXISTS image_ai_results (
-                image_id INTEGER PRIMARY KEY, version TEXT NOT NULL,
-                state TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
-                error TEXT NOT NULL DEFAULT '', retry_at REAL NOT NULL DEFAULT 0,
-                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
-            CREATE INDEX IF NOT EXISTS idx_ai_retry ON image_ai_results(state,retry_at);
-            CREATE INDEX IF NOT EXISTS idx_ai_queue
-                ON image_ai_results(version,state,retry_at,image_id);
-            CREATE TABLE IF NOT EXISTS ai_queue_meta (
-                key TEXT PRIMARY KEY, value TEXT NOT NULL);
-            CREATE TRIGGER IF NOT EXISTS images_ai_enqueue
-            AFTER INSERT ON images BEGIN
-                INSERT OR IGNORE INTO image_ai_results
-                    (image_id,version,state,attempts,error,retry_at)
-                VALUES (
-                    NEW.id,
-                    COALESCE((SELECT value FROM ai_queue_meta WHERE key='version'), ''),
-                    'pending', 0, '', 0
-                );
-            END;
-        """)
-        self._backfill_tag_sources()
-        self.ensure_junk_review()
-
-
-    def _backfill_tag_sources(self):
-        """Make the normalized tag table authoritative for legacy tagged rows.
-
-        用 schema_migrations 标记行做一次性门闩：全表 NOT EXISTS 扫描只在
-        尚未迁移过的库上跑一次，避免每次启动都全表扫描。
-        """
-        with self._lock, self.conn:
-            done = self.conn.execute(
-                "SELECT 1 FROM schema_migrations WHERE name='tag-sources-backfill-v1'"
-            ).fetchone()
-            if done:
-                return
-            rows = self.conn.execute("""
-                SELECT id, tags FROM images i
-                WHERE TRIM(COALESCE(tags, ''))!=''
-                  AND NOT EXISTS (
-                    SELECT 1 FROM image_tag_sources s WHERE s.image_id=i.id
-                  )
-            """).fetchall()
-            self.conn.executemany(
-                "INSERT OR IGNORE INTO image_tag_sources(image_id,tag,source) VALUES (?,?, 'legacy')",
-                (
-                    (row["id"], tag.strip())
-                    for row in rows
-                    for tag in str(row["tags"] or "").split(",")
-                    if tag.strip()
-                ),
-            )
-            self.conn.execute(
-                "INSERT OR IGNORE INTO schema_migrations(name) VALUES ('tag-sources-backfill-v1')"
-            )
 
 
     def prepare_ai_queue(self, version):
