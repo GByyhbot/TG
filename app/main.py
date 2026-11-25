@@ -2819,7 +2819,8 @@ async def index_task():
                 INDEXER.save_from_database,
                 categories,
             )
-            DB.checkpoint()
+            # M-22：wal_checkpoint 会真的推盘，放线程里跑，别卡事件循环
+            await asyncio.to_thread(DB.checkpoint)
 
         except Exception:
             log.exception(
@@ -2896,8 +2897,10 @@ async def run_database_maintenance(force=False):
         if not await asyncio.to_thread(DB.integrity_check):
             raise RuntimeError("SQLite quick_check 未通过")
 
-        DB.checkpoint()
-        DB.optimize()
+        # M-22：维护窗口用 TRUNCATE 把 WAL 清空（PASSIVE 在有并发读时推不动，
+        # WAL 会长到几百 MB），并整体放线程池执行。
+        await asyncio.to_thread(DB.checkpoint, "TRUNCATE")
+        await asyncio.to_thread(DB.optimize)
 
         orphan_total, orphan_dup, orphan_missing, orphan_sample = (
             await asyncio.to_thread(_count_orphan_files)
@@ -3044,7 +3047,7 @@ async def run_cleanup(force=False):
                         pass
                     log.exception("清理图片失败 id=%s", row["id"])
             await asyncio.sleep(0.05)
-        DB.checkpoint()
+        await asyncio.to_thread(DB.checkpoint)
         log.info("磁盘清理完成：删除 %d 张，释放 %s", deleted, format_size(freed))
         if deleted:
             await safe_notify(

@@ -1014,21 +1014,40 @@ class Database:
         return bool(row) and row[0] == "ok"
 
 
-    def checkpoint(self):
-        with self._lock:
-            self.conn.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()
+    # M-22：维护类 PRAGMA 统一入口。
+    # · 全部持 _lock——它们跑在同一根连接上，与采集写事务并发时锁序必须一致；
+    # · checkpoint 支持 TRUNCATE：维护窗口需要把 WAL 真正清空（PASSIVE 在
+    #   有并发读时只能推进一部分，WAL 会一直涨到几百 MB）；
+    # · mode 走白名单，避免把配置值拼进 PRAGMA 语句。
+    CHECKPOINT_MODES = ("PASSIVE", "FULL", "TRUNCATE", "RESTART")
 
+    def checkpoint(self, mode="PASSIVE"):
+        mode = str(mode or "PASSIVE").strip().upper()
+        if mode not in self.CHECKPOINT_MODES:
+            raise ValueError(f"wal_checkpoint 模式必须是 {self.CHECKPOINT_MODES} 之一，收到 {mode!r}")
+        with self._lock:
+            self.conn.execute(f"PRAGMA wal_checkpoint({mode})").fetchone()
+
+    def wal_size_bytes(self):
+        """当前 WAL 体积，供维护窗口判断是否需要 TRUNCATE。"""
+        try:
+            return (self.path.parent / (self.path.name + "-wal")).stat().st_size
+        except OSError:
+            return 0
 
     def optimize(self):
-        self.conn.execute("PRAGMA optimize")
-
+        with self._lock:
+            self.conn.execute("PRAGMA optimize")
 
     def backup_to(self, target):
+        # M-22：备份必须持 _lock。sqlite3.backup 在与写事务并发时会「自动重来」，
+        # 采集持续写入时可能反复重启、既不结束也拿不到一致快照；
+        # 调用方本来就在 asyncio.to_thread 里，持锁不会阻塞事件循环。
         target = Path(target)
         target.parent.mkdir(parents=True, exist_ok=True)
         destination = sqlite3.connect(target)
         try:
-            with destination:
+            with self._lock, destination:
                 self.conn.backup(destination)
         finally:
             destination.close()
@@ -1599,6 +1618,10 @@ class Database:
         with self._lock:
             conn = sqlite3.connect(self.path, timeout=30)
             try:
+                # M-22：临时连接也要走 configure_conn——否则只有 busy_timeout 由
+                # connect(timeout=30) 提供，cache_size/journal_mode 回到默认值，
+                # 补哈希这种万行写事务会与其它写者抢锁并反复回盘。
+                configure_conn(conn)
                 conn.executemany(
                     "UPDATE images SET phash=COALESCE(?, phash), "
                     "dhash=COALESCE(?, dhash) WHERE id=?",
