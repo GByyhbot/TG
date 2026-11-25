@@ -145,7 +145,7 @@
 5. **传输（L14）**：`GZipMiddleware(minimum_size=1024)`（首访 CSS 81KB+JS 29KB 当前原样传输）。→ 批次 4 实施后于发布前复核**撤回**（镜像 starlette 0.46 只排除 SSE），重做条件见批次 7 第 6 项与 §16。
 6. **PWA（L18）**：Service Worker 无 fetch 事件名存实亡——删除或补离线壳（二选一）；L20 sw.js 从 base64 内嵌（webapi.py:737）改独立文件可 review。
 
-### 批次 5 · 后端正确性与数据层（2-3 天）
+### 批次 5 · 后端正确性与数据层（2-3 天） ✅ 2026-11-26 完成（实施记录见 §17）
 
 - M-03：重任务取消时 `shield` 工作线程（当前取消只杀协程，互斥锁释放后线程仍在跑，互斥失效 CPU 叠加）；M-04：`_AUTO_SCAN_FLAG` 置位竞态（迁移时修）。
 - M-19：`processed` 表（每条 TG 消息一行）永不清理 → 加周期任务保留最新状态、删 N 天前终态行；`deleted_hashes` 维持现状。
@@ -216,7 +216,7 @@
 | M-10 band 召回率 ≈64% | 真实库 `EXPLAIN QUERY PLAN` + 1000 张探针统计候选行数 | 若属实优先级升高（每张新图 64% 行做 Python 汉明距离） |
 | M-18 懒缩略图内存峰值 | 容器内 30 路并发 curl /thumbs，观察 memory.peak | OOM 边界确认 |
 | 前端 H4/M3/M5/M7 几何推导 | 1280×800 与 390×844 两档浏览器实测截图 | 层叠推导置信高但未实测 |
-| L-29 index.json 消费者 | `grep -rn "index.json" app/ scripts/ docs/` | 若无消费者可删每 30 分钟的全库 GROUP BY 任务 |
+| ~~L-29 index.json 消费者~~ **已核实并删除（2026-11-26，a2e6135）** | `grep -rn "index.json" app/ scripts/ docs/` 只剩写入方自身，webapi 全部走 DB 查询、`_media_pool` 直接枚举目录 | 每 30 分钟的全库 `GROUP BY` + 写盘任务已随批次 5 移除，`INDEXER.scan_filesystem` 仍在统计路径上使用 |
 | O-01 非 root 的 GPU 访问 | NAS 上临时 `docker run --user 1000 ... model_check` | 决定批次 6 是否可执行 |
 | 依赖 CVE 状态 | `pip-audit -r requirements.txt`（本地无漏洞库，审查时未联网核对，见 ops.md §6） | 有已知高危则批次 6 优先级上调 |
 | release.sh 真实 Docker 行为 | NAS 上按 OPERATIONS 流程做一次发布演练（本地测试用假 docker 且 Windows 跳过，见 ops.md §6） | 发布链路最终验证 |
@@ -245,7 +245,7 @@
 - 批次 2 ← 前端 H2/H3/H6、M2/M6/M8/M9/M10/M24/M31、L20
 - 批次 3 ← 前端 H4/H5/H7、M3/M4/M5/M7/M13/M14/M15/M16/M17/M25/M26/M27/M28/M29/M30/M32/M36、L1-L13
 - 批次 4 ← 前端 M1/M11/M12/M18/M19/M20/M21/M22/M23/M33/M34、L14/L17/L18/L19
-- 批次 5 ← 后端 M-03/M-04/M-09/M-10/M-11/M-12/M-13/M-14/M-15/M-18/M-19/M-20/M-21/M-22/M-24/M-25/M-26/M-30/M-31/M-32、L-01/L-02/L-03/L-05…L-28
+- 批次 5 ← 后端 M-03/M-04/M-09（仅 Cookie Secure 开关，CSRF 在批次 6）/M-10/M-11/M-12/M-13/M-14/M-15/M-18/M-19/M-20/M-21/M-22/M-24（复核，代码随 29ea14a 入库）/M-25/M-26/M-30/M-31/M-32、L-01…L-20、L-23…L-29（L-21/L-22 → 批次 9，M-28 → 批次 6）
 - 批次 6 ← 运维 O-01/O-02/O-03/O-04/O-06、后端 M-09（CSRF 部分）/M-28、卫生 H-02/H-03
 - 批次 7 ← 运维 T-01/T-02/T-03/T-04/T-05/T-06/T-09
 - 批次 8 ← 运维 D-01…D-09、H-01、O-07/O-08/O-09
@@ -390,4 +390,53 @@
 
 ---
 
-*证据报告：[backend.md](docs/review/2026-11-24/backend.md) · [frontend.md](docs/review/2026-11-24/frontend.md) · [ops.md](docs/review/2026-11-24/ops.md)（H1 已标注证伪）。本方案自 2026-11-24 起按批次实施，进度见 §11-§16。*
+## 17. 2026-11-26 第七轮实施记录（批次 5 · 后端正确性与数据层）
+
+**范围**：backend.md §2.2-2.3 的 M 级条目 + L 级四条线（A/B/C/D）。落地提交 15 个，按时间序：
+`589f646` M-32 时间表示统一（`utc_now/to_utc_db/to_utc_iso/parse_utc/local_stamp` 单一出处、`_today_bounds` 从 TZ 推导）·
+`3ba1dc0` M-20 LIKE 通配符转义 + 日期筛选走表达式索引 ·
+`9df99ce` M-22 在线备份持锁、临时连接走 `configure_conn`、维护 PRAGMA 进线程池 ·
+`1db7d14` M-19 `processed` 记账表按保留期裁剪 ·
+`d5453f2` M-22 补 `bulk_set_hashes` 列断言 ·
+`ab696db` M-10/M-11/M-12 相似扫描流式化、band 形状与 db 的 16×4-bit 对齐、`IN` 占位符分块 ·
+`215f068` M-21 结构迁移收进单一 `schema_migrations` 有序清单 ·
+`0d82e66` M-18 懒缩略图走独立有界通道，满则 `503` + `Retry-After` ·
+`230fa28` M-03/M-04 重任务 `shield` 排空工作线程 + 自动扫描标志位置位移入协程 ·
+`458ebae` M-13/M-14/M-15 维护步骤隔离、定时窗口补跑、重检间隔口径统一 ·
+`494bb77` M-25/M-26/M-30/M-31 标签规则免写、缩略图目录单源、决策先行、回收站写锁 ·
+`a4b1dc1` M-09（仅 Cookie `Secure` 开关）+ L-01/L-02/L-18/L-26 静默失败改可见 ·
+`dec2d76` L-05/L-06/L-07/L-08/L-09/L-10/L-27 名单与范围表单源、死代码清零 ·
+`545011d` L-03/L-11/L-12/L-15/L-16/L-17/L-23/L-24/L-25/L-28 并发闸、任务登记与 SQL 口径归一 ·
+`a2e6135` L-13/L-14/L-19/L-29 注释口径与接口密钥传递收口。
+
+**与本批范围的偏差（诚实记录，不做数字以外的推断）**
+
+1. M-24 的 `.partial` 原子落盘与孤儿重建忽略 `*.partial` 实际随批次 2-4 的合并提交 `29ea14a` 入库（`app/main.py:1009`、`app/similar_review.py:121`、`app/main.py:2683`），本批只复核确认，没有新提交。
+2. M-09 只完成 Cookie `Secure` 开关；CSRF 同源校验与 M-28 一并留在批次 6。
+3. L-21（类型标注覆盖）与 L-22（结构化日志 / `/metrics`）改动面太大，按原计划留在批次 9。
+4. L-04 复核时已满足，未产生改动。
+5. L-02 只做了「静默失败改可见」，「合并写者」子句未做。
+6. L-24 的 `PRAGMA mmap_size` 评估后**否决**：库文件在 SMB 挂载上，mmap 遇网络中断以 SIGBUS 直接打死进程；只把 `temp_store`/`wal_autocheckpoint`/`busy_timeout`/`cache_size` 并入 `configure_conn`，否决理由写进 `docs/OPERATIONS.md`。
+7. L-16 保留 `channel_guard.record_failure/record_success` 两个 wrapper（现有测试仍直接调用它们），改的是把循环内 2N 次文件读写收敛成循环末尾一次。
+
+**新增护栏与反向验证**
+
+- 批次 5 直接护栏模块单跑：`test_concurrency_and_sql` 41 项、`test_single_source_and_dead_code` 17 项、`test_comments_and_api_key` 18 项、`test_time_single_source` 15 项、`test_indexer` 1 项、`test_release_readiness` 6 项，合计 **98 项全绿**（`Ran 98 tests in 3.857s` / `OK`，无跳过）。
+- 变异验证（把每条规则逐个改回旧写法，看对应测试是否变红）：L 组C **18/18 捕获**、L 组D **12/12 捕获**。过程里踩到两个「假绿」：① `ast.walk` 会同时匹配外层 `if`，导致「补采无条件触发」这条变异仍被判通过，改成在目标函数体里精确匹配 `channels_changed`；② `INDEXED BY` 那条语句在 UNION ALL 里有两处相同的 `FROM` 行，锚点必须全量替换否则报歧义。
+- L-13 的注释护栏只认「数字被当成容器额度陈述」的写法（数字紧邻 `容器/额度/上限/mem_limit`），`1g` 与 `1GiB` 等价，标明历史的数字豁免——否则 `视觉会话 345MB` 这类实测峰值会被误判，改法只剩把注释删成废话。
+- L-14 把 8 条仍接受查询串密钥的路由按「路径 → 参数名」钉成基线（`/api/tags`、`/api/categories`、`/api/stats/analytics`、`/api/image`、`/api/random`、`/api/gallery`、`/api/gallery/groups`、`/api/gallery/meta`），新增接口用 `Query` 传 key 会让清单测试立刻变红；`_check_auth` 与 `protect_media` 另加「请求头先于查询串」的顺序断言与真实校验行为测试。
+
+**验证**
+
+- `python -m compileall app -q` 通过。
+- 全量 `python -m unittest discover -s tests -q` → `Ran 824 tests in 45.427s` / `OK (skipped=3)`，即 **821 项通过 / 3 项跳过 / 0 失败**（3 项跳过是 `posix`/容器相关的 Windows 环境性跳过）。本批 L 组C 收口后的末态是共收集 807（804 通过 / 3 跳过），L 组D 净变化 = 新增 18 项 − 删除 `test_indexer` 里针对已消失 writer 的死用例 1 项。
+- `node tests/gallery_race.cjs` → `PASS: stale category and pagination responses are discarded`；`node tests/gallery_masonry.cjs` → `gallery masonry: ok (9 metric reads, 40 span writes, 2 fallback timers)`。
+- 候选镜像侧**未**对拍：本机 `docker` 不可用（`docker: command not found`），`release.sh` 的镜像内门禁仍只能在 NAS 发布流程里执行；M-18 的 30 路并发内存峰值、M-10 的真实库召回率、O-01 非 root GPU 三项待验证条目继续留在 §5。
+
+**发布状态**：本批 15 个提交仅在本地仓库；推送 GitHub 与发布 NAS 属对外动作，按惯例等机主明确授权后执行。
+
+---
+
+---
+
+*证据报告：[backend.md](docs/review/2026-11-24/backend.md) · [frontend.md](docs/review/2026-11-24/frontend.md) · [ops.md](docs/review/2026-11-24/ops.md)（H1 已标注证伪）。本方案自 2026-11-24 起按批次实施，进度见 §11-§17。*
