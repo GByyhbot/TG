@@ -35,24 +35,35 @@ class SimilarScanScopeTests(unittest.TestCase):
         for name in ('a.jpg', 'b.jpg'):
             (library / name).write_bytes(b'img')
 
-        def iter_image_records():
-            yield {'id': 1, 'status': 'active'}
-            yield {'id': 2, 'status': 'active'}
-
+        # M-10 召回阶段的窄列流：只 (id, phash, dhash)，整行由 get_images_full 取
+        hash_rows = [
+            dict(id=1, phash='0000000000000001', dhash='0000000000000001'),
+            dict(id=2, phash='0000000000000002', dhash='0000000000000002'),
+        ]
         rows = {
             1: dict(id=1, status='active', favorite=0, width=800, height=600,
                     size_bytes=100, file_path='a.jpg', phash='0000000000000001', dhash='0000000000000001'),
             2: dict(id=2, status='active', favorite=0, width=800, height=600,
                     size_bytes=50, file_path='b.jpg', phash='0000000000000002', dhash='0000000000000002'),
         }
+
+        def fake_pairs(records, phash_threshold, dhash_threshold):
+            # 真实 similar_hash_pairs 会消费这个生成器；桩必须同样消费，
+            # 否则召回段的 NameError/AttributeError 全被吞掉（本文件存在的意义）。
+            seen = list(records)
+            self.assertEqual([sorted(row) for row in seen], [['dhash', 'id', 'phash']] * 2)
+            return [(1, 2)], len(seen)
+
         env = dict(
             __name__='app.main', __package__='app',
             asyncio=asyncio, log=logging.getLogger('test'), datetime=datetime,
             local_stamp=local_stamp,
             CFG={'download': {'phash_distance': 12, 'dhash_distance': 12}},
-            iter_image_records=iter_image_records,
-            similar_hash_pairs=lambda records, phash_threshold, dhash_threshold: ([(1, 2)], 1),
-            DB=SimpleNamespace(get_images_full=lambda ids: rows),
+            similar_hash_pairs=fake_pairs,
+            DB=SimpleNamespace(
+                get_images_full=lambda ids: rows,
+                iter_hash_records=lambda batch=2048: iter(hash_rows),
+            ),
             LIBRARY_DIR=library,
             DATA_DIR=root,
         )
@@ -60,6 +71,7 @@ class SimilarScanScopeTests(unittest.TestCase):
         asyncio.run(env['scan_similar_all']())
         result = env['SIMILAR_SCAN_RESULT']
         self.assertEqual(result['count'], 1)
+        self.assertIn('扫描 2 张', result['detail'])
         self.assertIn('生成 1 项', result['detail'])
         # save_candidates 真实落库（NameError 会在该步之前抛出）
         pending = review.list_items(root, 'candidates')

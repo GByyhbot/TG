@@ -473,7 +473,8 @@ class Database:
         避免每张新图全表 Python 逐行比对；pHash 阈值不参与召回，可为任意值。
         dHash 阈值 >15 时 band 召回可能漏，回退全表扫描（宽松策略优先召回）。
         """
-        from .phash import hamming_distance
+        # M-11：召回形状（band 数/鸽巢下界）只在 phash.py 定义一次，此处不另写 15/16/17
+        from .phash import BAND_COUNT, RECALL_GUARANTEE, hamming_distance
         phash = str(phash or '').strip().lower()
         dhash = str(dhash or '').strip().lower()
         if len(phash) != 16 or len(dhash) != 16:
@@ -499,10 +500,12 @@ class Database:
                     continue
             return False
 
-        if dt <= 15:
+        if dt <= RECALL_GUARANTEE:
+            # 16 个 4-bit band 任一命中即可召回，走 idx_images_dhash_b* /
+            # idx_deleted_hashes_dhash_b* 表达式索引；精度由 _hit 逐对双哈希确认。
             bands = list(dhash)
             clauses = ' OR '.join(
-                'substr(dhash, %d, 1)=?' % pos for pos in range(1, 17))
+                'substr(dhash, %d, 1)=?' % pos for pos in range(1, BAND_COUNT + 1))
             sql = (
                 'SELECT phash, dhash FROM images '
                 'WHERE dhash IS NOT NULL AND dhash != \'\' AND (' + clauses + ') '
@@ -644,6 +647,27 @@ class Database:
                 (str(channel_key), message_id),
             )
 
+
+    def iter_hash_records(self, batch=2048):
+        """流式遍历 active 图片的 (id, phash, dhash)：相似扫描召回阶段专用窄列游标。
+
+        M-10：旧路径 iter_image_records() 把全库 13 列 dict 收成 list（几万张即
+        百 MB 级峰值），而召回只需要三个字段，整行留到 _plan_candidates 按需分块
+        取（get_images_full）。窄列 + 生成器让峰值内存与库大小脱钩。
+        按 id 游标分页（keyset），不用 OFFSET——OFFSET 每批都要重扫前面的行。
+        """
+        cursor_id = 0
+        size = max(1, int(batch))
+        while True:
+            rows = self.conn.execute(
+                "SELECT id, phash, dhash FROM images "
+                "WHERE id>? AND status='active' ORDER BY id LIMIT ?",
+                (cursor_id, size),
+            ).fetchall()
+            if not rows:
+                return
+            yield from (dict(row) for row in rows)
+            cursor_id = rows[-1]['id']
 
     def image_records_after(self, image_id=0, limit=256):
         return self.conn.execute(
@@ -1705,19 +1729,32 @@ class Database:
         ).fetchone()
         return dict(row) if row else None
 
+    # SQLite 的绑定变量上限：默认编译为 999，老镜像/自建 SQLite 可能更低。
+    # 相似扫描的候选对可以有几万，整份塞进一条 IN 会直接抛
+    # "too many SQL variables"，所以按 500 个 id 分块查询。
+    IN_CHUNK = 500
+
     def get_images_full(self, image_ids):
-        """批量取整行：相似扫描候选规划用，一趟 IN 查询替代逐对 N+1。"""
-        ids = [int(i) for i in set(image_ids) if i is not None]
+        """批量取整行：相似扫描候选规划用，一趟 IN 查询替代逐对 N+1。
+
+        M-12：按 IN_CHUNK 分块（SQLite 绑定变量上限），返回的仍是完整映射。
+        """
+        ids = sorted({int(i) for i in set(image_ids) if i is not None})
         if not ids:
             return {}
-        placeholders = ",".join("?" * len(ids))
-        rows = self.conn.execute(
-            "SELECT id, category, channel_key, channel_title, message_id, message_date, "
-            "file_path, sha256, phash, dhash, width, height, size_bytes, created_at, "
-            "favorite, tags, status FROM images WHERE id IN (" + placeholders + ")",
-            ids,
-        ).fetchall()
-        return {row["id"]: dict(row) for row in rows}
+        columns = ("id, category, channel_key, channel_title, message_id, message_date, "
+                   "file_path, sha256, phash, dhash, width, height, size_bytes, created_at, "
+                   "favorite, tags, status")
+        result = {}
+        for start in range(0, len(ids), self.IN_CHUNK):
+            chunk = ids[start:start + self.IN_CHUNK]
+            placeholders = ",".join("?" * len(chunk))
+            rows = self.conn.execute(
+                f"SELECT {columns} FROM images WHERE id IN ({placeholders})",
+                chunk,
+            ).fetchall()
+            result.update({row['id']: dict(row) for row in rows})
+        return result
 
     def set_favorite(self, image_id, favorite):
         with self._lock, self.conn:

@@ -7,6 +7,15 @@ try:
 except ImportError:  # 运行时硬依赖；个别测试环境可能缺失，缺失时回退纯 Python DCT
     _np = None
 
+# M-11：dHash 召回分桶形状。64 位 = BAND_COUNT 个 BAND_BITS-bit band，
+# 鸽巢下界 RECALL_GUARANTEE＝BAND_COUNT-1（差异 ≤ 该值时必有 ≥1 个 band 相同）。
+# 改这几个数必须同步 similar_hash_pairs 的召回完备性论证，勿只改一处。
+HASH_BITS = 64
+HASH_HEX_LEN = HASH_BITS // 4
+BAND_BITS = 4
+BAND_COUNT = HASH_BITS // BAND_BITS
+RECALL_GUARANTEE = BAND_COUNT - 1
+
 @lru_cache(maxsize=4)
 def _cosine_table(size, hash_size):
     return tuple(
@@ -76,12 +85,15 @@ def hamming_distance(left, right):
 
 
 def similar_hash_pairs(records, phash_threshold=5, dhash_threshold=6):
-    """Return similar record-id pairs using all eight dHash bands.
+    """Return similar record-id pairs using the dHash band buckets.
 
-    Small thresholds use all eight 8-bit dHash bands. Larger thresholds fall
-    back to an exhaustive comparison so an 80% policy cannot miss pairs that
-    differ in every band. Both pHash and dHash must pass to keep destructive
-    cleanup conservative.
+    召回按鸽巢原理分 band：64 位 dHash 切成 BAND_COUNT 个 BAND_BITS-bit band
+    （16 × 4），两串差异 ≤ RECALL_GUARANTEE(=BAND_COUNT-1) 位时至多打散
+    BAND_COUNT-1 个 band，必有 ≥1 个 band 完全相同，因此在同一 (index, band)
+    桶里一定相遇。M-11 前是 8 × 8-bit，只在阈值 ≤7 时成立，而 config 默认
+    dhash_distance=12 落不进召回、只能靠穷举兜底——候选集因此是 O(N²)。
+    切成 4-bit 后默认阈值走桶路径，≤ RECALL_GUARANTEE 都保持完备；再高则鸽巢
+    不再保证同桶，退回穷举比较。精度由逐对校验保证，分桶只决定候选多少。
     """
     phash_threshold = max(0, int(phash_threshold))
     dhash_threshold = max(0, min(64, int(dhash_threshold)))
@@ -91,7 +103,7 @@ def similar_hash_pairs(records, phash_threshold=5, dhash_threshold=6):
         image_id = int(record.get("id") or 0)
         phash = str(record.get("phash") or "").strip().lower()
         dhash = str(record.get("dhash") or "").strip().lower()
-        if image_id <= 0 or len(phash) != 16 or len(dhash) != 16:
+        if image_id <= 0 or len(phash) != HASH_HEX_LEN or len(dhash) != HASH_HEX_LEN:
             continue
         try:
             int(phash, 16)
@@ -99,11 +111,10 @@ def similar_hash_pairs(records, phash_threshold=5, dhash_threshold=6):
         except ValueError:
             continue
         hashes[image_id] = (int(phash, 16), int(dhash, 16))
-        for index in range(8):
-            band = dhash[index * 2:index * 2 + 2]
-            buckets.setdefault((index, band), []).append(image_id)
+        for index in range(BAND_COUNT):
+            buckets.setdefault((index, dhash[index]), []).append(image_id)
 
-    if dhash_threshold <= 7:
+    if dhash_threshold <= RECALL_GUARANTEE:
         candidates = set()
         for ids in buckets.values():
             for left_index in range(len(ids)):
@@ -129,7 +140,9 @@ def similar_hash_pairs(records, phash_threshold=5, dhash_threshold=6):
             and (left_dhash ^ right_dhash).bit_count() <= dhash_threshold
         ):
             pairs.append((left, right))
-    return pairs, candidate_count
+    # band 分支的候选来自 set，遍历序随哈希种子变化；排序后返回，
+    # 保证同库同配置的扫描结果可复现（对拍/回归断言都依赖这点）。
+    return sorted(pairs), candidate_count
 
 
 def difference_hash(image, hash_size=8):

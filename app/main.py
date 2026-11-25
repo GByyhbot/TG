@@ -2298,21 +2298,29 @@ async def scan_similar_all():
     from . import similar_review
 
     def _do_scan():
-        records = []
-        for row in iter_image_records():
-            if row.get("status") == "duplicate_similar":
-                continue
-            if row.get("status") == "active":
-                records.append(row)
+        """召回阶段：窄列流式扫描（M-10）。
+
+        旧路径先把全库 13 列 dict 收成 list 再交给 similar_hash_pairs，峰值内存
+        随图库线性增长；现在只流式取 (id, phash, dhash)，band 桶里驻留的是 id，
+        整行留到 _plan_candidates 按候选对分块取。
+        """
+        scanned = 0
+
+        def counted():
+            nonlocal scanned
+            for row in DB.iter_hash_records():
+                scanned += 1
+                yield row
+
         download_cfg = CFG.get("download") or {}
         phash_threshold = max(0, min(64, int(download_cfg.get("phash_distance", 12))))
         dhash_threshold = max(0, min(64, int(download_cfg.get("dhash_distance", 12))))
         pairs, candidate_count = similar_hash_pairs(
-            records,
+            counted(),
             phash_threshold=phash_threshold,
             dhash_threshold=dhash_threshold,
         )
-        return len(records), candidate_count, pairs, phash_threshold, dhash_threshold
+        return scanned, candidate_count, pairs, phash_threshold, dhash_threshold
 
     def _decide_keep(drop, keep):
         """返回 (保留记录, 删除记录)：收藏、分辨率、文件大小、较早入库依次优先。"""
