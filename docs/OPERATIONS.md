@@ -1,6 +1,6 @@
 # 运维与配置手册
 
-核对日期：2026-09-29。项目入口见 [README](../README.md)，实现逻辑见[架构说明](ARCHITECTURE.md)。服务器命令默认在 `/vol1/1000/TG` 执行；`release.py` 在本地项目目录执行。
+核对日期：2026-11-26。项目入口见 [README](../README.md)，实现逻辑见[架构说明](ARCHITECTURE.md)。服务器命令默认在 `/vol1/1000/TG` 执行；`release.py` 在本地项目目录执行。
 
 ## 配置边界
 
@@ -12,9 +12,11 @@
 | `docker-compose.yml` | 资源限制、挂载、网络和端口 | 校验后重建容器 |
 | `.env.deploy` | 本地发布 SSH 参数 | 仅由本地发布工具读取，不上传 |
 
-模板为 `.env.example`、`.env.admin.example`、`config.example.yaml`。不要用模板覆盖已有安装。`config.yaml` 外部修改约每 10 秒检查一次；无效配置不会替换采集器当前运行快照。模板中的 `admin.port` 是旧配置遗留，当前管理台与 Web API 共用端口，不需要额外开放管理端口。
+模板为 `.env.example`、`.env.admin.example`、`config.example.yaml`。不要用模板覆盖已有安装。`config.yaml` 外部修改约每 10 秒检查一次；无效配置不会替换采集器当前运行快照。模板中的 `admin.port` 是旧配置遗留（无代码读取），当前管理台与 Web API 共用端口，不需要额外开放管理端口；监听地址仍读取 `admin.host`，端口读取 `webapi.port` / `botproxy.port`，而 Compose 把容器端口写死为 8090/8091——改端口必须同步改 Compose 映射。
 
 发布不会覆盖 `.env`、`.env.admin`、`config.yaml` 或 Compose；文档也不随发布包同步。部署配置或文档变更需单独同步并核对，不能仅运行发布命令就认为已生效。
+
+镜像门禁跑在候选镜像里（`release.sh` 的 `docker run … python -m unittest discover -s tests -q`），所以 `tests/` 只能用镜像装得下的依赖：`requirements.txt` 未 pin 的包（如 `httpx`，它只在 fastapi 未安装的 `standard` extra 里）在本地全绿也会在镜像里 `ModuleNotFoundError`。同理，核对依赖行为要以 pin 的版本为准，不能拿本机 site-packages 当依据。护栏 `tests/test_release_readiness.py` 会把这两条钉住。
 
 ## 频道与采集
 
@@ -122,7 +124,7 @@ python release.py --rollback tg-tgcollector:prev-实际时间戳
 
 发布上传 `app/`、测试与构建脚本，构建候选镜像后运行完整测试、配置解析及数据库副本迁移预检，然后备份当前镜像、切换服务、检查健康与页面。切换后验证失败会尝试恢复原镜像；数据库与原图不会随镜像回滚恢复。以命令退出状态和最终健康结果为准。
 
-验收成功后同步服务器源码并删除本次发布暂存目录。脚本会生成带时间戳的发布和回滚镜像，**不自动保证只保留两个镜像**；清理旧镜像前先确认正在运行的镜像及需要保留的回滚版本。失败暂存目录可能保留用于排障。
+验收成功后同步服务器源码并删除本次发布暂存目录。脚本会生成带时间戳的发布和回滚镜像，切换成功后调用 `app/release_images.py --apply`（不带参数为 dry-run）自动保留最近 3 个 `release-*` 与 2 个 `prev-*`，保护正在运行的镜像与 `latest`，不强制删除、不做全局 prune；更早镜像需手动清理。失败暂存目录可能保留用于排障。
 
 最近完整候选镜像验收：2026-09-28，Python 3.12，180 项测试通过；2026-11-06 本地全面精简后 193 项测试通过（3 项 Windows 环境性跳过）。单独修改文档不需要重建生产镜像。
 

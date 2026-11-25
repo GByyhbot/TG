@@ -1,6 +1,6 @@
 # TG 图库采集器架构
 
-核对日期：2026-09-29。本文描述当前实现，操作命令见[运维手册](OPERATIONS.md)，项目入口见 [README](../README.md)。不记录密码、Token 或其他凭据。
+核对日期：2026-11-26。本文描述当前实现，操作命令见[运维手册](OPERATIONS.md)，项目入口见 [README](../README.md)。不记录密码、Token 或其他凭据。
 
 ## 1. 系统目标
 
@@ -82,7 +82,9 @@ flowchart LR
 - `healthcheck.py`：Docker 健康检查入口。
 - `preflight.py`：发布前数据库副本迁移检查。
 - `version.py`、`build_info.json`：运行版本和源码清单。
-- `static/tokens.css`：全站设计令牌唯一来源（精致暗金双主题），所有页面经 `/tokens.css` 引用；admin.css 与各页样式只保留结构与组件规则。图库卡片为瀑布流（按原始宽高比，grid row-span 保序布局，宽高缺失回退 4/5 并在加载后校正）。
+- `static/tokens.css`：全站设计令牌唯一来源（深色 `--bg-base:#0e1024` + 浅色双主题，品牌渐变 `--grad` 靛→紫→青），所有页面经 `/tokens.css` 引用；admin.css 与各页样式只保留结构与组件规则。图库卡片为瀑布流（按原始宽高比，grid row-span 保序布局，宽高缺失回退 4/5 并在加载后校正）。
+- `static/ui.css`：共享组件层（`.ui-card`/`.ui-toast`/`.ui-progress`/`.ui-skeleton`/`.ui-dialog-*` 等），采用与有意保留的清单见 [INVENTORY.md](../INVENTORY.md)；`static/admin.js` 为单 IIFE、只出口 `window.TGAdmin`，控制台各页脚本另见 `admin-ai.js`/`admin-junk.js`/`admin-stats.js`/`admin-tabs.js`（页内不再有 `<script>` 体）。
+- 静态资源经 `static_rev` 按内容 hash 加 `?v=` 并以 `immutable` 缓存；`/sw.js` 例外——Service Worker 注册 URL 固定、不能用内容 hash 做版本，故用 `no-cache` 每次导航重新校验。传输压缩（L14）**当前未启用**：镜像 pin `fastapi==0.115.12` → starlette 0.46.x 的 `DEFAULT_EXCLUDED_CONTENT_TYPES` 只有 `text/event-stream`，挂 `GZipMiddleware` 会让 1 核容器压缩图片流；`app/webapi.py` 保留注释与 AST 护栏，重做条件见 IMPROVEMENT_PLAN §16 与批次 7 第 6 项。
 
 ## 5. 核心数据流
 
@@ -154,7 +156,6 @@ stateDiagram-v2
     recycle-bin/               7 天回收站
     db-backups/                数据库在线备份
     config-backups/            配置备份
-    review-backups/            审核数据备份
     ai-validation.json         当前人工验证集
     ai-metrics.jsonl           AI 运行指标
     background-jobs.json       后台任务状态
@@ -166,7 +167,7 @@ stateDiagram-v2
 
 ## 7. 后台任务与资源控制
 
-主进程维护配置监听、历史补采、索引、连接监控、数据库维护、磁盘告警、去重、清理、日报、停滞监控和频道重检任务。频道重检（默认每 6 小时）重跑频道解析：连续 3 轮解析失败的来源经管理台安全写回路径（备份 + dump 回验）从 config.yaml 自动移除并通知，判定带健康轮守卫（本轮至少一个来源成功才计数），防止网络故障误删。管理后台保存或外部修改有效配置后，运行快照、下载限速、规则与 AI 缓存会自动刷新；频道变化会重新解析并补采。所有常驻任务都纳入关闭流程。OCR、CLIP、向量重建、缩略图批处理、相似扫描和数据库维护通过统一重任务锁限制资源争用；任务状态写入 `background-jobs.json`，支持去重提交、取消和重启后标记中断。管理台运行快照带 10 秒 TTL 缓存并复用于 `/healthz`，避免每渲染一页都在 webapi 事件循环上等待主循环的全图库扫描；标签规则全库应用与数据库备份同样在线程池执行。快照读缓存意味着保存配置后页面数据最多延迟 10 秒刷新。
+主进程维护配置监听、历史补采、索引、连接监控、数据库维护、磁盘告警、去重、清理、日报、停滞监控和频道重检任务。频道重检（默认每 6 小时）重跑频道解析：连续 3 轮解析失败的来源经管理台安全写回路径（备份 + dump 回验）从 config.yaml 自动移除并通知，判定带健康轮守卫（本轮至少一个来源成功才计数），防止网络故障误删。管理后台保存或外部修改有效配置后，运行快照、下载限速、规则与 AI 缓存会自动刷新；频道变化会重新解析并补采。所有常驻任务都纳入关闭流程。OCR、CLIP、向量重建、缩略图批处理、相似扫描和数据库维护通过统一重任务锁限制资源争用；任务状态写入 `background-jobs.json`，支持去重提交、取消和重启后标记中断。管理台运行快照带 60 秒 TTL 缓存并复用于 `/healthz`（`/healthz` 只复用 60 秒内的快照，超龄时向主循环重新探测，主循环无响应则报 unhealthy），避免每渲染一页都在 webapi 事件循环上等待主循环的全图库扫描；标签规则全库应用与数据库备份同样在线程池执行。快照读缓存意味着保存配置后页面数据最多延迟 60 秒刷新。
 
 进程启动后执行 gc.freeze（启动期长命对象移出 GC 回收集）并调高 GC 阈值，降低常驻 GC 开销；事件循环优先使用 uvloop（依赖缺失时回退标准 asyncio）。ONNX 推理线程与缩略图工线程可经 runtime 配置（onnx_threads / thumb_workers）。当前 Compose 限制物理内存 1 GiB、CPU 配额 1 核（2026-11-21 由 3 核压制）。Compose 未显式设置 swap，默认 MemorySwap = 2× mem_limit，实际额度需用 Docker inspect 核对。512 MiB 禁用 swap 的隔离测试已通过真实 CLIP 单张推理（历史条件），不代表所有并行任务或模型组合都能在当前额度运行。
 
@@ -206,7 +207,7 @@ AI 队列保留：持久化新图片分类、失败重试及分类版本状态�
 8. 冒烟检查门户、管理登录、画廊和健康接口。
 9. 失败自动恢复上一镜像。
 
-脚本会保留带时间戳的发布/回滚镜像，并不自动只保留两个；本次发布目录在成功验收后清理。镜像回滚不恢复数据库、原图或配置。文档与 Compose 不在发布清单内，需单独同步。
+脚本会保留带时间戳的发布/回滚镜像，切换成功后由 `app/release_images.py --apply` 自动清理，只保留最近 3 个 `release-*` 与 2 个 `prev-*`（保护正在运行的镜像与 `latest`，不加 `--force`、不做全局 prune；不带 `--apply` 为 dry-run）；更早的镜像需手动清理。本次发布目录在成功验收后清理。镜像回滚不恢复数据库、原图或配置。文档与 Compose 不在发布清单内，需单独同步。
 
 ## 9. 当前边界
 
@@ -214,7 +215,7 @@ AI 队列保留：持久化新图片分类、失败重试及分类版本状态�
 - SQLite 适合当前单进程规模；没有并发写入或跨主机需求时无需迁移 PostgreSQL。
 - 相似图全库扫描仍随图库规模增长，应在规模明显上升后再引入经过穷举校验的分段索引。
 - AI 阈值应以独立人工留出集评估；没有足够正负样本时保持保守阈值。
-- `main.py`（约 3,400 行）与 `admin.py`（约 2,400 行）仍较大；2026-11 已完成死代码清除与重复逻辑合并（main.py 3394 行 / admin.py 2462 行 / db.py 1754 行），后续拆分应围绕稳定边界进行，并保持现有接口和回归测试。
+- `main.py`（约 3,600 行）与 `admin.py`（约 2,200 行）仍较大；2026-11 已完成死代码清除与重复逻辑合并（2026-11-06 精简后 main.py 3394 行 / admin.py 2462 行 / db.py 1754 行；2026-11-26 批次 4 后实测 main.py 3628 行 / admin.py 2228 行 / db.py 1810 行 / webapi.py 1429 行——admin.py 的行数下降来自内联脚本外移与死 CSS 清理，页面渲染本身仍在增长），后续拆分按 [IMPROVEMENT_PLAN.md](../IMPROVEMENT_PLAN.md) 批次 9 与 docs/review/2026-11-24/backend.md §3 的蓝图进行，并保持现有接口和回归测试。
 
 ## 10. 维护原则
 

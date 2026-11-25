@@ -1,0 +1,393 @@
+# TG Image Ingestor 全面完善方案
+
+- **分析日期**：2026-11-24 · **代码基线**：HEAD `9f32cb7`（2026-11-22）· 测试基线：`python -m unittest discover -s tests -q` → **280 项通过（3 项 Windows 环境性跳过）**（本机隔离 venv 实跑）· **当前 460 项通过（共收集 463，3 项 Windows 环境性跳过）**（2026-11-25，见 §12-§14）
+- **方法**：三路独立深读（后端核心 26 模块 / 前端全部页面与静态资源 / 测试·运维·仓库卫生）→ 全部「高」级发现由主审逐条人工复核 → 汇总为本方案。与 2026-09-29、2026-11-06、2026-11-08 三轮已实施项**不重复**（见 PROJECT_ANALYSIS.md §8-10）。
+- **证据全文**：[docs/review/2026-11-24/backend.md](docs/review/2026-11-24/backend.md)（69 条：高 8/中 32/低 29 + 拆分蓝图）、[frontend.md](docs/review/2026-11-24/frontend.md)（63 条：高 7/中 36/低 20 + 对比度实算表 + 测试钉死契约清单）、[ops.md](docs/review/2026-11-24/ops.md)（测试/文档/运维/仓库四域 36 条编号发现 + 大量「核对一致」项）。本方案所有编号（H-x/M-x/L-x/T-x/D-x/O-x）均指向对应报告，附文件:行号。
+
+---
+
+## 0. 核验说明（先读）
+
+主审对子代理报告的**全部「高」级发现**做了独立复核，结果：
+
+| 发现 | 结论 | 核验方式 |
+| --- | --- | --- |
+| 限速 `_RATE_BUCKETS` UnboundLocalError（后端 H-01） | ✅ 实锤 | AST（函数内 587 行赋值、无 `global`）+ 隔离最小复现；影响 `/api/image`、`/api/random`、`/api/wallpaper` 三条路由**每次请求必 500** |
+| `api_categories` 引用未定义 `hidden`（后端 H-02） | ✅ 实锤 | AST：`hidden` 仅在 `_tag_counts`(414-446) 局部赋值；`api_categories`(457-489) 无定义，库中有任一标签图即 500 |
+| TG 掉线时 `age_hours` 崩溃（后端 H-03） | ✅ 实锤 | 读码 main.py:1857-1882：仅在线上分支赋值 |
+| 登录失败计数误伤（后端 H-05） | ✅ 实锤 | 读码 admin_web.py:179-197：任何无凭证请求（含轮询）都计一次失败 |
+| `/healthz` 冻结缓存（后端 H-08） | ✅ 实锤 | 读码 admin.py:2465-2469：`_health()` 不检查缓存年龄 |
+| 分类页工具条被吸顶壳层遮挡（前端 H4） | ✅ 实锤 | 层叠核验：`.toolbar{top:8px;z-index:5}`（admin.css:56）低于 `.ui-topbar{top:0;z-index:60}`（56px）+ `.ui-subtabs{top:56px;z-index:50}`（admin.css:535）——滚动后整条不可见 |
+| 浅色主题主按钮对比度（前端 H2） | ✅ 属实 | tokens.css:192 存在 `--btn-primary-text:#ffffff` 覆盖（渐变末端 1.81:1） |
+| **前端 H1「API 示例 HTML 损坏」** | ❌ **证伪剔除** | 原始字节核验：4 行的 `</code>`/`<button`/`</button>` 完整且顺序正确——是审查工具对密钥打码吞掉 `</code><button` 造成的视觉误判。已在归档报告标注，**勿实施** |
+| sequential_updates 队头阻塞（后端 M-01） | ✅ 属实 | 代码默认、config.example.yaml、config.yaml 三处均为 `true` |
+
+其余「中/低」发现均附了行号级证据，抽查未见方向性错误；个别推断类（后端 H-04 EBUSY、M-10 band 召回率、M-18 懒缩略图峰值）在方案中标注为「待容器内验证」。
+
+### 0.1 委派工作对账（收尾时补充）
+
+本方案由三路委派审查（后端核心 / 前端 UI / 测试·运维·仓库）汇总而成：**三路全部完成且回执可用，无失败、中断或空回执**。但各子路自报了未覆盖范围，如实列如下：
+
+- **分工接缝（已闭合，无遗漏）**：admin.py 的渲染半区（约 L125-2016）后端路只抽查了转义与数据流，该区域的完整 UI/布局/转义审查由前端路承担（M33/M34 等即出自前端路）；botproxy.py 归运维路（O-03、T-02），gallery_html.py 归前端路。两路拼合后无未派发模块。
+- **浏览器级视觉实测未做**（前端路自报）：布局结论来自 CSS 层叠/定位推导，H4/M3/M5/M7 等几何类条目已在 §5 列为待三档实测项。
+- **依赖 CVE 联网核对未做**（运维路自报，无漏洞库可用）：仅盘点版本，不断言存在已知漏洞，已转为批次 7 的 pip-audit CI 建议（见 §5 新增行）。
+- **release.sh 在真实 Docker 环境的行为未验证**（运维路自报：现有测试用假 docker 且 Windows 跳过）：发布链路的最终验证只能在 NAS 上做发布演练（见 §5 新增行）。
+- **auth.py（60 行）无逐行深度审查**：其鉴权主体逻辑（common.py 会话派生、admin_web.py CSRF/锁定/限速）已由后端 M-09/L-07 与运维路覆盖，残余风险低。
+- **主审复核边界**：全部「高」级发现逐条实锤/证伪；「中/低」级仅抽查，未逐条复算行号。
+
+## 1. 总体结论
+
+项目工程质量仍处于准专业水准（事务边界、路径校验、发布回滚、文档纪律都在位），但 **2026-11-21/22 两轮快速迭代引入了 3 处「本地 280 项测试全绿、线上必挂」的确定性崩溃**——根因是现有测试对 webapi 公开路由与断线路径的覆盖为零。当前主要矛盾按优先级：
+
+1. **线上正坏着**：`/api/random`、`/api/wallpaper`（登录页/门户背景的免鉴权接口）、`/api/image` 每请求 500（限速函数每次抛 UnboundLocalError）；`/api/categories` 在有任何标签图时 500；TG 掉线期间全部管理页状态报 `status_error`——恰是最需要看状态的时刻。
+2. **可用性暗坑**：管理台 handler 同步阻塞 webapi 事件循环（快照未命中时最长 60s）；登录误锁（会话过期后开着的管理页标签 ≈75s 内把 IP 锁 5 分钟，**输对密码也被拒**）；`/healthz` 永远返回首次快照（主循环死锁 Docker 也不重启）；`config.yaml` 单文件 bind mount 上 `os.replace` 疑似 EBUSY（管理台「保存并应用」与失效频道自动清除可能在线上全部失败，需一行命令验证）。
+3. **UI 设计系统只建了一半**：tokens.css/ui.css 底座良好（令牌齐、护栏测试在位），但 ui.css 的 27 个组件类**全站零使用**（≈290 行死代码），admin.css 仍是 440 行历史层 + 27 处 `!important` + 27 处硬编码颜色的旧体系；6 个对比度不达标项、10 套断点、3 套内容宽度、2 套主题切换 id、7 份主题切换实现。
+4. **测试与安全盲区**：10 个模块零测试（含 botproxy——fail-open 问题正因无测试而未被发现）；webapi 27/30、admin_web ~40/55 路由无测试；无 CI/lint/类型检查；容器以 root 运行、无 cap_drop；botproxy 无 token 时对全网卡 fail-open；SSH 发布无主机密钥校验。
+5. **架构债到期**：main.py 3,582 行（100 个函数）/ admin.py 2,521 行 / db.py 1,811 行持续增长，2026-11-06 起的「后续拆分」一再顺延；已出现「AST 抽取函数再 exec」这种只为绕过模块不可导入而写的测试。
+
+## 2. 发现全景
+
+| 领域 | 高 | 中 | 低 | 明细 |
+| --- | --- | --- | --- | --- |
+| 后端核心 | 8 | 32 | 29 | backend.md（另含 main.py 15 组 / admin.py 5 组拆分蓝图） |
+| 前端 UI（剔除 1 误报） | 6 | 36 | 20 | frontend.md（含 WCAG 对比度实算表、测试钉死契约清单） |
+| 测试/文档/运维/仓库 | 4 | 13 | 19 | ops.md |
+
+**合计约 180 条有效发现。** 三份报告每条均含：严重度 · 文件:行号 · 原文证据 · 问题 · 具体改法。
+
+---
+
+## 3. 实施路线图（十个批次，按依赖与风险排序）
+
+每批独立提交、独立验证；批次 0-1 是「止血与可用性」，2-4 是 UI 专项（用户点名重点），5-6 后端与安全，7-8 测试与文档，9 架构演进。总量估算约 15-20 个工作日。
+
+### 批次 0 · 线上止血（0.5 天，5 个 1-3 行修复 + 5 条回归测试）🔥
+
+| # | 改法 | 依据 |
+| --- | --- | --- |
+| 1 | `webapi.py:587` `_rate_limit` 加 `global _RATE_BUCKETS`（或改原地 pop） | 后端 H-01；恢复 /api/image、/api/random、/api/wallpaper |
+| 2 | `webapi.py:481` 前加 `hidden = _hidden_gallery_tags()`（或让 `_tag_counts` 一并返回） | 后端 H-02 |
+| 3 | `main.py:1857` 循环前初始化 `age_hours = None`，掉线分支显式置 None | 后端 H-03 |
+| 4 | `admin_web.py:195` 删除 `_require_auth` 内的 `_record_auth_failure`，失败计数只在 `admin_login_submit` 密码错误时记 | 后端 H-05 |
+| 5 | `admin.py:2465` `_health()` 加 `time.monotonic() - cached["ts"] <= 60` 判断，超龄探活主循环失败返回 503 | 后端 H-08 |
+| 6 | 补 5 条回归测试：连续两次调 `_rate_limit`；`_tag_counts` 非空时 `/api/categories`；mock `CLIENT.is_connected()=False` + 一条 channel_health 后 `admin_status_snapshot`；带过期 cookie 连续 GET `/admin` 5 次后 POST 正确密码应 303；`_health` 缓存过期后重算 | 三类「本地全绿线上必挂」的病灶就是路由级测试为零 |
+
+**验证**：全量 unittest ≥286（280+新增）；`curl /api/random?api_key=...` 与 `/api/wallpaper` 返回 200/302。
+
+### 批次 1 · 可用性与事件循环解堵（1-2 天）
+
+1. **H-04 EBUSY 验证（先做，一行）**：`docker exec tgcollector grep -c ' /app/config.yaml ' /proc/mounts`。输出 ≥1（挂载点）→ compose 改目录挂载 `./conf:/app/conf` + `TG_CONFIG=/app/conf/config.yaml`，或 `_write_config` 捕获 `EBUSY` 回退同 inode 原地写（admin.py:2117-2124）。验证后回写 OPERATIONS.md。
+2. **H-06**：`main.py:939` 落盘阶段（mkdir、冲突探测、move、relative_to）合并为 `_persist_file()` 整体 `asyncio.to_thread`——跨 bind mount 的 `shutil.move` 退化为同步 copy，当前每张图都阻塞主循环（Telethon 心跳/Web/后台任务全部等待）。
+3. **H-07**：admin_web 全部同步等待主循环的 handler（`_run_async` → `future.result(60)`）改普通 `def`（FastAPI 自动进线程池）或 `to_thread`；`api_status` 等 40+ 处（admin_web.py:409-414 等）。同理修 L-04（`_status_cache` 无锁并发穿透）。
+4. **M-01**：`sequential_updates` 默认 `false`（config.example.yaml + main.py:209 + 线上 config.yaml 三处）——当前一个频道大图下载阻塞所有频道消息派发，`PROCESS_SLOTS` 并发形同虚设。**行为变更，见 §6 决策 2。**
+5. **M-02**：`main.py:1092` `CHANNEL_BY_ID` 先建新 map 再原子整体替换，消除重检/保存配置窗口内新消息静默丢弃。
+6. **M-07**：登录/表单体先查 `Content-Length`（>128KB 直接 413）再流式读取——当前未登录攻击者 POST 大 body 可把 1GiB 容器打 OOM。
+7. **webapi 同步查询全部 `to_thread`**：`/api/gallery`（M-05）、`/api/image`、`_random_by_tag`（M-06，同时改 `ORDER BY RANDOM() LIMIT n`）、JSON 导出（M-08，改 StreamingResponse）、`/api/stats/analytics` 与 `/api/gallery/meta`（M-29）、`/admin/junk/list` 轮询（M-17，DB 权威路径不再整份解析 junk_scan.json）、`today_count` 同步 Redis（M-16）。
+
+**验证**：全量测试；浏览器实测管理台多页并发滚动时缩略图不卡顿；`/admin/export/json` 大库导出期间 `/api/gallery` 响应正常。
+
+### 批次 2 · UI 视觉基础整备（1-2 天）🎨 ✅ 2026-11-25 完成（实施记录见 §12）
+
+用户点名重点。这一批把「设计系统的地基」补完，为批次 3-4 铺路；全部改动可被护栏测试锁定。
+
+1. **对比度修复（6 项）**：
+   - H2：删除 tokens.css:192 的 `--btn-primary-text:#ffffff`（浅色沿用深色文字，全站主按钮 6.3-10.4:1 达标）；
+   - H3：浅色语义色换深档：`--success:#047857`、`--danger:#be123c`、`--warning:#92400e`、`--info:#0369a1`；新增 `--accent-text:#4f46e5` 供文字/链接（填充/边框仍用 `--accent`），`.foot a/.card-status/.eyebrow/.ui-chip/.sim-progress/.trash-remain` 等改引；
+   - H6：深色 `--text-weak:#868cb8`，浅色 `--text-weak` 并入 `--text-sub`（放弃第三层级）；9/10px 字号全部升 11/12px；
+   - 护栏：`test_ui_refactor.py` 加「解析 tokens.css hex 复算对比度 ≥4.5」。
+2. **字号令牌（M8）**：tokens 增 `--fs-11/18/28`；映射表 9/10→11、12.5→12、13.5/15→14、17/18→18、23/24→24、27→28；三套单位（px/rem/em）统一 px；新增 `test_ui_font_tokens.py`（仿现有圆角护栏）。
+3. **断点收敛（M9）**：全站统一三档 **640 / 760 / 1100**（719→760、720→760、560/600/660→640、800/860→760、900→1100）；ui.css 头部注释同步；新增 `test_ui_breakpoints.py`。
+4. **z-index 层级表（M24）**：tokens 定义 `--z-sticky:60/--z-subtabs:50/--z-dock:90/--z-modal:1000/--z-toast:1100/--z-skip:130`；ui.css 顶部写完整层级注释；`.tag-modal` 从 80 升为 `--z-modal`（当前 < 选择栏 90，短屏弹窗被操作栏盖住）；新增 `test_ui_zindex.py` 扫裸数字。
+5. **safe-area（M6）**：tokens 定义 `--safe-b/--safe-r`；图库 sel-bar/lightbox-bottom/toast/back-top、junk 灯箱关闭钮 6 处 `bottom/right` 加 `calc(x + var(--safe-b))`；3 处 viewport meta 加 `, viewport-fit=cover`。
+6. **静态资源版本机制（M2）**：新增 `app/static_rev.py` 按内容 sha256 前 8 位生成版本；替换三轨版本号（admin.py 常量、7 处硬编码 `ui.css?v=`、similar/trash 硬编码 admin.css 版本）；静态路由统一 `Cache-Control: public, max-age=31536000, immutable`；`ui-dialog.js` 5 处无版本 → 带 hash（同步改 test_ui_dialog_and_selection.py:126 的精确断言为正则）。
+7. **主题切换统一（M10）**：admin-theme.js 升级为全站 `ui-theme.js`（初始化、切换、aria-pressed、`prefers-color-scheme` 变化监听、同步 meta theme-color）；消灭 7 份实现、2 套 id。
+8. **品牌一致性（M31）**：manifest 与图标从旧「暗金」黑底金字改为靛夜渐变；theme-color 双值（dark `#0e1024` / light `#eef0fa`）；管理页补 theme-color。
+9. **内容宽度令牌（L20）**：`--w-wide:2400px/--w-content:1280px/--w-portal:1120px` 三处改引变量。
+
+### 批次 3 · UI 布局与交互缺陷修复（2-3 天）🖱️ ✅ 2026-11-25 完成（实施记录见 §13-§14）
+
+按页面逐条销账（每条均已给出具体 CSS/HTML 改法，见 frontend.md）：
+
+**布局缺陷（遮挡/截断/重叠）**
+- H4：分类页工具条 → `top:calc(顶栏 56px + 页签 44px + 8px)` 走壳层高度变量，z 升 40；≤760px 改 static。更彻底：把「保存并应用」迁到底部固定操作坞（复用 similar 页 `.sim-actionbar` 模式）。
+- H5：skip-link 统一 ui.css 单一定义、z 用 `--z-skip`（控制台 5 页 + 门户当前被顶栏遮住，键盘用户第一站不可见）。
+- M3：similar/trash 反馈条 `#message` 同 H4 处理或改底部 toast。
+- M4：概览推理卡 `strong` 补 `white-space:normal + line-clamp:2`（当前「核显 GPU（OpenVINO）」截断为「核显 GPU（O…」）。
+- M7：选择模式下 toast 遮住操作按钮/返回顶部 → `body.sel-mode` 下移 + toast 宽度避开右下角（注意 `216px` 精确字串被测试钉死，只动 toast 不动 `.shell` 规则）。
+- M32：`scroll-margin-top` 从旧 72px 改 `calc(壳层高 + 12px)`（AI 页刷新后锚点定位被遮 82px）。
+- L13：≤760px 隐藏顶栏版本徽章或只显示短 hash。
+- L4：≤760px 只隐藏搜索按钮、保留清除按钮（当前手机无法清空搜索）。
+
+**交互与反馈**
+- M14：抽 `ui-http.js` 的 `tgFetch`（超时、401 统一跳转、错误消息）；similar/trash/junk/login/门户全部接入（similar.js:10 当前 500 时把 `Unexpected token '<'` 直显给用户；junk 轮询静默空转）。
+- M15：`tgPolling`（visibilitychange 暂停、连续失败提示）；TG 登录页切页签不清 QR 轮询的泄漏修复。
+- M13：4 处 innerHTML 拼接点改 `textContent`（图库 702 错误消息未转义、admin.js 421/462、admin.py 1894）；加「innerHTML 右侧不得拼接」护栏。
+- M35：similar/trash/login QR 首屏补 `.ui-skeleton` 骨架（组件已定义，零使用）。
+- M36：表单校验失败重渲染加 `aria-invalid + aria-describedby` 字段级错误。
+- M17：回收站列表分页（当前一次性渲染全部 + 每次 decide 后全量重建）。
+- M16：瀑布流 `queueMasonryLayout` 合并为每帧一次（当前每张图 3 次全量重排，300 卡时尤其明显）。
+- M29/M30：文案统一——junk 删除改「移入回收站（N）」并写明 7 天可恢复（当前「不可恢复」与实际行为矛盾）；「秘钥」→「密钥」；AI 页硬编码「Chinese-CLIP · CPU」改走 `inference_backend` 映射（与概览矛盾）。
+- L1/L2/L5/L6/L7/L9/L11：密钥 pattern 多余转义、门户斜体状态字、相似页当前组高亮、reload busy 守卫、日志截断提示、16px 防缩放放宽到 760、门户 fetch 超时。
+
+**无障碍**
+- H7：`ui-dialog.js` 增加通用 `uiTrapFocus`（Tab 循环）+ 背景 `<main>` 设 `inert`；junk 灯箱打开移焦点/关闭归还焦点。**同时修正 PROJECT_ANALYSIS §9.1「已补焦点陷阱」的错误记载（实际从未实现）。**
+- M25：TG 登录页 tablist/tab/tabpanel 语义 + 消息容器 `role=status/alert` + autofocus。
+- M26：灯箱 `alt` 动态生成（文件名/序号/尺寸——当前读屏只听到「图片查看，对话框」）。
+- M28：相似/回收站页签 `aria-current` 只留顶栏，页签改弱高亮（当前双「当前页」语义错误）。
+- M27：主导航四页统一顺序「工具箱/图库/相似审核/控制台」+ 抽 `render_nav(active)` 单一来源。
+
+### 批次 4 · UI 组件与模板收敛（3-5 天）🧹 ✅ 2026-11-26 完成（实施记录见 §15；L17 格式化随批次 7 的 stylelint 一起做）
+
+1. **ui.css 组件迁移（M1，决策见 §6-3）**：推荐「分页迁移」而非删除——admin.css 表单 → `.ui-field/.ui-input/...`；五页卡片（`.sim-card/.trash-card/.login-card/.card`）→ `.ui-card`；图库 `.toast-box` → `.ui-toast-box`（两者 `bottom:84px;z:1100` 完全一致，明显是复制未收敛）；similar/trash 补 `.ui-skeleton`；删除 ui.css 中已被 ui-dialog 取代的 `.ui-modal` 死块。每迁一页加「旧类不得再出现」护栏。
+2. **admin.css 治理**：M21 做「最终值回填」把 MP v3 层写回原选择器、`!important` 归零；M18 删元素级全局规则（裸 `button{`/`label{`/`input{`）；M22 删 5 处重复全局（`:focus-visible/.sr-only/reduced-motion/[hidden]` 只留 tokens.css）；M23 硬编码颜色全部映射令牌（含 junk 灯箱整段、`var(--text,#e7edf9)` 回退值）；M19 删死 CSS ≈45 行（`.stale/#maintenance/.hero-*` 等）；M20 内联 style 清理（`<th style="width:18%">`→ colgroup、`display:none`→`hidden`、进度条改 CSS 变量）；L17 一次性格式化。
+3. **JS 工程化（M11/M12）**：admin.js 包 IIFE + `window.TGAdmin`；junk/AI 页 260 行内联脚本外移为 `admin-junk.js/admin-ai.js`（**这是 admin.py f-string 整页 500 事故的直接病灶**——test_admin_page_routes.py:4-7 记录了 2026-11-22 那次 `{danger:true}` 被 f-string 当格式化字段）；分类行 Python/JS 双源改 `<template id="category-row-tpl">`。
+4. **转义（M34）**：admin.py 4 处未转义插值（pub_key/model_path/标签名）补 `html.escape(quote=True)`；若引入 Jinja2 由 autoescape 兜底。
+5. **传输（L14）**：`GZipMiddleware(minimum_size=1024)`（首访 CSS 81KB+JS 29KB 当前原样传输）。→ 批次 4 实施后于发布前复核**撤回**（镜像 starlette 0.46 只排除 SSE），重做条件见批次 7 第 6 项与 §16。
+6. **PWA（L18）**：Service Worker 无 fetch 事件名存实亡——删除或补离线壳（二选一）；L20 sw.js 从 base64 内嵌（webapi.py:737）改独立文件可 review。
+
+### 批次 5 · 后端正确性与数据层（2-3 天）
+
+- M-03：重任务取消时 `shield` 工作线程（当前取消只杀协程，互斥锁释放后线程仍在跑，互斥失效 CPU 叠加）；M-04：`_AUTO_SCAN_FLAG` 置位竞态（迁移时修）。
+- M-19：`processed` 表（每条 TG 消息一行）永不清理 → 加周期任务保留最新状态、删 N 天前终态行；`deleted_hashes` 维持现状。
+- M-10/M-11：band 召回实际 ≈64% 行（非注释所称「少量候选」）→ 容器内 `EXPLAIN QUERY PLAN` 验证后改两级策略（≤7 走 8-bit，8-15 走 4-bit）或独立 band 窄表；`phash.py:70` 相似扫描仍 8-bit（阈值 8-15 退化为 O(N²)，11.6K 张≈6700 万对）——与 db 已升级的 16×4-bit 对齐。
+- M-12：相似扫描全量记录驻留内存（10 万张≈100-200MB）改按 id 流式分页喂 band 桶；`get_images_full` 的 IN 占位符分块（超 32766 整条查询失败）。
+- M-20：LIKE 通配符转义 + `ESCAPE '\'`；日期筛选改生成列 + 索引（当前对列套函数全表扫描）；`message_date`/`created_at` 两种格式混用。
+- M-21：三套 schema 演进机制统一为 `schema_migrations(name)` 有序迁移清单。
+- M-24：`shutil.move` 先落 `.partial` 再 `os.replace`（当前跨设备拷贝中断会在图库留截断文件且永不自愈）；孤儿重建忽略 `*.partial`。
+- M-32：4 种时间表示统一 `common.utc_now()/to_utc_iso()`；`_today_bounds` 从 TZ 推导（当前硬编码 UTC+8）。
+- M-13/M-14/M-15/M-22/M-25/M-30/M-31 及全部 L 级：见 backend.md §2.2-2.3（各 1-5 行改法）。
+- M-18：懒缩略图并发上限（默认执行器 1 核容器 5 线程全解码，30 张首屏≈500MB 峰值逼近 1GiB OOM）→ 专用 2 线程池 + Semaphore + 超大图 draft/reduce。
+
+### 批次 6 · 安全加固（1-2 天，部分需 NAS 验证）
+
+- O-01：Dockerfile 加非 root `USER`（HOME=/tmp、telemetry 指可写路径、/data 属主）——**需先在 NAS 验证 renderD128 非 root 访问**；compose 加 `user:`。
+- O-02：`cap_drop: [ALL]`（按需 cap_add）、`pids_limit: 256`、评估 `memswap_limit` 与 `stop_grace_period: 30s`。
+- O-03：botproxy 改 fail-closed（无 token 时 503 或只绑 127.0.0.1）；弃用 query 传 key；配置读取加 TTL 缓存（当前每请求同步读盘解析 YAML 两次）；补 3 组测试。
+- M-09：CSRF 令牌改每会话随机（当前进程生命周期全局静态值，泄漏即全体有效至重启）；会话 Cookie 可选 `Secure`；内联脚本迁移后收紧 CSP（去 `unsafe-inline`）。
+- M-28：`/images` StaticFiles 加扩展名白名单（当前会以推断 Content-Type 提供图库目录任意文件，NAS 共享目录可放 HTML 形成同源 XSS）。
+- M-07（批次 1 已列）+ O-06：release.py SSH 加 `load_system_host_keys + RejectPolicy`；O-04：`.dockerignore` 补 `.botproxy_auth_token.txt` 等；删除零引用的 `.botproxy_auth_token.txt`（H-02）。
+
+### 批次 7 · 测试与 CI（2-3 天）🧪
+
+1. **T-01（当天可做）**：`test_count_consistency.py` 6 个 pytest 风格顶层函数改包 `unittest.TestCase`（当前 `unittest discover` 收集数为 0——README/发布门禁指定的命令从未执行它们）。
+2. **路由级测试**：走完整 ASGI 栈（未登录 303/401、缺 CSRF 拒绝、Basic 与 Cookie 双路径——当前 admin_web 测试直调 endpoint 绕过全部中间件）；botproxy 3 组（见 O-03）；webapi 27 条未测路由中的公开面（/api/categories、/api/random、/api/wallpaper、/api/tags）。**注意（§16）**：不要用 `httpx.ASGITransport`——镜像只 pin `fastapi==0.115.12`，httpx 在未安装的 `standard` extra 里，`tests/` 引用它会让候选镜像门禁直接 `ModuleNotFoundError`；口径改用 `test_gallery_http.py` 的「uvicorn 线程 + urllib」，或先把 httpx 写进 requirements。
+3. **T-04**：AST 抽取+exec 的 3 个 main 函数迁到可导入模块（与批次 9 拆分解耦，先迁纯函数）。
+4. **CI（T-09）**：最小流水线 = `unittest discover`（断言收集数 ≥280，防再出现收集为 0）+ `ruff check` + `pip-audit -r requirements.txt` + `node tests/gallery_race.cjs`（真竞态测试已写好却不在任何自动化里）+ UI 护栏测试（批次 2 建立对比度/字号/断点/z-index/主题/品牌 6 项，批次 3 增文案一致性/灯箱与登录语义/当前页语义/焦点陷阱/innerHTML 拼接/fetch 接入 6 项，共 12 模块）。
+5. **测试质量**：T-06/T-07 全局路由表与缓存状态改 patch；29 个钉文本用例在文档标注「结构护栏」属性（T-05）。
+6. **L14 传输压缩重做（批次 4 撤回，见 §16）**：两条可选路径——(a) 升 `fastapi`/`starlette` pin 到排除表含 image/video/audio/font 的版本；(b) 自写 content-type 白名单中间件（`text/*`、`application/javascript`、`application/json`、`image/svg+xml`），不依赖 Starlette 内部表。无论哪条，都必须**在候选镜像内**测 `image/jpeg` 响应无 `content-encoding`，而不是拿本机 site-packages 当依据。
+
+### 批次 8 · 文档与仓库卫生（0.5-1 天）
+
+- **文档漂移 9 项**：D-01 快照 TTL 10s→60s；D-02 镜像策略改「自动保留 3 release + 2 prev」；D-03 删 `review-backups/` 幽灵目录；D-04 测试数 213→以命令输出为准 + 核对日期；D-05 模块行数更新；D-06 `admin.host` 仍被读取的说明；D-07 config.example.yaml 补 `ai_classify/public_api/gallery_tags/botproxy auth/stall_alert` 等整段；D-08 build_info.json 发布产物说明；D-09 PROJECT_ANALYSIS §2 标注历史。
+- **仓库卫生**：H-01 `.gitignore` 补 `.audit_client.py/.sync_temp_dir/.zcode/.zwork/tools/_*.py/.pytest_cache/.venv/data/thumbs/...`（当前 5 个未跟踪项一次 `git add -A` 即入库）；H-03 以 .gitignore 为基线对齐 .dockerignore；O-07/O-08/O-09 发布脚本三处（端口硬编码、失败镜像标签、cp -a 改 rsync --delete）。
+- README「验证与维护」补 `node tests/gallery_race.cjs`。
+
+### 批次 9 · 架构演进（长期，单独排期）
+
+按 backend.md §3 的完整蓝图执行（含每组的函数清单、行号区间、依赖注入方式与风险等级）：
+
+- **main.py（3,582 行 → 组合根 ≈150 行）**：15 组拆分，顺序：先修已知缺陷（原位）→ G13 图库维护原语 → G10 相似维护 → G12 标签/缩略图 → G7 状态快照（纯函数零风险）→ G1/G2/G14/G3 配置与调度框架 → G9/G11 junk/AI 编排 → G4 采集管线（先原位拆 `_persist_file`）→ G6 历史补采 → G5 频道热更（最后动 `CFG` 全局）→ G15 周期任务。
+- **admin.py（2,521 行）**：C ConfigStore（先验证 H-04）→ A 表单解析 → D AI 配置 → E 运行时桥接收口 → B 页面渲染按页拆 `admin_views/` 包。
+- **护栏**：main.py 被 tests 以 `app.main.XXX` 打补丁，每迁移一组跑 `grep -rn "main\." tests/` 核对再导出路径；每步全量测试。
+- **模板引擎决策（§6-4）**：若采纳 Jinja2，admin.py 14 个 render_* 迁移 + autoescape 根治转义问题，`{% include "shell.html" %}` 根治导航/壳层重复。
+- **可观测性（L-22）**：结构化日志 + `/metrics`（队列长度、重任务锁等待、WAL 大小）；L-21 类型标注（main.py 100 函数 0 标注，mypy `--check-untyped-defs` 可直接发现 H-03 类缺陷）。
+
+---
+
+## 4. UI / 布局完善专项详表（用户点名重点）
+
+前端 62 条有效发现按七个维度归组（每条的一行摘要；完整证据与改法见 frontend.md）：
+
+| 维度 | 条目（编号·位置·一句话改法） |
+| --- | --- |
+| **视觉基础** | H2 tokens.css:192 删白字覆盖；H3 浅色语义色换深档+`--accent-text`；H6 `--text-weak` 两主题调整+9/10px 升 11/12；M8 字号令牌+映射表；M9 断点 10 套→3 档；M24 z-index 层级表（`.tag-modal`80<`sel-bar`90 倒挂）；M6 safe-area+viewport-fit；L20 三套内容宽度→令牌 |
+| **布局缺陷** | H4 admin.css:56 工具条 top:8px/z:5 被 60+50 的 100px 吸顶壳层整条遮挡→走壳层高度变量或迁底部操作坞；H5 skip-link 两处 z 不及顶栏→`--z-skip`；M3 similar/trash 反馈条同病灶；M4 推理卡 strong nowrap 截断；M7 选择模式 toast 盖操作钮/返回顶部；M32 scroll-margin 72px 按旧壳层估算（实际壳层 100px）；L13 版本徽章 25 字符挤压移动顶栏；L4 手机无法清空搜索 |
+| **组件一致性** | M1 ui.css 27 类零使用 vs 各页 `.card/.field/.sim-card` 手写→分页迁移；M18 admin.css 裸 `button{}/label{}/input{}` 元素级规则互相覆盖→作用域化；M21 `!important` 27 处+「MP v3 最终层」未回填旧层；M22 `:focus-visible/.sr-only/reduced-motion/[hidden]` 6 处重复定义；M23 硬编码颜色 27 处（junk 灯箱整段、`var(--text,#e7edf9)` 深色回退）；M19 死 CSS 45 行+8 处 `.section-head` 用未定义；M20 内联 style 28 行 |
+| **交互与反馈** | M14 tgFetch（similar 500 直显 JSON 解析错误、junk 轮询静默空转）；M15 轮询后台不暂停/QR 轮询泄漏；M13 innerHTML 4 处（1 处未转义）；M35 骨架缺口；M36 表单字段级错误；M17 回收站全量渲染；M16 瀑布流 3 次全量重排；M29/M30 文案矛盾（「不可恢复」vs 回收站 7 天；「Chinese-CLIP·CPU」vs 核显 GPU） |
+| **无障碍** | H7 全部弹层无焦点陷阱/背景不 inert（文档 §9.1 与实现冲突，需修正记载或补实现）；M25 登录页无 tablist/aria-live；M26 灯箱 alt 恒空；M28 双「当前页」；L5 相似页键盘无可见高亮；L12 登录页无 main 地标 |
+| **信息架构** | M27 四页主导航顺序两版；M28 控制台 11 个页签不分组、与顶栏重复；M30 AI 页与概览设备信息不同源 |
+| **前端工程化** | M2 版本号三轨+无 Cache-Control→内容 hash；M10 主题切换 7 份实现/2 套 id→ui-theme.js；M11 inline onclick+全局污染；M12 分类行 Python/JS 双源→template；M33 f-string 拼 260 行内联 JS（已出过整页 500）→外移+可选 Jinja2；M34 4 处未转义插值；L14 无 GZip；L18 PWA 名存实亡；L19 弹窗 aria-label 固定 |
+
+## 5. 待验证项（需容器/浏览器环境，无法本地确认）
+
+| 项 | 验证方法 | 影响 |
+| --- | --- | --- |
+| H-04 config.yaml 单文件 bind mount 的 EBUSY | `docker exec tgcollector grep -c ' /app/config.yaml ' /proc/mounts` + 查 uvicorn 日志 `[Errno 16]` | 决定「保存并应用」的修复路线（compose vs 代码回退） |
+| M-10 band 召回率 ≈64% | 真实库 `EXPLAIN QUERY PLAN` + 1000 张探针统计候选行数 | 若属实优先级升高（每张新图 64% 行做 Python 汉明距离） |
+| M-18 懒缩略图内存峰值 | 容器内 30 路并发 curl /thumbs，观察 memory.peak | OOM 边界确认 |
+| 前端 H4/M3/M5/M7 几何推导 | 1280×800 与 390×844 两档浏览器实测截图 | 层叠推导置信高但未实测 |
+| L-29 index.json 消费者 | `grep -rn "index.json" app/ scripts/ docs/` | 若无消费者可删每 30 分钟的全库 GROUP BY 任务 |
+| O-01 非 root 的 GPU 访问 | NAS 上临时 `docker run --user 1000 ... model_check` | 决定批次 6 是否可执行 |
+| 依赖 CVE 状态 | `pip-audit -r requirements.txt`（本地无漏洞库，审查时未联网核对，见 ops.md §6） | 有已知高危则批次 6 优先级上调 |
+| release.sh 真实 Docker 行为 | NAS 上按 OPERATIONS 流程做一次发布演练（本地测试用假 docker 且 Windows 跳过，见 ops.md §6） | 发布链路最终验证 |
+
+## 6. 需机主拍板的 6 个决策
+
+1. **H-04 验证结果二选一**：compose 改目录挂载（保留原子写）vs 代码回退同 inode 写（改动小、非原子）。推荐前者。
+2. **`sequential_updates=false`**（M-01）：并发提升（多频道大图不再队头阻塞）但消息处理顺序不再严格有序——去重/限速已有信号量保护，推荐改，属行为变更需知情。
+3. **ui.css 27 个零使用组件**：分页迁移（推荐，治本）vs 直接删除（承认 ui.css 只做外壳，省 3-5 天）。若选迁移，批次 3/4 合并执行更高效。
+4. **Jinja2 迁移**（M33 ②）：根治 f-string 转义/壳层重复/空行，但 14 个渲染函数全重写（≈3-4 天）+ 测试从字符串断言改为渲染断言。可先做 ①（内联脚本外移）观察一个迭代再决策。
+5. **Docker 非 root 化**（O-01）：安全性收益明确，但需 NAS 上验证 GPU 设备权限与 /data 属主，有部署回滚成本。
+6. **浅色主题色值**：H2/H3/H6 的推荐值已按 ≥4.5:1 复算（见 frontend.md 附录 A），若机主对品牌色有偏好可在达标范围内另行指定。
+
+## 7. 验证纪律（每批次通用）
+
+1. 每批结束跑 `python -m unittest discover -s tests -q`（基线 280/3skip，逐批只增不减）+ `python -m compileall app -q`；UI 批次额外跑 4 个护栏测试与 `node tests/gallery_race.cjs`。
+2. UI 改动按 1280 / 768 / 390 三档视口浏览器实测（层叠推导的条目以实测为准）；每批留存截图对照。
+3. **测试钉死契约（重构红线）**：frontend.md §2 列出全部被断言钉死的 DOM/CSS/JS 文本——图库 6 个 `window.*` 导出与 inline onclick、`padding-bottom:216px` 精确字串、`<script src="/ui-dialog.js">` 无版本、统计页恰 2 个 `aria-current`、admin.js 轮询三段文本等。改动涉及这些内容时**必须同批同步改测试**，不得先改代码后补测试。
+4. 区分既有失败：动手前记录基线（当前 280 全绿无既有失败，是干净基线）；每批引入的新失败当批清零。
+5. 破坏性/部署面改动（compose、Dockerfile、发布脚本、数据清理任务）单独提交并先在 NAS 验证容器演练。
+
+## 8. 附：批次与发现编号对照速查
+
+- 批次 0 ← 后端 H-01/H-02/H-03/H-05/H-08
+- 批次 1 ← 后端 H-04/H-06/H-07、M-01/M-02/M-05/M-06/M-07/M-08/M-16/M-17/M-29、L-04/L-23
+- 批次 2 ← 前端 H2/H3/H6、M2/M6/M8/M9/M10/M24/M31、L20
+- 批次 3 ← 前端 H4/H5/H7、M3/M4/M5/M7/M13/M14/M15/M16/M17/M25/M26/M27/M28/M29/M30/M32/M36、L1-L13
+- 批次 4 ← 前端 M1/M11/M12/M18/M19/M20/M21/M22/M23/M33/M34、L14/L17/L18/L19
+- 批次 5 ← 后端 M-03/M-04/M-09/M-10/M-11/M-12/M-13/M-14/M-15/M-18/M-19/M-20/M-21/M-22/M-24/M-25/M-26/M-30/M-31/M-32、L-01/L-02/L-03/L-05…L-28
+- 批次 6 ← 运维 O-01/O-02/O-03/O-04/O-06、后端 M-09（CSRF 部分）/M-28、卫生 H-02/H-03
+- 批次 7 ← 运维 T-01/T-02/T-03/T-04/T-05/T-06/T-09
+- 批次 8 ← 运维 D-01…D-09、H-01、O-07/O-08/O-09
+- 批次 9 ← backend.md §3 拆分蓝图、L-21/L-22、frontend M33 ②
+
+---
+
+## 11. 2026-11-24 第一轮实施记录（批次 0 + 令牌基座）
+
+**执行方式**：原计划三路子代理并行（后端 / 前端页面 / admin 样式），三路均因托管模型配额耗尽（`managed_model_quota_exhausted`）在开工前失败、零残留（git 工作区仅含主审改动）；改由主审亲自实施，后续批次待配额恢复后再派发或继续手工推进。
+
+**已实施**：
+
+1. **批次 0 全部 5 项止血** + 回归测试（`tests/test_hotfix_regressions.py` 7 项）：
+   - H-01 `_rate_limit` 加 `global _RATE_BUCKETS`（`/api/random`、`/api/wallpaper`、`/api/image` 三条路由从每请求 500 恢复）；
+   - H-02 `api_categories` 补 `hidden = _hidden_gallery_tags()`（`/api/categories` 恢复）；
+   - H-03 `admin_status_snapshot` 的 `age_hours` 移到连接分支外初始化（源级护栏测试）；
+   - H-05 `_require_auth` 仅对「提供了 Basic 凭证但不匹配」计数，无凭证访问/轮询不再把 IP 锁死；登录提交密码错误仍计数；
+   - H-08 `_health` 加 60 秒龄检查，`_run_async` 增加可选 `timeout`（健康探测 10s），`/healthz` 不再返回冻结快照。
+2. **令牌基座（批次 2 前置）**：tokens.css 新增 `--fs-11/18/28`、七级 `--z-*`、`--shell-topbar-h/--shell-subtabs-h`、`--w-wide/content/portal`、`--safe-b/--safe-r`、`--accent-text`；浅色语义色加深（H3）、两主题 `--text-weak` 达标（H6）、删除浅色主按钮白字覆写（H2）；ui.css 层级/宽度令牌化、`.ui-btn.small` 触屏 40px、全站唯一 `.skip-link`、reduced-transparency；新增 `app/static/ui-http.js`（tgFetch/tgPolling）与 `/ui-http.js` 服务路由（页面接入待批次 3）。
+3. **T-01**：`test_count_consistency.py` 6 个 pytest 风格用例包进 `unittest.TestCase` 并补临时库清理——此前从未被门禁命令执行。
+4. **新护栏**：`tests/test_ui_contrast_tokens.py`（两主题 8 类文字色 + 主按钮×渐变 3 停靠点 WCAG 复算 ≥4.5）。
+5. **批次 8 文档与卫生**：`.gitignore` 补齐（`.audit_client.py`/`.zwork`/`.zcode`/`.sync_temp_dir`/`data/thumbs/` 等 18 类）；ARCHITECTURE（D-01 TTL 60s、D-02 镜像 3+2、D-03 幽灵目录、D-05 行数、D-04 核对日期）、OPERATIONS（D-02、D-06、核对日期）、README（D-04 核对日期与测试数、补 `node tests/gallery_race.cjs`）。
+
+**验证**：`python -m compileall app -q` 通过；全量 `python -m unittest discover -s tests -q` → **296 项通过（3 项 Windows 环境性跳过）**（基线 280：+6 口径用例、+7 止血回归、+3 对比度护栏）；`node --check app/static/ui-http.js` 通过；`node tests/gallery_race.cjs` 通过。各回归测试针对的缺陷形态均已在修复前经 AST / 最小复现证实（见 §0 核验表）。
+
+**未实施（后续批次）**：批次 1 其余项（H-04 需 NAS 验证、H-06/H-07 解堵、M-01/M-02/M-07、webapi 同步查询 to_thread 批）；批次 2 其余项（静态版本 hash、ui-theme.js 统一、theme-color/manifest）；批次 3 页面级 UI 修复与批次 4 组件收敛；批次 5-7 后端数据层/安全/CI。`ui-http.js` 已就绪但页面尚未接入。
+
+---
+
+## 12. 2026-11-25 第二轮实施记录（批次 2 收尾 · UI 视觉基础整备）
+
+**开工时基线是红的**：`test_dialog_script_loaded_on_pages_with_call_sites` 断言 `<script src="/ui-dialog.js"></script>` 无版本，而 M2 的 `static_rev` 已在 `render_shell` 里注入 `?v=<hash>`——即 §11「未实施」里的静态版本项已落地但未同步钉死契约。按 §7.3 红线同批修复：断言改为容忍可选版本参数（`/ui-dialog\.js(\?v=[^"]+)?`），并补 `test_dialog_script_version_follows_content_hash` 正向锁住「渲染产物必须带当前 hash 版本」。
+
+**已实施（批次 2 余项 + 提前的高收益几何项）**：
+
+1. **M9 断点收敛**：11 档（560/600/640/660/719/720/760/800/860/900/1100）→ 规范三档 640 / 760 / 1100；`@media` 里禁用 `min-width` 分层；`scroll-margin-top:72px` 改 `calc(var(--shell-h) + 12px)`。护栏 `tests/test_ui_breakpoints.py`。
+2. **M24 层级令牌化**：全站裸 `z-index` 数字 → `--z-*`（tokens.css 补 `--z-popover/toolbar/subtabs/sticky/drag/dock/backtop/modal/modal-raised/toast/dialog/skip` 全表）；修正 `.tag-modal`(80) 被选择栏 `.sel-bar`(90) 压住的倒挂；`.skip-link` 升 `--z-skip`。护栏 `tests/test_ui_zindex.py`（含「令牌表本身 tag-modal > sel-bar」的推导断言）。
+3. **M8 字号令牌化**：`font-size` 与 `font` 简写里的 px/rem 字面量全部改 `--fs-*`；9/10/12.5/13.5/15/17/23/27px 与 .66/.68rem 等低于可读下限或重复档位并入 11/12/14/18/24/28；`clamp()` 停靠点同样令牌化；三个「页标题」统一 `--fs-24`。护栏 `tests/test_ui_font_tokens.py`。
+4. **M6 安全区**：`--safe-b/--safe-r` 在 7 处消费（图库选择栏/灯箱底栏/Toast/返回顶部、相似页与回收站提示条、灯箱关闭与下一张按钮），6 个页面 viewport meta 补 `viewport-fit=cover`（否则 `env()` 恒为 0）。
+5. **提前落地的批次 3 条目**：H4 顶栏/工具条吸顶改用 `--shell-h` 计算基准、M32 移动端 `.toolbar` 转 static、M3 `#message` 提示条让位、H5 灯箱底栏 `calc(156px + var(--safe-b))`、L4 搜索按钮图标态、M7 选择模式下 `.back-top` 隐藏 + Toast 上移（保持 `padding-bottom:216px` 钉死字串不动）。
+6. **M10 主题切换统一**：新增 `app/static/ui-theme.js` 作为唯一来源——解析存档或系统偏好、`<head>` 内同步执行（首帧不闪色）、DOM 就绪后接管按钮并补图标/`aria-pressed`、`prefers-color-scheme` 变化时跟随（仅当用户未显式选择）。兼容两套按钮 id（`#theme-toggle`/`#themeToggle`）与四种内部结构（`.theme-icon`、`span[aria-hidden]`、纯文本、带 `.theme-label`）。删除 7 份页面实现与 `admin.py::_theme_bootstrap_script()`；`admin-theme.js` 的 AI 子页签逻辑独立为 `admin-tabs.js`，主题部分随文件删除。护栏 `tests/test_ui_theme_single.py`（`tg-theme` 只出现在 ui-theme.js、脚本先于样式表、页面不得自行 `dataset.theme=`/`matchMedia`/绑按钮、路由与版本化在位）+ `test_admin_page_routes.py` 新增全管理页 head 接线契约。
+7. **M31 品牌一致性**：manifest `theme_color/background_color` 由改版前的 `#0b0d12` 改 `#0e1024`；PWA 图标由「黑底 + 金框 + 金字」改为 `--grad` 靛→紫→青渐变底 + `--btn-primary-text` 文字；7 个页面统一声明深浅双值 `theme-color` meta 与 `<link rel="icon" href="/icon.svg">`。护栏 `tests/test_ui_brand.py`（色值直接回读 tokens.css 的 `--bg-base`/`--grad`/`--btn-primary-text`，禁止回流旧配色）。
+   - 偏离 frontend.md 建议一处：主题切换时不用 JS 改写 `meta[theme-color]`，改用 `media="(prefers-color-scheme: …)"` 双值声明由浏览器原生跟随——少一处状态同步，且未支持 `media` 属性的浏览器取首个（深色）也符合默认主题。
+8. **静态版本名单单一来源**：`static_rev._ASSETS` 增 `ui-theme.js`/`admin-tabs.js`，`_ASSET_RE` 改为由 `_ASSETS` 生成，杜绝「加了路由却忘了版本化」。
+
+**验证**：`python -m compileall app -q` 通过；全量 `python -m unittest discover -s tests -q` → **320 项通过（3 项 Windows 环境性跳过）**，较 §11 的 296 净增 24（+12 断点/层级/字号护栏、+6 主题护栏、+4 品牌护栏、+1 版本契约、+1 管理页 head 接线）；`node --check` 通过（ui-theme.js / admin-tabs.js）；`node tests/gallery_race.cjs` 通过。浏览器实测（本地 `TG_DATA_DIR=data uvicorn app.webapi:web_app`）：图库/门户/登录三页的主题按钮四种结构均验证「加载即正确图标 + `aria-pressed` + 点击翻转 + `localStorage` 落盘 + 再点回原值」，亮/暗两版截图无破版；窄视口（556×569，命中 ≤640 档）选择模式下 `.shell` padding-bottom 216px、Toast 底距 216px、`.back-top` display:none、`.sel-bar` 距底 18px，与 M7 契约一致。
+
+**未实施（后续批次）**：批次 3 其余页面级修复（M26 灯箱 `alt` 缺失、M13/M14/M15/M16/M17 等）、批次 4 组件收敛（M1/M11/M12/M18-M23/M33/M34）；批次 5-7 后端数据层/安全/CI；`ui-http.js` 页面接入仍未开始。浏览器实测本轮只覆盖 ≥640 与 ≤640 两档窗口，1280/768/390 三档全量对照留待批次 3 一并补做。一次性迁移脚本（`tools/_batch2_mech.py`、`tools/_batch2_sem.py`）已删除。
+
+---
+
+## 13. 2026-11-25 第三轮实施记录（批次 3 · 无障碍、反馈一致性与 fetch 治理）
+
+**已实施**：
+
+1. **文案与推理设备口径（M29/M30/M4/L13）**：图库检测删除确认改「移入回收站（N）…7 天内可恢复」，与 `trash.html` 保留期口径一致；「秘钥」→「密钥」全站清零；AI 分类页硬编码「Chinese-CLIP · CPU」改走 `admin.py` 的 `inference_backend` 唯一映射（与概览卡同源）；概览推理卡 `strong` 补换行，不再截成「核显 GPU（O…」。护栏 `tests/test_ui_copy_consistency.py`（含「同一设备名不得在两页各写一份」的映射单点断言）。
+2. **灯箱 `alt` 与登录页 tab 语义（M26/M25）**：`openLightbox` 动态写 `alt`（文件名/序号/尺寸）与 `aria-label`，关闭时清空；TG 登录页改 `role=tablist/tab/tabpanel` + `aria-selected` + roving `tabindex` + `tabKeys` 方向键（←/→/Home/End 同时移动焦点，不只是切选中态），三个消息容器 `role=status`+`aria-live=polite`，错误时升级为 `role=alert`+`assertive`，手机号输入 `type=tel` + `autofocus`。护栏 `tests/test_ui_lightbox_and_login.py`。
+3. **页签当前页语义 + 焦点陷阱（M28/H7）**：`aria-current="page"` 只留顶栏，控制台次级页签改 `.nav-link.is-context` 弱高亮（相似审核/回收站两页此前出现「双当前页」）；`ui-dialog.js` 新增通用 `window.uiTrapFocus(container, {restore})`——Tab/Shift+Tab 首尾环绕、焦点在容器外时拉回、背景 `<main>` 置 `inert`、release 幂等且不提前解除嵌套 inert、归还原焦点。接入 5 处：统一对话框、频道选择器、图库灯箱、标签弹窗（3 个开点）、junk 灯箱（并补打开移焦/关闭归焦）。护栏 `tests/test_ui_nav_current.py`、`tests/test_ui_focus_trap.py`（含「弹层必须挂在 `<main>` 之外」——`inert` 连累子树，写在 main 内会被自己屏蔽；图库 `#toastBox` 因此移出 `</main>`）。
+4. **innerHTML 拼接点消除（M13）**：`admin.js` 状态点改 `setStatusDot()`（`replaceChildren(document.createElement('i'), text)`，浏览器实测 DOM 与原字符串版逐字节一致）、选择器空态改 `pickerEmpty()`、图库网格空态改 `gridEmpty()`、进度条改节点+`style.width`；确需拼 SVG 的两处（`admin.py` 柱状/折线图）值已全部经 `esc()`/数字，改以行内标记 `innerhtml:trusted-svg` 显式豁免。护栏 `tests/test_ui_innerhtml_guard.py`：扫描页面 JS 源，右侧含变量拼接的 `innerHTML` 一律失败，且豁免恰好 2 处、均在 `admin.py`、均确为 `.innerHTML`。
+5. **fetch/轮询治理（M14/M15 + L11）**：`ui-http.js` 接入门户、TG 登录、图库检测、相似审核（`similar.js`）、回收站五页，四个命名缺陷点全部收口——`similar.js` 的 500 不再把 `Unexpected token '<'` 甩给用户（`httpMessage` 透传服务端 `detail`）；junk 轮询 `catch(function(){})` 静默空转换为 `pollFailed` 连续 3 次失败写 `#junk-scan-error`；QR 轮询改 `tgPolling`（隐藏即停、401 即停）+ 150 次上限 + `startQrPolling` 先 `stopQrPolling`，且 `switchTab('phone')` 会 `cancelQR()` 停轮询并通知服务端；门户三个状态请求补 6/6/8s 超时、会话行 `style="display:none"` 改 `hidden`。`admin.js` 的状态轮询与 `gallery_html.py` 的 `api()` **刻意不迁移**（前者被 `test_admin.py` 三段字串钉死且自带 AbortController/指数退避，后者需把 `key=` 拼进查询串并透传 `detail`），理由写进护栏文件头，防「顺手统一」。护栏 `tests/test_ui_http_wiring.py`（19 项）。
+
+**本轮抓到的真实回归（已修）**：`render_shell` 的脚本顺序是 `body → ui-dialog/ui-http/admin.js → admin-tabs.js → extra_scripts`，而图库检测的三段页内 IIFE 原先写在 `body` 末尾——M14 迁移后它们在 `tgFetch`/`tgPolling` 定义之前求值，`(()=>{…tgPolling(refresh,15000)})()` 直接 ReferenceError，状态条与扫描轮询双双失效。修复：`detection_script`/`junk_lightbox_script`/新拆出的 `junk_page_script` 一并改走 `extra_scripts=`（与统计页 `chart_script` 同法），`test_script_preloads_before_first_use` 把「共享库必须先于首次调用加载」钉成契约；`stats` 页仍保留 1 处裸 `fetch('/api/stats/analytics')`（自带 `r.ok` 与 catch，M14 未点名，批次 4 内联脚本外移时一并接入）。
+
+**验证**：`python -m compileall app -q` 通过；全量 `python -m unittest discover -s tests -q` → **380 项通过（3 项 Windows 环境性跳过）**，较 §12 的 320 净增 60；5 个 UI 护栏模块单跑 54 项通过；`node --check` 覆盖 6 个外部 JS + 8 段页内脚本（含 `similar.html`/`trash.html`/junk 三段）全部通过；`node tests/gallery_race.cjs` 通过。浏览器实测（本地静态预览服务 + `uvicorn app.webapi:web_app`）：登录页 tablist 角色/`aria-selected`/roving tabindex/方向键移焦/`Enter` 不再触发面板按钮/错误态升 `alert`；`uiTrapFocus` 的 `inert` 装上与解除、Tab 首尾环绕、release 幂等、灯箱 6 个可聚焦元素识别；`pickerEmpty` 把恶意 payload 渲染成纯文本（`childElements:0`）；图库空态与网格提示正常；图库检测页 `typeof tgFetch/tgPolling/uiConfirm/uiTrapFocus === 'function'`、状态条走 tgFetch 错误分支显示「状态刷新失败，稍后自动重试」、控制台仅 3 条预期 404 无 JS 异常；回收站页在 556px 窗口无横向溢出。
+**测量口径限制（诚实记录）**：browser-use 无改视口能力，实际窗口 556×569 只命中 ≤640 档，1280/768/390 三档全量对照仍未做完；管理页路由在本地 `webapi` 上不可达，故管理页走「渲染产物 + 静态预览」两级验证，真机 NAS 验证待批次 7。
+
+**未实施（批次 3 余项）**：M16 瀑布流每帧一次、M17 回收站分页、M27 主导航 `render_nav(active)` 单一来源、M35 首屏骨架、M36 `aria-invalid` 字段级错误、L1/L2/L5/L6/L7/L9/L10/L12。→ **以上余项已在 §14 全部清账，批次 3 结束。** 之后接批次 4（M11/M12 内联脚本外移与 admin.css 治理）、批次 5-7。
+
+---
+
+## 14. 2026-11-25 第四轮实施记录（批次 3 补余项 · 布局性能、分页与字段级错误）
+
+**已实施**：
+
+1. **主导航单一来源（M27）**：新增 `app/ui_nav.py`——`NAV_ITEMS` 一处定义顺序（工具箱 · 图库 · 相似审核 · 控制台），`render_nav(active)` 按最长前缀判「当前页」（`/admin/similar` 归相似审核而非控制台），静态页留 `<!--UI_NAV-->` 占位由 `inject_static_nav` 在请求期与 `static_rev` 同机替换，避免第六份手写副本。此前门户/图库与壳层/静态页是两种顺序，移动端折行后落点不同。
+2. **首屏骨架（M35）**：相似审核两栏、回收站网格、TG 登录 QR 三处补 `.ui-skeleton` 占位（组件此前零使用），并在 `load()` 的 `finally` 统一 `dropSkeletons()` + 摘 `aria-busy`——失败路径也必须收场，否则骨架一直「像在读」。护栏 `tests/test_ui_skeleton.py`。
+3. **相似页交互（L5/L6）**：当前组高亮改走 `is-current`（悬停/聚焦/点击三入口同一判定），`load()` 与 `submit()` 共用 `busy` 互斥——重入时 `replaceChildren()` 会掐掉上一批未完成的卡片事件与高亮。
+4. **删除日志截断一致（L7）**：`/admin/junk/list` 返回 `junk_log_view`/`log_limit`/`log_total`，页面按「已截断」与「共 N 条」如实标注，不再让截断后的列表看起来像全量。护栏 `tests/test_junk_log_limit.py`。
+5. **字段级错误语义（M36）**：`admin.py` 新增 `parse_field_error`/`field_error_attrs`/`render_field_error`——服务端把「第 N 行名称/目录名/来源」这类整体错误串回落到具体输入框（`aria-invalid` + `aria-describedby` + `<small class="ui-help ui-field-error" role="alert">`），API 密钥页另加页内脚本镜像原生校验（`invalid` 写消息、`input` 清空）；控制台登录页由服务端写 `show` 与凭证字段属性。护栏 `tests/test_ui_field_errors.py`。
+6. **低风险 CSS/markup 五条（L1/L2/L9/L10/L12）**：密钥 `pattern` 的短横线转义、门户状态字 `font-style:normal`、16px 防缩放从 ≤640 放宽到 ≤760（`admin.css` 断点收敛，640 档不再重复定义）、`trash.html` 共享库脚本移出 `<head>` 且仍先于首次调用、登录页 `<div class="login-card">` 改 `<main>` 地标 + 主题按钮 40px。护栏 `tests/test_ui_markup_details.py`。
+7. **瀑布流每帧一次重排（M16）**：`gallery_html.py` 的 `queueMasonryLayout(urgent)` 合并调度——每帧至多一次 `layoutMasonry()`、每趟只读一次容器指标（`getComputedStyle` 的列数与 `columnGap`）、只给 span 变化的卡片写 `gridRowEnd`；列间距改由 CSS 提供（桌面 `--space-3`／移动端 `--space-2`），JS 不再写死 12px。此前每张图 onload 触发「同步排一遍 + rAF + 200ms」，一页 60 张就是 180 次全量遍历。护栏 `tests/test_gallery_masonry.py` + `tests/gallery_masonry.cjs`（`vm` 里跑真实 JS 切片，数指标读取/写入次数）。
+8. **回收站分页与增量渲染（M17）**：`similar_review.py` 加 `TRASH_PAGE_SIZE = 60`、`list_items(..., limit, offset)`（参数化 `LIMIT/OFFSET`，`limit=None` 保留全量语义供 purge 护栏）、新增 `trash_totals()`；`/admin/trash/list` 回 `total`/`total_bytes`（全表口径，翻页不变）+ `limit`/`offset`/`has_more`/`retain_days`，`limit` 上限 200 挡住 `?limit=999999`、负数 offset 归零（SQLite 负 LIMIT 等价「不限」，不能透传）；`trash.html` 改累积式续页（IntersectionObserver 哨兵 + `加载更多` 退路 + `content-visibility:auto` 兜底），刷新时按 `offset=0&limit=已加载数` 保住窗口，滚到第 5 页删一张不再掉回第 1 页。护栏 `tests/test_trash_paging.py`。
+
+**本轮顺带抓到的两个真实缺陷（均已修，非计划条目）**：
+
+- **API 密钥的 `pattern` 在 Chrome 里根本无效**：字符类写成 `[A-Za-z0-9_-]{4,64}`，而浏览器按 `v` 标志编译 `pattern`，未转义的 `-` 直接判语法错误 → Chrome 放弃该字段的格式校验，密钥哪怕填 `ab!` 也能提交（实测表现：探测脚本因页面真的提交而报「Inspected target navigated or closed」）。改为 `[A-Za-z0-9_\\-]{4,64}`（渲染后恰好一个反斜杠），`tests/test_ui_markup_details.py` 把「两种错写法都不许出现 + 渲染结果只允许一个反斜杠」钉死。
+- **登录错误横幅永远不显示**：`admin_web.py` 的页内脚本比对 `__ERROR__` 哨兵来决定加 `show`，但哨兵本身已被替换成真实消息，条件恒假 → 告警条一直是 `display:none`，凭证输错后页面「静默失败」。改由服务端 `_login_page(message)` 直接写 `show` 与字段属性，脚本删除。
+
+**验证**：`python -m compileall app -q` 通过；全量 `python -m unittest discover -s tests -q` → `Ran 463 tests` / `OK (skipped=3)`，即 **460 项通过（共收集 463，3 项 Windows 环境性跳过）**，较 §13 的 380 净增 80；本轮 6 个新护栏文件单跑实测 10/17/9/17/11/12 项全绿；`node --check` 覆盖 6 个外部 JS 全部通过；`node tests/gallery_race.cjs` → `PASS: stale category and pagination responses are discarded`；`node tests/gallery_masonry.cjs` → `gallery masonry: ok (9 metric reads, 40 span writes, 2 fallback timers)`。浏览器实测：M36 三处（分类页红边+红字+`aria-invalid`/`aria-describedby` 落地，注意 `transition: border-color .15s` 需等 ~250ms 再取计算样式；密钥页填 `ab!` 被拦、`a_b-c9` 通过；登录失败横幅确实可见）；M16 在 3 列与 2 列下按实际 `getBoundingClientRect().left` 分组复核，**0 处重叠**、span 余量 8–10px、改 `columnGap` 后 span 跟随；M17 用 145 条合成行的桩服务实测——首屏 60 张、统计条按全表显示「当前 145 张 · 占用约 72.50 MB」、meta「已显示 60 / 145 张，向下滚动继续加载」→ 滚动续到 120 → 按钮补到 145 并显示「已加载全部 145 张」且按钮隐藏、计算样式确认 `content-visibility:auto` + `contain-intrinsic-size: auto 300px`、请求序列恰为 `offset=0/60/120&limit=60` 与彻底删除后的 `offset=0&limit=145`（保住已加载窗口）、控制台零报错。
+**测量口径限制（诚实记录）**：browser-use 仍不能改视口，本轮回收站实测窗口为单列档（列数按实际 `left` 分组统计，非按索引奇偶推断——上一轮据此误报过 10 处重叠，已纠正）；管理页在本地 `webapi` 不可达，分页走「桩 JSON + 渲染产物」两级验证，真实 NAS 三档对照仍留给批次 7。
+
+**批次 3 状态**：条目全部清账（H4/H5/H7、M3/M4/M5/M7/M13/M14/M15/M16/M17/M25/M26/M27/M28/M29/M30/M32/M36、L1-L13）。下一步接批次 4（M11/M12 内联脚本外移与 `admin.css` 治理、M18/M19/M20-M23 组件收敛），之后批次 5-7。
+
+---
+
+## 15. 2026-11-26 第五轮实施记录（批次 4 · UI 组件与模板收敛）
+
+**已实施**：
+
+1. **`admin.css` 治理（M21/M18/M22/M19/M23）**：
+   - **M21 `!important` 归零**——「最终值回填」：把「MP v3 最终层」(原 `:443+`) 的声明写回原选择器、删掉被它压住的历史声明。`git show HEAD` 口径下 16 处 → **声明级 0 处**（余 7 处只在注释里解释为什么不再需要，护栏 `code()` 会先剥注释）。三处不是简单删除而是换了表达：禁用态不抬起改 `:where(button,.btn):not(:disabled):hover`；`.action-title .actions` 的 `display:grid!important` 靠特异性；`.ai-review-frame img` 的 `width/height!important` 本无对手（ui.css/tokens.css/页内都没同名规则），删除并用注释钉住这个前提。审计记录的 27 处含批次 2/3 已消化的历史层，实测基线是 16。护栏 `tests/test_ui_no_important.py`（12 项，含「去掉 `!important` 后最终值不变」的逐条反证）。
+   - **M18 元素级全局规则作用域化**——裸 `button{`/`label{`/`input:not([type=checkbox]){`/`textarea{`/`select{` 全部改 `:where(form,.ui-form) …` 容器锚点，**裸元素选择器计数 0**；靠容器判定而非「逐个控件挂类」，新增控件天然继承，不会出现「忘记挂类即失焦」。护栏 `tests/test_ui_control_scoping.py`（16 项：作用域前缀在位、页面级控件规则为 0、反向注入坏 CSS 变红）。
+   - **M22 全局规则三份并存清零**——`:focus-visible`/`.sr-only`/`prefers-reduced-motion`/`[hidden]` 只留 tokens.css（+ ui.css 的 `[hidden]` 一份），删掉 admin.css 与 login_html.py 里的 5 处副本；护栏 `tests/test_ui_no_duplicate_globals.py`（5 项）按「同一全局选择器在 `app/static` + 模板中出现 ≤1 次」扫描。
+   - **M19 死 CSS 与「用未定义」**——删 `.dashboard.stale`（`admin.js` 只 `remove`、`test_admin.py` 钉死不许 `add`）、`#maintenance` ×6、`.hero-inner/.hero-actions`、`.maintain-note`、`.grid-sentinel`（JS 从未创建）、`.home-link`、`figcaption b`/`.sim-score .tag`；补通用 `.section-head{display:flex;justify-content:space-between;align-items:flex-start;gap:var(--space-4);flex-wrap:wrap}`，AI/导出/API/标签页 8 处 `<div class="section-head">` 从此有布局基线，两处内联 `style="display:flex;…"` 随之删除。护栏 `tests/test_ui_dead_css.py`（8 项，「类名在 CSS 有定义但模板/脚本零引用」与「模板引用但无定义」双向扫描）。
+   - **M23 硬编码颜色清零**——`rgba(129,140,248,.14)` 等品牌字面量 → `color-mix(in srgb,var(--accent) 14%,transparent)`；junk 灯箱整段（`rgba(5,7,12,.92)`/`#fff`/`rgba(255,255,255,.72)`）改 `--bg-base`/`--text-main`/`--bg-raised`/`--border-strong` 组合；删除 `var(--text,#e7edf9)` 这类**深色回退值**（令牌缺失时浅底压浅字）。`admin.css` 的 hex + rgba 字面色实测 **0 处**（`grep -o "rgba\?([^)]*)\|#[0-9a-fA-F]\{3,8\}"`，注释里的说明性色值不计）。护栏 `tests/test_ui_admin_css_tokens.py`（8 项，色值直接回读 tokens.css 定义，禁止回流）。
+   - 体积口径诚实记录：`admin.css` 由 539 行长到 615 行——M19 删的死块被 M18 作用域前缀、M20 的 `nth-child` 列宽规则、M23 的 `color-mix` 展开与「为什么这样写」的注释盖过。本条主线是**可预测性**（改一处不再被远处 `!important` 无声覆盖），不是减体积。
+2. **ui.css 组件采用（M1，按 §6-3「混合、以迁移为主」）**：零使用类 **27 → 13**、定义类 46 → 42。采用：`.ui-card`（门户 ×3、similar ×3、trash ×2、控制台登录 ×1、`.stats-card` ×4）、`.ui-toast-box/.ui-toast`（图库 `notify()`）、`.ui-progress > i`（AI 结果条 + 垃圾图扫描条，JS 选择器同步）；删除 `.ui-modal*` 五条与 `@keyframes ui-fade-in`（弹层已统一 `ui-dialog.js`）、`.ui-brand-sub`。控件词汇表（`.ui-input/.ui-field/…`）**有意保留为零使用**——理由与「不迁移清单」写在 [INVENTORY.md](INVENTORY.md) §3/§6，那是不做设计变更的边界，不是漏项。1440×900 孪生台（`/old` 与 `/new` 同 DOM）逐元素 `getComputedStyle` 对拍结果见 INVENTORY.md §5：外壳五项（padding/border/radius/background/shadow）**逐字节相同**，只有 `min-width:auto→0`、transition `.15s→.25s`、悬停边框 55%→40% 三处可预期变化，toast 与进度条的观感变更已逐条列出。护栏 `tests/test_ui_component_adoption.py`（16 项，含「旧类名不得再出现在模板」）。
+3. **内联 style 清零（M20）**：`app/admin.py` 的 `style="` 由 33 处减到 **3 处**，且三处全是数据投递（`--pct` / `--barh`）——正是该条建议的形态；全仓模板（`app/*.py` + `app/static/*.html`）`style="` 合计也是这 3 处，`style="display:none"` **0 处**（改 `hidden`）。列宽改 `nth-child`（导出表 3 列、AI 标签表 4 列，7 列评估表不受污染）、`table-layout:fixed` 与数值列右对齐搬进 CSS、`margin-top` 内联改 `.mt-2/.mt-4`、提示色/字号改 `.check-label.small`/`.ai-cell-hint`。对拍见 INVENTORY.md §5 末表（导出表列宽 554/308/370px 与旧内联一致；两处 18px/14px 不在 `--space-*` 阶梯上，**有意**归到 20/12px）。护栏 `tests/test_ui_inline_style.py`（12 项）。
+4. **JS 工程化（M11/M12 + M33①）**：`admin.js` 包成单 IIFE、只出口 `window.TGAdmin`（旧全局 `form`/`dirty`/`PICKER_DATA`/`api`/`running`/`refresh`/`toggleAll`/`buildJunkCard`/`bindAiValidation` 全部消失，8 页 `window` 上除 `TGAdmin` 外零新增键）；AI 页约 110 行、junk 页约 150 行、统计页图表脚本外移为 `app/static/admin-ai.js`/`admin-junk.js`/`admin-stats.js`，走 M2 的内容 hash 版本机制——**`admin.py` 里无 `src` 的 `<script>` 由 6 处减到 0**，f-string `{{ }}` 双写只剩弹窗参数/正则 7 处以内；分类行 DOM 双源改 `<template id="category-row-tpl">`，`TGAdmin.addRow()` 克隆后 13 个 `[name]` 重编号、`aria-labelledby`、序号 `#03`、焦点落 `.name-input` 全部实测与旧 JS 模板等价（旧模板写死 `#00` 且无 `aria-labelledby`）。这直接拆掉 2026-11-22 那次「容器内 267 测试全绿却整页 500」的病灶。护栏 `tests/test_ui_admin_js_scope.py`（13 项）+ `tests/test_admin_page_routes.py` 两条页级冒烟（逐页无内联脚本体、页脚本按 `?v=[0-9a-f]{8}` 引用且路由能取到 `immutable` 的 JS）。
+5. **转义（M34）**：`pub_key`（输入框 + 四条 `data-copy` 共用同一份转义值）、`model_path`、概览 `inference_last_fallback`、AI 标签行 `name`/`threshold`、小时柱 `h`、junk 卡片 `rel`/`thumb` 全部 `html.escape(..., quote=True)`；`onclick` 里嵌的确认文案走新增 `_js_attr()` 两层转义（`json.dumps` 管 JS 引号/反斜杠，`html.escape(quote=True)` 管属性引号）——只写 `html.escape` 不够，属性实体解码发生在 JS 解析之前，标签名里的 `'` 会截断单引号串。护栏 `tests/test_ui_admin_escape.py`（16 项）：真解析器行为对拍（载荷必须以数据形态回来）+ 源码棘轮（属性位置里「直接 `.get()`/`str()` 未转义」为 0）+ 反面自证。**M33②③（render_* 迁 Jinja2、gallery/index/login 后置）本批次不做**：`test_admin.py` 大段直读 `GALLERY_HTML` 常量做 `.count()/.split()`，迁引擎需先重写测试口径，属独立批次；改以「静态棘轮 + 双转义反证」把漏转义钉在门禁里。
+6. **传输（L14）——已撤回，见 §16**：本轮曾挂 `web_app.add_middleware(GZipMiddleware, minimum_size=1024)`，依据是本机 Starlette 1.6 的 `DEFAULT_EXCLUDED_CONTENT_TYPES` 已含 image/video/audio/font/SSE。**该前提对候选镜像不成立**：`requirements.txt` pin `fastapi==0.115.12` → `starlette>=0.40,<0.47`，而 0.46.1 的排除表只有 `("text/event-stream",)` 且构造参数不接受排除表，挂上去等于让 1 核容器给 JPEG/WebP/缩略图白烧 CPU。发布前复核已撤下中间件、删除 `tests/test_web_gzip.py`，并把结论钉成 `tests/test_release_readiness.py`。L14 回到「未做」。实测 admin.css 56KB 压到原文 1/3 以下、解压后逐字节相同、`/api/health`（44B）与 `identity` 客户端原样——这些数字属于 1.6 环境，换镜像需重测。
+7. **PWA（L18 + 计划 §批次4-6 的「sw.js base64」）**：决策是**保留注册、不补离线壳**——图片与 API 全在登录后且带一次性签名路径，缓存外壳只会带来「看到旧壳、拿不到新图」；`sw.js` 从 `webapi.py` 的 `PWA_SW_B64` 挪进 `app/static/sw.js` 明文可 review（b64  blob 是本轮之前唯一无法 grep 的前端文件），`activate` 仍按 `tg-gallery*` 前缀清遗留缓存。路由 `Cache-Control` 与 `_serve_static` 的 `immutable` **刻意相反**用 `no-cache`：SW 注册 URL 固定、不能用内容 hash 版本号，只能靠每次导航重新校验。附带 `Service-Worker-Allowed: /`。护栏 `tests/test_web_service_worker.py`（9 项，含 `node --check`、源码不再有 `PWA_SW_B64`/`b64decode`、服务字节与磁盘一致）。
+
+**本轮抓到的两个真实缺陷（均在补护栏时发现，非计划点名）**：
+
+- **junk 缩略图 `src` 未转义**（M34 五处之外）：`url = it.get("thumb")` 原样插进 `src="…"`，把载荷喂进渲染函数后 `HTMLParser` 凭空多出 `<img src=x onerror=alert(1)>`。改为渲染期 `html.escape(quote=True)`，缩略图缺失时才回退到 `_quote(rel)`；没有为了过测试放宽断言。
+- **`model_path` 二次转义**（补 M34 时反向踩的坑）：赋值处 `_html.escape` 一次、插值处再 `_html.escape` 一次，路径里的 `&` 在只读输入框里显示成字面 `&amp;`。原 `test_ai_classify_page` 测不出来——它断言「某个 `value` 携带载荷」，而载荷被标签名输入框先满足了。改为赋值处留原文、插值处转义一次，并补 `test_model_path_escapes_exactly_once`（载荷特意含 `&`：只带 `"<>"` 的载荷测不出双转义；同时断言 `&amp;amp;` 不出现、解析后的 `value` 等于原文）。
+
+**验证**：`python -m compileall app -q` 通过；全量 `python -m unittest discover -s tests -q` → `Ran 590 tests in 12.932s` / `OK (skipped=3)`，即 **587 项通过（共收集 590，3 项 Windows 环境性跳过，0 失败）**，较 §14 的 463 净增 127；批次 4 的 11 个直接护栏模块单跑合计 **124 项全绿**（component_adoption 16 / control_scoping 16 / no_important 12 / inline_style 12 / admin_js_scope 13 / dead_css 8 / admin_css_tokens 8 / no_duplicate_globals 5 / admin_escape 16 / web_gzip 9 / web_service_worker 9），其余增量来自 `test_admin_page_routes` 两条页级冒烟与既有模块的口径改写（净增数不等于新增断言数，个别既有用例被合并或删除）。`node --check` 覆盖 `app/static/*.js` 全部 10 个文件通过；`node tests/gallery_race.cjs` → `PASS: stale category and pagination responses are discarded`；`node tests/gallery_masonry.cjs` → `gallery masonry: ok (9 metric reads, 40 span writes, 2 fallback timers)`。浏览器实测（1440×900 孪生台 + 假数据预览服务逐页点）：M1/M20 的计算值对拍见 INVENTORY.md §5（外壳五项逐字节相同，差异项全部列出）；M11/M12 的八页交互（增行重编号 13 个 `name`、批量启停、频道选择器 Escape + `inert` 释放、junk 全选→`移入回收站（6）`→灯箱下一张→关窗归焦、AI 锚点 `s` 快捷键与 `is-loading` 释放、概览 `--pct:30%`、API 页 `reportValidity()` 镜像）全部通过，控制台无 JS 报错；M34 修复前后 benign 数据渲染不变（AI 删除确认文案 `确定删除标签「cosplay」？…` 原样、`onclick` 仍是单个属性、取消后遮罩 `hidden`），24 个小时柱标题 `00:00 扫描 0 张 … 23:00 扫描 1 张`。**每个新护栏都做过变异反证**：把 `!important`、裸 `label{`、字面色、未转义插值、二次转义、`PWA_SW_B64`、`add_middleware(GZipMiddleware…)` 逐样改回坏值，确认对应模块变红后才继续。本轮的 590/124 计数是当时的真实输出，发布前复核（§16）撤回 L14 后套件为 587 收集 / 584 通过 / 3 跳过。
+**测量口径限制（诚实记录）**：browser-use 仍不能改视口，实测窗口单档；本地 `webapi` 上管理页路由不可达，故批次 4 全部管理页验证走「渲染产物 + 静态预览」两级，真机 NAS 与三档视口对照仍留批次 7；M1 的 toast/进度条观感变更（字号 13→14px、进度条填充改站点渐变、轨道底色 .10→.07）是**已记录的设计侧收敛**，若机主不接受可整段回退，回退点是 INVENTORY.md §4 表。
+**明确未做**：L17 `admin.css` 一次性格式化——纯风格重排涉及 615 行（43 行含 ≥3 条规则、114 行残留缩进），而本仓约 10 个护栏是直接正则扫 `admin.css` 源（`no_important`/`dead_css`/`control_scoping`/`admin_css_tokens`/`breakpoints`），格式化会与它们正面冲突；且当前仓库没有 CSS 格式化工具与 CI 门禁，先格式化只会再烂回去。→ 随批次 7 一起：先引入 stylelint + 格式化配置 + 门禁，再一次性重排。同批遗留：L15 模板空行、L16 令牌别名 lint、L19 统一弹窗 `aria-label` 固定「确认对话框」、`.ui-table` 组件化、M33②③ Jinja2 迁移。
+
+**批次 4 状态**：条目除 L14（发布前复核撤回，见 §16）与 L17 外全部清账（M1、M18-M23、M11/M12、M33①、M34、L18、计划项「sw.js 外移」）。一次性审计与预览工具（`data/preview/`）随批次结束删除，其结论已全部写进本文与 INVENTORY.md。下一步接批次 5（后端正确性与数据层：M-03/M-04/M-19/M-10-M-12/M-20/M-21/M-24/M-32/M-18）。
+
+---
+
+## 16. 2026-11-26 第六轮实施记录（发布前复核 · 本地环境与候选镜像环境对拍）
+
+**触发**：机主问「现在可以发布到 NAS 和同步 GitHub 吗」。批次 4 的套件在本地全绿，但门禁真正跑的地方是候选镜像（`release.sh:63-65`：`docker run --network none --read-only --memory 805306368 … python -m unittest discover -s tests -q`）。本轮把「本地 site-packages」与「镜像 pin 出来的环境」逐项对拍，抓到两个会让镜像门禁直接红的缺陷，均已修完。
+
+1. **阻断项 A · `tests/` 引用镜像里不存在的包**。`tests/test_web_gzip.py` 与 `tests/test_web_service_worker.py` 顶层 `import httpx`，而 `requirements.txt:6` 是裸 `fastapi==0.115.12`——读该 wheel 的 `METADATA` 确认 `httpx>=0.23.0` 只挂在 `Provides-Extra: standard`，没有任何 pin 会把它带进镜像（本机装了 httpx 0.28.1，所以本地 590 项全绿是假信号）。处置：`test_web_service_worker.py` 的三条路由用例改成本仓既有口径——`uvicorn.Server(Config(web_app, lifespan="off"))` 起在临时端口 + `urllib.request`（与 `test_gallery_http.py` 同一写法，uvicorn 是 pin 项）；不往 `requirements.txt` 加 httpx（发布镜像不该为测试多装一个 HTTP 客户端）。
+2. **阻断项 B · L14 的排除表前提只对 Starlette 1.6 成立**。`fastapi==0.115.12` 的 `Requires-Dist: starlette<0.47.0,>=0.40.0` → 镜像实装 0.46.x；解出 0.46.1 wheel 的 `middleware/gzip.py` 核对：`DEFAULT_EXCLUDED_CONTENT_TYPES = ("text/event-stream",)`，`__init__(self, app, minimum_size=500, compresslevel=9)` **没有排除表参数**，判定是 `headers.get("content-type","").startswith(DEFAULT_EXCLUDED_CONTENT_TYPES)`。也就是说挂上 `GZipMiddleware` 后，镜像里 JPEG/WebP/缩略图/视频全都会走 gzip——在 CPU 配额 1 核的 NAS 上是纯烧算力换不到体积。处置：**本批撤回 L14**——删 `app/webapi.py` 的 import 与 `add_middleware`、删 `tests/test_web_gzip.py`，原位置留注释写清「0.46 只排除 SSE」的实测依据，L14 重做条件写进批次 7 第 6 项。
+3. **新增 `tests/test_release_readiness.py`（6 项）**，把这两类边界钉住：`tests/*.py` 的非标准库 import 必须落在「pin 名 + 已核实的传递依赖（numpy/cv2/pydantic/starlette/anyio）」白名单内（AST 扫描，连函数内 import 一起算）+ 扫描器自身用 `import httpx`/`import orjson` 反证不空跑；`app/webapi.py` 的 GZip 接线用 AST 计名（注释不计，暂缓理由要能写在注释里）+ 合成源码反证；`requirements.txt` 的 `fastapi==0.115.12` pin 一变就要求重新核对 L14，且 httpx 一旦进 pin 就允许护栏回到 `ASGITransport` 口径。
+4. **`tests/test_release_flow.py` 加固 + 取证**。三处 IO 无 `encoding`（`write_text`/`read_text`/`subprocess.run(text=True)`）在 Windows 上按 GBK 解码 `release.sh` 的中文注释直接 `UnicodeDecodeError`；fake 命令走裸 `python3`，Windows 命中应用执行别名存根。改为 `encoding='utf-8'` 与 `sys.executable`。**结论（诚实记录）**：该模块 `skipUnless(os.name=='posix')` 在 Windows 上本就跳过；把 PATH 里的 `System32\bash.exe`（WSL 存根）换成 Git Bash 强跑，能跑到 fake 调用日志——`docker compose config -q` → `docker inspect -f {{.Image}}` → `docker tag old-image tg-tgcollector:prev-<TS>` → `docker build`，即「先备份运行镜像再构建」这条顺序已被实证；再往后 MSYS 会把 `-v /a:/b:ro` 的冒号重写成 `C:\…;C:\Program Files\Git\app\tests;ro`，fake preflight 认不出挂载项、不生成 `collector.db`，`cp` 失败退出 1。所以它的完整验证只能发生在候选镜像里（Linux + 真 bash），本地不假装通过。
+5. **`app/` 侧依赖盘点**：`app/**` 全部第三方 import 根包为 PIL/aiohttp/aiohttp_socks/fastapi/numpy/onnxruntime/openvino/pydantic/qrcode/rapidocr/redis/socks/starlette/telethon/tokenizers/uvicorn/uvloop/yaml，除 numpy（onnxruntime 带入）、cv2（rapidocr 带入）、pydantic/starlette/anyio（fastapi 带入）外都是 pin 直写项；线上容器已在跑同一套 import，无新增风险。**行尾也核过**：本机 `core.autocrlf=true` 且无 `.gitattributes`，但发布要用的 `release.sh` 工作区字节是纯 LF（`CRLF=0`，SFTP 上传后 NAS 端 bash 可直接执行），`Dockerfile` 虽是 CRLF 却没有任何 `\`+CR 续行（`\\\r\n` 计数 0）且本轮未改动，历次发布已实证可构建。
+6. **验证**：`python -m compileall app -q` 通过（含 §15 之后再次确认 `app/webapi.py` 完整：1429 行、无替换字符）；全量 `python -m unittest discover -s tests -q` → `Ran 587 tests in 13.838s` / `OK (skipped=3)`，即 **584 项通过（共收集 587，3 项 Windows 环境性跳过，0 失败）**；`tests.test_web_service_worker` 单跑 `Ran 9 tests / OK`；`tests.test_release_readiness` 单跑 `Ran 6 tests / OK`，并对「重新挂上 GZipMiddleware」做过变异——模块立刻变红。计数变化 = 删 `test_web_gzip`（−9）+ 新增 `test_release_readiness`（+6）。批次 4 的直接护栏重算为 **11 个模块单跑合计 121 项全绿**（component_adoption 16 / control_scoping 16 / no_important 12 / inline_style 12 / admin_js_scope 13 / dead_css 8 / admin_css_tokens 8 / no_duplicate_globals 5 / admin_escape 16 / web_service_worker 9 / release_readiness 6）。
+
+**发布前置状态（实测）**：工作区待入库 = 33 个改动（+1964 / −1586）+ 43 个未跟踪新文件；凭据扫描 29 处命中全部是变量名与测试桩假值（`stub-password`/`test-password`/`valid-token`），`.env`、`.env.admin`、`.env.deploy`、`config.yaml`、`data/collector.db*`、`vendor/` 都由 `.gitignore` 覆盖；`origin/main` 落后本地 22 个提交、本地领先 0 落后 → 推送是快进，不需要强推。
+
+**发布状态**：门禁层面已无已知阻断项。提交、推送 GitHub（快进，本地领先 22 个提交）、`python release.py` 三步都属对外可见动作，等机主明确授权后按「分批提交 → push → 发布 → 用真实输出汇报健康与测试计数」执行。
+
+---
+
+*证据报告：[backend.md](docs/review/2026-11-24/backend.md) · [frontend.md](docs/review/2026-11-24/frontend.md) · [ops.md](docs/review/2026-11-24/ops.md)（H1 已标注证伪）。本方案自 2026-11-24 起按批次实施，进度见 §11-§16。*

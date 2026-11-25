@@ -129,7 +129,7 @@ release.py/.sh  受控发布：候选镜像→无网络隔离测试→备份→�
 
 - **显性缺陷**：灯箱内 toast 被遮罩吞掉（z-index 120→1100）；移动端/键盘用户看不到标签编辑按钮；junk 页主题按钮因内联脚本与 admin-theme.js 双绑定而失效；图库 `--surface` 未定义致画框透明；概览页「监控频道」卡片死链；AI 页快捷键在非复核页签误触发提交；浅色主题 `.btn.danger` 对比度不达标；API 页保存成功提示永不显示。
 - **布局与视觉**：`.page-main` 统一内容最大宽度；极窄屏网格溢出修复；侧栏 100dvh；选择模式动态底部 padding；两个登录页补主题引导与浅色变量；主题图标统一；死类名（.card/.stat-table/.data-table/.page-main）清理；admin.css 多层死规则与 `!important` 对轰合并。
-- **交互与无障碍**：标签弹窗/灯箱/频道选择器补 dialog 语义、Esc、焦点陷阱与归还；批量操作改 `allSettled` 如实汇报部分失败；图片加载失败保留卡片可点击重试；轮询补 `document.hidden`/超时/失败提示；标签规则删除二次确认；触控目标扩热区；假 tablist 改 aria-pressed、补 aria-expanded/label/aria-current。
+- **交互与无障碍**：标签弹窗/灯箱/频道选择器补 dialog 语义与 Esc，并记录「焦点陷阱与归还」——**该记载当时不成立**：代码里没有任何 `Tab` 循环或 `inert` 处理（frontend.md H7 复核确认）。2026-11-25 批次 3 才由 `ui-dialog.js` 的 `window.uiTrapFocus` 统一实现，并接入统一弹窗、频道选择器、图库灯箱、标签弹窗与 junk 灯箱（`tests/test_ui_focus_trap.py` 钉死）。批量操作改 `allSettled` 如实汇报部分失败；图片加载失败保留卡片可点击重试；轮询补 `document.hidden`/超时/失败提示；标签规则删除二次确认；触控目标扩热区；假 tablist 改 aria-pressed、补 aria-expanded/label/aria-current。
 
 ### 9.2 后端正确性（阶段 4）
 

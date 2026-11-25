@@ -20,7 +20,7 @@
 - 引用资产：`/tokens.css?v=20261109a`（硬编码版本号）。主题钮自写 JS。
 
 ### 1.3 控制台 `app/admin.py`（2487 行）+ `app/admin_web.py`（1387 行）
-- admin.py 结构：`render_shell`（L567-597，统一外壳：tokens.css + admin.css + hero 品牌头 + `render_navigation` 9 链接 + 登出表单 + `#theme-toggle`）；页面渲染函数：`_render_dashboard`（统计卡 12 张 `data-metric`、快捷操作 8 按钮、最近错误/处理记录/频道健康/后台任务 4 面板、`#refresh-status` 15s 轮询）、`render_stats_page`（原生 SVG 柱图/趋势图）、`_render_categories_section`+`_build_category_rows`（双列卡片 + 分类独立规则 details + 频道选择弹窗）、`render_api_page`（秘钥 + 复制示例）、`render_export_page`（CSV/JSON 卡 + 分类表）、`render_tag_rules_page`（13 字段规则行）、`render_ai_classify_page`（三页签概览/标签/验证 + 校准曲线 SVG + 键盘 1/2/S + AJAX 片段刷新）、`render_junk_page`（相似图检测 + 磁盘清理 + OCR 全库扫描 + 疑似垃圾图网格 + 删除日志 + 4s 轮询 + `junk-lightbox`）、`render_ai_validation_section`（可独立返回 fragment）。版本号常量：`ADMIN_CSS_VERSION="20261121a"`、`ADMIN_JS_VERSION`、`ADMIN_THEME_JS_VERSION`、`TOKENS_CSS_VERSION="20261109a"`（L553-556）。
+- admin.py 结构：`render_shell`（L567-597，统一外壳：tokens.css + admin.css + hero 品牌头 + `render_navigation` 9 链接 + 登出表单 + `#theme-toggle`）；页面渲染函数：`_render_dashboard`（统计卡 12 张 `data-metric`、快捷操作 8 按钮、最近错误/处理记录/频道健康/后台任务 4 面板、`#refresh-status` 15s 轮询）、`render_stats_page`（原生 SVG 柱图/趋势图）、`_render_categories_section`+`_build_category_rows`（双列卡片 + 分类独立规则 details + 频道选择弹窗）、`render_api_page`（密钥 + 复制示例）、`render_export_page`（CSV/JSON 卡 + 分类表）、`render_tag_rules_page`（13 字段规则行）、`render_ai_classify_page`（三页签概览/标签/验证 + 校准曲线 SVG + 键盘 1/2/S + AJAX 片段刷新）、`render_junk_page`（相似图检测 + 磁盘清理 + OCR 全库扫描 + 疑似垃圾图网格 + 删除日志 + 4s 轮询 + `junk-lightbox`）、`render_ai_validation_section`（可独立返回 fragment）。版本号常量：`ADMIN_CSS_VERSION="20261121a"`、`ADMIN_JS_VERSION`、`ADMIN_THEME_JS_VERSION`、`TOKENS_CSS_VERSION="20261109a"`（L553-556）。
 - admin_web.py 结构：控制台登录页 `LOGIN_HTML` 常量（L89-153，用户名/密码表单 + `#theme-toggle` + `#error`）+ 全部 FastAPI 路由（登录/登出/CSRF/API/页面端点）。
 - 内联 style：admin.py 模板内散落 style 属性约 15 处（export 表格 `style="table-layout:fixed"`、AI 表格 `style="width:18%"`、按钮 `style="margin-top:8px"`、`flex` 布局属性等）；admin.css 已有 `.ai-f-*` 类承接部分。
 - 硬编码颜色：admin.css 约 40 处（body 氛围光、卡片语义配色 data-metric、junk-lightbox、picker-overlay、switch 轨道 `#b8c0cf`、校准曲线 SVG `#9EACEA/#52C41A/#8BC8EA/#F4B393` 等）。
@@ -51,12 +51,61 @@
 | `<script src="/admin.js?v=…">` 正则 | test_admin L150 | admin.js 版本参数机制保留 |
 | admin.js 含 `fetch('/api/status'`、`credentials:'same-origin'`、`response.status === 401` | test_admin L153-155 | admin.js 轮询逻辑三段文本保留 |
 | `render_ai_queue` 输出「已暂停/待处理 N/原图缺失 N」且错误转义 | test_admin L19-26 | 文案与转义行为保留 |
-| `__ERROR__` 占位符 | admin_web.py L207 `.replace("__ERROR__",…)` | 控制台登录页错误位保留 |
+| `__ERROR__` / `__ERROR_CLASS__` / `__CRED_ATTRS__` 占位符 | admin_web.py `_login_page()` | 控制台登录页错误位保留；`show` 与凭证字段的 `aria-invalid`/`aria-describedby` **由服务端写死**（页内哨兵比对已删——哨兵自身被替换，条件恒假导致横幅一直 `display:none`） |
+| `pattern="[A-Za-z0-9_\\-]{4,64}"`（渲染后恰好一个反斜杠） | admin.py `_render_api_panel` + tests/test_ui_markup_details.py | 短横线必须转义：Chrome 按 `v` 标志编译 `pattern`，未转义的 `-` 使整条规则失效、格式校验被静默放弃 |
+| `.ui-help.ui-field-error` / `input[aria-invalid="true"]:not([type="checkbox"])` | ui.css + tests/test_ui_field_errors.py | 选择器必须各多带一个类/属性：admin.css 后加载，同特异性会吃掉红边与红字；checkbox 不得被描红边 |
+| `/admin/trash/list?offset=&limit=`（`limit` 上限 200、`limit=None` 仍全量） | admin_web.py + similar_review.list_items + tests/test_trash_paging.py | 负 LIMIT 在 SQLite 等价「不限」，不可透传；`total/total_bytes` 按全表算，翻页不变；旧的 purge 护栏依赖 `limit=None` 全量契约 |
+| `queueMasonryLayout(urgent)` + `layoutMasonry()` 每帧一次 | gallery_html.py + tests/test_gallery_masonry.py + tests/gallery_masonry.cjs | 列间距只从 CSS `columnGap` 取（桌面 `--space-3`／移动 `--space-2`），JS 不得写死 12px；`.ui-skeleton` 首屏占位必须在 `finally` 里 `dropSkeletons()` |
 | `closeLightbox()/navLightbox()/toggleAutoplay()/toggleFullscreen()/toggleLightboxFav()/openLightbox` 导出 | gallery_html L686 + inline onclick L253-262 | 函数名与挂载方式保留 |
 | `switchTab/getQR/cancelQR/sendCode/verifyCode/cancelPhone` 被 inline onclick 引用 | login_html L74-88 | 函数名保留 |
 | `article.sim-item[data-id]`、`#candidates/#trash/#reload/#bulk/#message` | similar.js 删除/加载逻辑 | 结构与 id 保留 |
 | `/api/status` 轮询 15s（admin.js L257 refreshInterval）、任务进度 4s（admin.py junk 页 L1846） | 提示词红线 1 | 节奏不可改 |
 | `C11 缓存头`：缩略图 `private, max-age=3600`、非 200 `no-store` | tests/test_gallery_http.py | 后端零变化天然满足 |
+
+### 2.1 UI 护栏文件（批次 2-4 新增，单跑实测项数）
+
+| 文件 | 覆盖条目 | 实测 |
+| --- | --- | --- |
+| tests/test_ui_breakpoints.py / test_ui_zindex.py / test_ui_font_tokens.py | M9/M24/M8 | 批次 2 |
+| tests/test_ui_theme.py / test_ui_brand.py | M10/M31 | 批次 2 |
+| tests/test_ui_copy_consistency.py | M29/M30/M4 | 批次 3 |
+| tests/test_ui_lightbox_and_login.py | M26/M25 | 批次 3 |
+| tests/test_ui_nav_current.py / test_ui_focus_trap.py | M28/H7/M27 | 批次 3 |
+| tests/test_ui_innerhtml_guard.py | M13 | 批次 3 |
+| tests/test_ui_http_wiring.py | M14/M15/L11 | 批次 3 |
+| tests/test_ui_markup_details.py | L1/L2/L9/L10/L12 | 10 项 |
+| tests/test_ui_skeleton.py | M35 | 17 项 |
+| tests/test_junk_log_limit.py | L7 | 9 项 |
+| tests/test_ui_field_errors.py | M36 | 17 项 |
+| tests/test_gallery_masonry.py + tests/gallery_masonry.cjs | M16 | 11 项 + Node 调度计数 |
+| tests/test_trash_paging.py | M17 | 12 项 |
+| tests/test_ui_no_important.py | M21 | 12 项 |
+| tests/test_ui_control_scoping.py | M18 | 16 项 |
+| tests/test_ui_no_duplicate_globals.py | M22 | 5 项 |
+| tests/test_ui_dead_css.py | M19 | 8 项 |
+| tests/test_ui_admin_css_tokens.py | M23 | 8 项 |
+| tests/test_ui_component_adoption.py | M1 | 16 项 |
+| tests/test_ui_inline_style.py | M20 | 12 项 |
+| tests/test_ui_admin_js_scope.py | M11/M12/M33① | 13 项 |
+| tests/test_ui_admin_escape.py | M34 | 16 项 |
+| tests/test_web_service_worker.py | L18 + sw.js 外移 | 9 项 |
+| tests/test_release_readiness.py | L14 撤回 + 镜像依赖边界 | 6 项 |
+
+批次 4 的直接护栏到 2026-11-26 发布前复核后为 **11 个模块 121 项全绿**（`tests/test_web_gzip.py` 的 9 项随 L14 撤回删除，换进 `test_release_readiness` 的 6 项，理由见 IMPROVEMENT_PLAN §16）；另有 `tests/test_admin_page_routes.py` 追加两条页级冒烟
+（逐页无内联脚本体、页脚本按 `?v=[0-9a-f]{8}` 引用且路由可取到 `immutable` 的 JS）。
+
+### 2.2 快照后失效的行（实施期复核，保留原文不改写历史）
+
+本文件是批次 0 的盘点快照（基线 HEAD `5e211af`、测试 230 项）。以下数字/描述到 2026-11-26 已不成立，读 §1/§3/§4 时按此更正，详细记录见 IMPROVEMENT_PLAN.md §11-§16 与根目录 [INVENTORY.md](../../INVENTORY.md)：
+
+- **§1.3「admin.py 模板内散落 style 属性约 15 处」→ 3 处**，且三处都是数据投递（`--pct`/`--barh`）；全仓模板合计也是这 3 处，`style="display:none"` 已清零。
+- **§1.3「admin.css 硬编码颜色约 40 处」→ 0 处**（hex 与 rgba 字面色全部映射令牌或 `color-mix`，`var(--x,#fallback)` 的回退值删除）。
+- **§3「五种实现、两套 id」→ 一份 `ui-theme.js`**（两套按钮 id 由它兼容，页面不再自行 `dataset.theme=`/`matchMedia`/绑按钮，护栏 `test_ui_theme_single.py`）；`admin-theme.js` 已删，AI 子页签逻辑独立成 `admin-tabs.js`。
+- **§3「均为 `?v=20261109a` 硬编码」→ 内容 hash**（`static_rev._ASSETS` 单一名单，路由与版本化同表生成）；唯一例外是 `/sw.js`，注册 URL 固定所以用 `no-cache`。
+- **§3 tokens 清单「现行 151 行」→ 已扩**：`--fs-*` 字号标尺、`--z-*` 层级表、`--space-*` 间距、`--dur-*`/`--ease-*` 动效、`--info` 语义色、`--shadow-1/2/3` 三级阴影、`--w-wide/content/portal`、`--safe-b/r`、`--accent-text` 均已落地——「缺失（暗金 2.0 需补）」一节的五项到批次 4 全部补齐。
+- **§3 品牌前提已变**：`--bg-base:#0e1024` + 靛→紫→青 `--grad`，manifest `theme_color` 与 PWA 图标同步改版（M31），「暗金」措辞仅存于本快照。
+- **§4 组件不一致的三例**（卡片/toast/弹层）已收敛到 `.ui-card`/`.ui-toast`/`.ui-dialog-*`；断点 11 档 → 640/760/1100 三档；裸 `z-index` 数字与字号字面量已令牌化。
+- **§2.1 的 L14 传输压缩（`GZipMiddleware`）到发布前复核已撤回**：镜像 starlette 0.46.x 的排除表只有 `text/event-stream`，本机 starlette 1.6 的长排除表不能当依据；`web_app` 当前不挂任何压缩中间件（IMPROVEMENT_PLAN §16）。
 
 ## 3. 现有主题机制
 
