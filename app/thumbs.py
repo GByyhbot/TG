@@ -3,7 +3,8 @@
 
 - 缩略图目录：<TG_DATA_DIR>/thumbs，相对路径与原图在 <LIBRARY_DIR> 下的路径一致，
   文件名统一为 <原文件名>.webp（保留原扩展名后缀避免 webp 原图冲突）。
-- 懒生成 + 内存外缓存：访问 /thumbs/{category}/{name}.jpg.webp 时若不存在则现场生成。
+- 懒生成 + 内存外缓存：访问 /thumbs/{category}/{name}.jpg.webp 时若不存在则现场生成，
+  生成走 M-18 的专用有界通道（独立线程池 + 槽位信号量），满了直接判忙而不是排队。
 - 批量预热：管理台可触发后台任务扫描全部图库生成缩略图（支持多线程 workers）。
 """
 
@@ -71,6 +72,108 @@ def ensure_thumbnail(
     except Exception as exc:  # noqa: BLE001
         log.warning("生成缩略图失败 %s -> %s: %s", src_path, dst_path, exc)
         return None
+
+
+# =====================================================
+# M-18：懒生成通道的并发上限
+#
+# 画廊首屏一次就是几十张缩略图，此前每张都 asyncio.to_thread(ensure_thumbnail)
+# ——那只把活儿挪进事件循环的默认执行器（上限 min(32, cpu+4)），与下载、AI、
+# 维护任务共用同一批线程；Pillow 解码是 CPU 密集且阻塞的，N100 四核上会把
+# 采集与接口延迟一起拖垮。这里给懒生成一条独立、真正有上限的线程通道，
+# 排队超过容量直接判忙（调用方回 503 + Retry-After），而不是无限堆积占内存。
+# =====================================================
+
+LAZY_THUMB_WORKERS = max(1, int(os.getenv("THUMB_WORKERS", "2") or 2))
+LAZY_THUMB_QUEUE = 8
+LAZY_THUMB_TIMEOUT = 20.0
+
+_lazy_pool = None
+# 可重入：request_lazy_thumbnail 持锁期间要调 configure_lazy_lane（同锁）做惰性建池。
+_lazy_pool_guard = threading.RLock()
+_lazy_workers = 0
+_lazy_queue = LAZY_THUMB_QUEUE
+_lazy_slots = None
+_lazy_in_flight = 0
+
+
+def configure_lazy_lane(max_workers=None, queue=None):
+    """按配置（重）建懒生成通道；规模变化时换池，旧池后台排空。"""
+    global _lazy_pool, _lazy_workers, _lazy_queue, _lazy_slots
+    workers = max(1, int(max_workers or LAZY_THUMB_WORKERS))
+    pending = LAZY_THUMB_QUEUE if queue is None else max(0, int(queue))
+    with _lazy_pool_guard:
+        if _lazy_pool is not None and _lazy_workers == workers and _lazy_queue == pending:
+            return _lazy_pool
+        previous = _lazy_pool
+        _lazy_pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="lazy-thumb")
+        _lazy_workers = workers
+        _lazy_queue = pending
+        # 槽位挡的是「已接受但还没跑完」的请求数：workers + queue。
+        # 再多就快速失败，不让请求方挂着等一个不知何时开始的解码。
+        _lazy_slots = threading.Semaphore(workers + pending)
+        if previous is not None:
+            previous.shutdown(wait=False)
+        return _lazy_pool
+
+
+def ensure_lazy_lane():
+    """首次访问时按默认规模建通道；已存在则原样返回（绝不打乱已推入的规模）。"""
+    with _lazy_pool_guard:
+        if _lazy_pool is None:
+            return configure_lazy_lane()
+        return _lazy_pool
+
+
+def lazy_lane_stats():
+    """当前通道规模与在途请求数（管理台/排查用）。"""
+    with _lazy_pool_guard:
+        return {
+            'workers': _lazy_workers,
+            'queue': _lazy_queue,
+            'in_flight': _lazy_in_flight,
+        }
+
+
+def request_lazy_thumbnail(src, dst, max_edge=THUMB_MAX_EDGE, quality=THUMB_QUALITY):
+    """把一张缩略图的生成投进懒生成通道；通道满或提交失败返回 None。
+
+    返回 (future, lane)：调用方 await asyncio.wrap_future(future) 后必须在
+    finally 里 lane.release()，槽位才真正还回通道。超时不解绑线程（Pillow
+    停在 CPU 里无法中断），但请求方可以立刻回 503，不再占着连接。
+    """
+    global _lazy_in_flight
+    with _lazy_pool_guard:
+        pool = ensure_lazy_lane()
+        slots = _lazy_slots
+        if slots is None or not slots.acquire(blocking=False):
+            return None
+        _lazy_in_flight += 1
+        pair = _SlotPair(slots)
+    try:
+        return pool.submit(ensure_thumbnail, src, dst, max_edge, quality), pair
+    except Exception:  # noqa: BLE001 - 池正在关闭等极端情况，交还槽位
+        pair.release()
+        return None
+
+
+class _SlotPair:
+    """future 完成时自动交还槽位与计数，调用方 finally 里 release() 一次即够。"""
+
+    __slots__ = ('_slots', '_released')
+
+    def __init__(self, slots):
+        self._slots = slots
+        self._released = False
+
+    def release(self):
+        if self._released:
+            return
+        self._released = True
+        self._slots.release()
+        with _lazy_pool_guard:
+            global _lazy_in_flight
+            _lazy_in_flight = max(0, _lazy_in_flight - 1)
 
 
 def thumbnail_dst(thumb_root, rel_path):

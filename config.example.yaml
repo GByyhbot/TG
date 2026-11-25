@@ -56,7 +56,8 @@ runtime:
   inference_device: gpu
   # ONNX 推理计算线程数（CPU 路径）：留 1 核给主循环与下载
   onnx_threads: 2
-  # 缩略图生成工线程数（热更生效；0 = 沿用 THUMB_WORKERS 环境变量，默认 2）
+  # 缩略图工线程数（热更生效；0 = 沿用 THUMB_WORKERS 环境变量，默认 2）：
+  # 同时喂批量预热的 workers 与 M-18 懒生成通道的规模（通道上限 = 该值 + 8 排队槽）
   thumb_workers: 2
 
 maintenance:

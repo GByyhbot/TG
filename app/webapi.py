@@ -1354,7 +1354,12 @@ if LIBRARY_DIR.is_dir():
 async def gallery_thumbnail(thumb_path: str):
     """缩略图懒生成 + 缓存：/thumbs/<原图相对路径>.webp"""
     from fastapi.responses import FileResponse
-    from .thumbs import ensure_thumbnail, original_from_thumb, thumbnail_dst
+    from .thumbs import (
+        LAZY_THUMB_TIMEOUT,
+        original_from_thumb,
+        request_lazy_thumbnail,
+        thumbnail_dst,
+    )
 
     src = original_from_thumb(THUMBS_DIR, LIBRARY_DIR, thumb_path)
     if src is None or not os.path.isfile(src):
@@ -1370,7 +1375,29 @@ async def gallery_thumbnail(thumb_path: str):
                     raise HTTPException(status_code=404, detail="thumbnail unavailable")
             except OSError:
                 pass
-        dst = await asyncio.to_thread(ensure_thumbnail, src, dst) or dst
+        # M-18：懒生成走独立有界通道（专用线程池 + 槽位信号量），不再压事件循环
+        # 默认执行器；通道满或解码超时快速失败回 503 + Retry-After，让浏览器稍后
+        # 重试，而不是把请求挂在一个不知何时开始的解码上。
+        queued = request_lazy_thumbnail(src, dst)
+        if queued is None:
+            raise HTTPException(
+                status_code=503,
+                detail="thumbnail lane saturated",
+                headers={"Retry-After": "2"},
+            )
+        future, lane = queued
+        try:
+            try:
+                await asyncio.wait_for(asyncio.wrap_future(future), timeout=LAZY_THUMB_TIMEOUT)
+            except asyncio.TimeoutError:
+                future.cancel()
+                raise HTTPException(
+                    status_code=503,
+                    detail="thumbnail generate timeout",
+                    headers={"Retry-After": "5"},
+                ) from None
+        finally:
+            lane.release()
         if not os.path.isfile(dst):
             try:
                 with open(failed_marker, "w") as _f:

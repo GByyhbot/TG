@@ -45,6 +45,7 @@ from .common import (
 
 from .admin import AdminServer
 from .webapi import mount_admin_router, start_webapi
+from .thumbs import configure_lazy_lane  # noqa: E402  M-18：懒缩略图专用通道
 from .botproxy import start_botproxy
 from .db import Database
 from .limiter import DownloadLimiter
@@ -1361,6 +1362,8 @@ async def apply_runtime_config(channels=None):
     CFG.update(fresh)
     RUNTIME_CFG.clear()
     RUNTIME_CFG.update(CFG.get("runtime", {}) or {})
+    # M-18：懒缩略图专用通道的规模跟着 runtime.thumb_workers 走
+    configure_lazy_lane(thumb_workers())
     DOWNLOAD_LIMITER.reconfigure(CFG.get("download", {}) or {})
     _AI_CACHE.update(ts=0.0, cfg=None)
     _RULE_CACHE.update(ts=0.0, rules=[])
@@ -2513,16 +2516,23 @@ async def apply_tag_rules_to_all():
 # 缩略图批量生成
 # =========================================================
 
+def thumb_workers():
+    """缩略图工线程数：优先 runtime.thumb_workers 配置（热更生效），兼容旧 THUMB_WORKERS 环境变量。
+
+    同一份配置喂两个地方：批量预热的 workers，和 M-18 的懒生成专用通道。
+    """
+    return max(
+        1,
+        int((CFG.get("runtime", {}) or {}).get("thumb_workers", 0) or 0)
+        or int(os.getenv("THUMB_WORKERS", "2") or 2),
+    )
+
+
 async def generate_thumbnails(repair=False):
     """扫描图库目录，为所有图片生成缩略图（懒生成缓存预热）。repair=True 时校验并修复损坏缩略图。"""
     from pathlib import Path
     from .thumbs import THUMB_MAX_EDGE, scan_for_thumbnails
-    # 工线程数：优先 runtime.thumb_workers 配置（热更生效），兼容旧 THUMB_WORKERS 环境变量
-    THUMB_WORKERS = max(
-        1,
-        int((CFG.get("runtime", {}) or {}).get("thumb_workers", 0) or 0)
-        or int(os.getenv("THUMB_WORKERS", "2")),
-    )
+    THUMB_WORKERS = thumb_workers()
 
     thumb_root = Path(os.getenv("TG_DATA_DIR", "/data")) / "thumbs"
     def progress(done, total, ok, fail):
@@ -3328,6 +3338,8 @@ async def main():
         except Exception:
             log.exception("调度 session 更新失败")
 
+    # M-18：懒缩略图通道在 webapi 起线程之前建好，首个画廊请求不再临时拉池
+    configure_lazy_lane(thumb_workers())
     start_webapi(
         host=str(CFG.get("admin", {}).get("host", "0.0.0.0")),
         port=int(CFG.get("webapi", {}).get("port", 8090)),
