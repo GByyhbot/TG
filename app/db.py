@@ -2,8 +2,11 @@ import logging
 import sqlite3
 import threading
 
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
+
 from pathlib import Path
+
+from .common import now_local, to_utc_db  # noqa: E402  M-32：时间表示的单一来源
 
 log = logging.getLogger("tgcollector")
 
@@ -100,6 +103,13 @@ _DROP_LEGACY_BAND_INDEXES = "\n".join(
         + [f"idx_deleted_hashes_dhash_b{i}" for i in range(8)]
     )
 )
+# M-20：图库日期筛选表达式的唯一出处。优化器按表达式树（而非文本）匹配索引，
+# 空格无所谓，但换写法就认不出来：去掉 COALESCE、改参数顺序都会让
+# date_from/date_to 退回全表扫描——所以谓词和索引共用这一个常量。
+# 不用「生成列 + 索引」：SQLite 不支持 ALTER TABLE ADD COLUMN … GENERATED，
+# 线上库只能整表重建；表达式索引（SQLite 3.9+）达到同样的可索引效果且零重写。
+DATE_DAY_EXPR = "substr(COALESCE(message_date, created_at), 1, 10)"
+
 _IMAGES_DHASH_BAND_INDEXES = "\n".join(
     f"CREATE INDEX IF NOT EXISTS idx_images_dhash_b{i} ON images(substr(dhash, {i}, 1));"
     for i in range(1, 17)
@@ -108,6 +118,9 @@ _DELETED_DHASH_BAND_INDEXES = "\n".join(
     f"CREATE INDEX IF NOT EXISTS idx_deleted_hashes_dhash_b{i} ON deleted_hashes(substr(dhash, {i}, 1));"
     for i in range(1, 17)
 )
+
+# 日期分组与 date_from/date_to 筛选共用的表达式索引（表达式文本即 DATE_DAY_EXPR）
+_IMAGES_DAY_INDEX = f"CREATE INDEX IF NOT EXISTS idx_images_day ON images({DATE_DAY_EXPR});"
 
 SCHEMA_INDEXES = """
 CREATE INDEX IF NOT EXISTS idx_images_category
@@ -139,12 +152,32 @@ ON image_tag_sources(tag, image_id);
 
 CREATE INDEX IF NOT EXISTS idx_deleted_hashes_sha
 ON deleted_hashes(sha256);
-""" + _DROP_LEGACY_BAND_INDEXES + "\n" + _IMAGES_DHASH_BAND_INDEXES + "\n" + _DELETED_DHASH_BAND_INDEXES
+""" + _DROP_LEGACY_BAND_INDEXES + "\n" + _IMAGES_DHASH_BAND_INDEXES + "\n" + _DELETED_DHASH_BAND_INDEXES + "\n" + _IMAGES_DAY_INDEX
 
 # 审查候选/回收站 DDL 单一来源：migrations.REVIEW_SCHEMA（similar_review.connect 同样引用它）
 from .migrations import REVIEW_SCHEMA as _REVIEW_DDL  # noqa: E402
 
 SCHEMA = SCHEMA_TABLES + _REVIEW_DDL + SCHEMA_INDEXES
+
+
+# M-20：LIKE 的元字符转义。q 里的 % 和 _ 若不转义会直接变成通配符——
+# 搜「100%」命中所有以 100 开头的文件名、搜「_」命中任意单字符（功能注入，
+# 不是 SQL 注入，但结果同样不可信）。配合 LIKE ? ESCAPE '\' 使用。
+LIKE_ESCAPE = r"ESCAPE '\'"
+LIKE_METACHARS = (("\\", "\\\\"), ("%", "\\%"), ("_", "\\_"))
+
+
+def escape_like(term) -> str:
+    """把用户输入变成 LIKE 的字面量（反斜杠必须最先转义）。"""
+    text = str(term if term is not None else "")
+    for char, replacement in LIKE_METACHARS:
+        text = text.replace(char, replacement)
+    return text
+
+
+def like_contains(term) -> str:
+    """'%…%' 形式的模糊匹配参数：通配符只由本函数添加，不来自用户输入。"""
+    return "%" + escape_like(term) + "%"
 
 
 def configure_conn(conn, readonly=False):
@@ -1128,14 +1161,14 @@ class Database:
     # =====================================================
 
     def _today_bounds(self):
-        """今日（UTC+8）零点与明日零点对应的 UTC 时间串（与 CURRENT_TIMESTAMP 同格式）。"""
-        tz8 = timezone(timedelta(hours=8))
-        start = datetime.now(tz8).replace(hour=0, minute=0, second=0, microsecond=0)
-        fmt = "%Y-%m-%d %H:%M:%S"
-        return (
-            start.astimezone(timezone.utc).strftime(fmt),
-            (start + timedelta(days=1)).astimezone(timezone.utc).strftime(fmt),
-        )
+        """今日（TZ 自然日）零点与明日零点对应的 UTC 时间串（与 CURRENT_TIMESTAMP 同格式）。
+
+        M-32：偏移从 TZ 环境变量推导（Compose 设 Asia/Shanghai，等价于原来的 +8），
+        不再硬编码 UTC+8——TZ 未设置或写成 POSIX 串时也能给出与进程时钟一致的边界。
+        """
+        start = now_local().replace(hour=0, minute=0, second=0, microsecond=0)
+        end = (start + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+        return (to_utc_db(start), to_utc_db(end))
 
     def _today_where(self, column="created_at"):
         """今日过滤的 sargable WHERE 片段，参数由 _today_args 提供。"""
@@ -1316,8 +1349,12 @@ class Database:
             where.append("category=?")
             args.append(str(category))
         if q:
-            like = "%" + str(q) + "%"
-            where.append("(file_path LIKE ? OR channel_title LIKE ? OR channel_key LIKE ?)")
+            like = like_contains(q)
+            where.append(
+                "(file_path LIKE ? " + LIKE_ESCAPE
+                + " OR channel_title LIKE ? " + LIKE_ESCAPE
+                + " OR channel_key LIKE ? " + LIKE_ESCAPE + ")"
+            )
             args.extend([like, like, like])
         if channel:
             where.append("(channel_title=? OR channel_key=?)")
@@ -1342,10 +1379,10 @@ class Database:
         elif ratio in ("square", "方"):
             where.append("abs(width-height)<=50")
         if date_from:
-            where.append("substr(COALESCE(message_date, created_at), 1, 10)>=?")
+            where.append(DATE_DAY_EXPR + ">=?")
             args.append(str(date_from)[:10])
         if date_to:
-            where.append("substr(COALESCE(message_date, created_at), 1, 10)<=?")
+            where.append(DATE_DAY_EXPR + "<=?")
             args.append(str(date_to)[:10])
         if favorite is not None and str(favorite) in ("1", "true", "yes"):
             where.append("favorite=1")
@@ -1424,14 +1461,18 @@ class Database:
             where.append("category=?")
             args.append(str(category))
         if q:
-            like = "%" + str(q) + "%"
-            where.append("(file_path LIKE ? OR channel_title LIKE ? OR channel_key LIKE ?)")
+            like = like_contains(q)
+            where.append(
+                "(file_path LIKE ? " + LIKE_ESCAPE
+                + " OR channel_title LIKE ? " + LIKE_ESCAPE
+                + " OR channel_key LIKE ? " + LIKE_ESCAPE + ")"
+            )
             args.extend([like, like, like])
         where_sql = (" WHERE " + " AND ".join(where)) if where else ""
 
         if group_by == "date":
-            select_key = "substr(COALESCE(message_date, created_at), 1, 10)"
-            select_name = "substr(COALESCE(message_date, created_at), 1, 10)"
+            select_key = DATE_DAY_EXPR
+            select_name = DATE_DAY_EXPR
             order = select_key + " DESC"
         else:
             # 频道分组：key 用 channel_key（唯一，用于筛选），name 用标题
