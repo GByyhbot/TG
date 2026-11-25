@@ -106,6 +106,7 @@ class GalleryHTTPTests(unittest.TestCase):
             finally:
                 from app import similar_review as _review  # C12 连接缓存随临时目录释放
                 _review.close_cached_connections()
+                webapi.close_all_read_conns()  # L-23 只读句柄按线程登记，工作线程的也要收回来
                 if server:
                     server.should_exit = True
                 if thread:

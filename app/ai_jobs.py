@@ -16,21 +16,29 @@ def version_for(cfg):
     return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()
 
 
-def pending_rows(db, version, after=0, limit=64):
-    db.prepare_ai_queue(version)
-    with db._lock:
-        return [dict(r) for r in db.conn.execute("""
-            SELECT i.id, i.file_path, i.channel_title FROM image_ai_results a INDEXED BY idx_ai_queue
+# 队列轮询语句（L-28：命名出来供护栏测试对它做 EXPLAIN QUERY PLAN）。
+PENDING_SQL = """
+            SELECT i.id, i.file_path, i.channel_title FROM image_ai_results a
             JOIN images i ON i.id=a.image_id
             WHERE a.version=? AND a.state='pending' AND i.id>?
               AND i.status='active'
             UNION ALL
-            SELECT i.id, i.file_path, i.channel_title FROM image_ai_results a INDEXED BY idx_ai_queue
+            SELECT i.id, i.file_path, i.channel_title FROM image_ai_results a
             JOIN images i ON i.id=a.image_id
             WHERE a.version=? AND a.state IN ('failed','missing')
               AND a.retry_at<=? AND i.id>? AND i.status='active'
             ORDER BY id LIMIT ?
-        """, (version, after, version, time.time(), after, limit))]
+        """
+
+
+def pending_rows(db, version, after=0, limit=64):
+    db.prepare_ai_queue(version)
+    with db._lock:
+        # L-28：不再写 INDEXED BY。索引名一旦在迁移里改名/重建，硬绑定会让队列
+        # 轮询直接报错；实测（tests/test_concurrency_and_sql.py）无提示时优化器
+        # 依旧走 `SEARCH a USING COVERING INDEX idx_ai_queue`。
+        return [dict(r) for r in db.conn.execute(
+            PENDING_SQL, (version, after, version, time.time(), after, limit))]
 
 
 def record_result(db, image_id, version, state, tags=(), error=''):

@@ -11,6 +11,9 @@ log = logging.getLogger("notify")
 
 SEPARATOR = "━━━━━━━━━━━━━━"
 
+# Bot API 对同一会话约 1 条/秒；切块通知必须按这个间隔顺序发（L-15）。
+BOT_CHUNK_INTERVAL = 1.0
+
 
 def _html(value):
     return escape(str(value), quote=False)
@@ -95,11 +98,18 @@ class TelegramNotify:
         # 统一走 bot 通道（不依赖 userbot 会话状态）；bot 失败时回退 userbot。
         # 超 4096 上限先切块，避免整条消息在两条通道上同时静默失败。
         chunks = self._split_chunks(text)
-        if all(await asyncio.gather(*[self._bot.send(c) for c in chunks])):
+        # L-15：切块以前用 gather 并发发往同一 chat，直接撞 Bot API 的
+        # 「同一会话每秒 1 条」限制——all() 为假后整条走 userbot 回退，
+        # 而 bot 那几块其实已经送达，用户收到重复且乱序的通知。
+        sent = await self._send_bot_chunks(chunks)
+        if sent == len(chunks):
             return True
+        if sent:
+            # 已送达的前缀不能重发，否则又变成双倍消息。
+            log.warning("bot 通知仅送达 %d/%d 块，剩余部分走 userbot 回退", sent, len(chunks))
 
         try:
-            for chunk in chunks:
+            for chunk in chunks[sent:]:
                 await self.client.send_message(
                     target,
                     chunk.strip(),
@@ -112,6 +122,19 @@ class TelegramNotify:
         except Exception:
             log.exception("通知发送失败：%s", target)
             return False
+
+    async def _send_bot_chunks(self, chunks):
+        """顺序发送切块，失败块间隔后重试一次；返回已成功送达的块数。"""
+        sent = 0
+        for chunk in chunks:
+            if not await self._bot.send(chunk):
+                await asyncio.sleep(BOT_CHUNK_INTERVAL)
+                if not await self._bot.send(chunk):
+                    break
+            sent += 1
+            if sent < len(chunks):
+                await asyncio.sleep(BOT_CHUNK_INTERVAL)
+        return sent
 
     async def notify(self, text):
         """safe_notify(kind="notify") 的目标方法：与 send 同义。"""

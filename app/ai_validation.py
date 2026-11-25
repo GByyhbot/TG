@@ -2,6 +2,7 @@
 """AI 分类验证集、人工复核与逐标签评估。"""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import tempfile
@@ -41,6 +42,16 @@ def _curve_points(rows):
     return points
 
 
+def _curve_signature(rows):
+    """曲线只取决于「已复核样本的 (分数, 人工真值) 集合」，用它做复用键（L-25）。
+
+    `/admin/ai-classify` 每次渲染都会走 summary→_enrich_metric，以前无条件对每个
+    标签重跑 16 个阈值点；样本几百条时是几十毫秒级、且跑在 webapi 的事件循环上。
+    """
+    payload = repr(sorted((round(float(s), 6), bool(e)) for s, e in rows)).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()[:16]
+
+
 def _path(data_dir):
     return Path(data_dir) / "ai-validation.json"
 
@@ -75,14 +86,9 @@ def save(data_dir, value):
 def generate_candidates(db, labels, data_dir, per_kind=30):
     """追加一轮正/负候选；保留旧轮次及人工结果，不重复抽取同一标签图片。"""
     labels = [str(x).strip() for x in labels if str(x).strip()]
-    rows = []
-    cursor = 0
-    while True:
-        page = [dict(r) for r in db.image_records_after(cursor, limit=500)]
-        if not page:
-            break
-        cursor = int(page[-1]["id"])
-        rows.extend(r for r in page if r.get("status") == "active")
+    # L-11/L-25：分页口径收进 Database.iter_validation_rows，active 过滤交给 SQL；
+    # 这里只需要 id/file_path/tags，不再把全库整行读进内存。
+    rows = list(db.iter_validation_rows())
     with _LOCK:
         data = load(data_dir)
         items = list(data.get("items", []))
@@ -155,14 +161,9 @@ def generate_stratified_candidates(
     explicit=True ：labels 为指定标签列表，只对它们生成（稀缺标签补样本用）。
     """
     labels = [str(x).strip() for x in labels if str(x).strip()]
-    rows = []
-    cursor = 0
-    while True:
-        page = [dict(r) for r in db.image_records_after(cursor, limit=500)]
-        if not page:
-            break
-        cursor = int(page[-1]["id"])
-        rows.extend(r for r in page if r.get("status") == "active")
+    # L-11/L-25：分页口径收进 Database.iter_validation_rows，active 过滤交给 SQL；
+    # 这里只需要 id/file_path/tags，不再把全库整行读进内存。
+    rows = list(db.iter_validation_rows())
 
     with _LOCK:
         initial = load(data_dir)
@@ -463,6 +464,7 @@ def _compute_metrics(items, cfg=None):
             "threshold": threshold,
             "suggested_threshold": suggested_threshold,
             "curve": _curve_points(rows) if rows else [],
+            "curve_sig": _curve_signature(rows),
         })
     return metrics
 def _enrich_metric(metric, items, cfg=None):
@@ -501,6 +503,9 @@ def _enrich_metric(metric, items, cfg=None):
     current = _threshold_stats(rows, current_threshold)
     suggested_threshold = _best_threshold(rows, current_threshold)
     suggested = _threshold_stats(rows, suggested_threshold)
+    # L-25：样本分数分布没变就复用评估时落盘的曲线，渲染不再重跑 16 个阈值点。
+    sig = _curve_signature(rows)
+    curve = result.get("curve") if result.get("curve_sig") == sig else _curve_points(rows)
     result.update(
         samples=len(label_items), positive=positive, negative=negative,
         threshold=current_threshold,
@@ -513,7 +518,8 @@ def _enrich_metric(metric, items, cfg=None):
         suggested_recall=suggested["recall"],
         suggested_f1=suggested["f1"],
         suggested_f05=suggested["f05"],
-        curve=_curve_points(rows),
+        curve=curve,
+        curve_sig=sig,
     )
     current_f05 = current["f05"]
     if (

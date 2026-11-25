@@ -15,7 +15,9 @@ log = logging.getLogger("tgcollector")
 # 数据库结构
 # =========================================================
 
-# cache_size 与 configure_conn 对齐为 8 MiB（此处曾写 −1024，把主连接降回 1 MiB——C8 根因）
+# cache_size 与 configure_conn 对齐为 8 MiB（此处曾写 −1024，把主连接降回 1 MiB——C8 根因）。
+# 下面的 temp_store / wal_autocheckpoint 同时由 configure_conn 逐连接下发（L-24）：
+# 建库 PRAGMA 只作用于首次建表的主连接，新开的读连接拿不到。
 SCHEMA_TABLES = """
 PRAGMA journal_mode=WAL;
 PRAGMA synchronous=NORMAL;
@@ -182,16 +184,25 @@ def like_contains(term) -> str:
 
 
 def configure_conn(conn, readonly=False):
-    """每连接 PRAGMA 统一入口：忙等待 / 缓存 / WAL 与同步策略。
+    """每连接 PRAGMA 统一入口：忙等待 / 缓存 / WAL 与落盘策略。
 
     所有新建连接（主库、webapi 只读与可写、similar_review）都应经过这里，
     避免 SCHEMA 里的 PRAGMA 只在主连接首次建库时生效一次的问题。
-    readonly 连接跳过需要写权限的 journal_mode / synchronous 设置。"""
+    readonly 连接跳过需要写权限的 journal_mode / synchronous 设置。
+
+    L-24：`temp_store` 与 `wal_autocheckpoint` 以前只写在 SCHEMA_TABLES，
+    只有首次建库的那条主连接拿到，其余连接全用默认值——同一份数据在不同
+    连接上的排序落盘与 checkpoint 节奏都不一样，性能与抖动都无法复现。
+    注：`mmap_size` 刻意保持默认关闭——库文件在 NAS 的 SMB 挂载上，
+    mmap 遇网络中断会以 SIGBUS 直接打死进程（见 docs/OPERATIONS.md）。
+    """
     if not readonly:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=NORMAL")
     conn.execute("PRAGMA busy_timeout=30000")
     conn.execute("PRAGMA cache_size=-8192")  # 8 MiB 页缓存：画廊/统计查询少打盘
+    conn.execute("PRAGMA temp_store=FILE")  # 排序/临时表落盘，不给 1GiB 容器加内存压力
+    conn.execute("PRAGMA wal_autocheckpoint=1000")  # 与建库时同一 checkpoint 节奏
 
 
 class Database:
@@ -586,6 +597,40 @@ class Database:
         while True:
             rows = self.conn.execute(
                 "SELECT id, phash, dhash FROM images "
+                "WHERE id>? AND status='active' ORDER BY id LIMIT ?",
+                (cursor_id, size),
+            ).fetchall()
+            if not rows:
+                return
+            yield from (dict(row) for row in rows)
+            cursor_id = rows[-1]['id']
+
+    def iter_image_records(self, batch=512):
+        """按 id 游标分页遍历全库记录：唯一的「整库遍历」口径（L-11）。
+
+        以前 main.iter_image_records 与 ai_validation 两处各写一份 while 分页，
+        批大小、游标推进、空页判定都可能悄悄走偏。
+        """
+        cursor_id = 0
+        size = max(1, int(batch))
+        while True:
+            rows = self.image_records_after(cursor_id, limit=size)
+            if not rows:
+                return
+            yield from (dict(row) for row in rows)
+            cursor_id = rows[-1]['id']
+
+    def iter_validation_rows(self, batch=1000):
+        """验证集候选生成用的窄列游标：active 过滤交给 SQL（L-25）。
+
+        与 iter_hash_records 同一思路——调用方只需要 id/file_path/tags，
+        把 13 列整行摊进内存会让候选生成的峰值跟库大小成正比。
+        """
+        cursor_id = 0
+        size = max(1, int(batch))
+        while True:
+            rows = self.conn.execute(
+                "SELECT id, file_path, tags FROM images "
                 "WHERE id>? AND status='active' ORDER BY id LIMIT ?",
                 (cursor_id, size),
             ).fetchall()

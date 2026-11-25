@@ -14,8 +14,12 @@ class FakeDB:
             {'id': 3, 'file_path': 'c.jpg', 'tags': '', 'status': 'active'},
         ]
 
-    def image_records_after(self, cursor, limit=500):
-        return [x for x in self.rows if x['id'] > cursor][:limit]
+    def iter_validation_rows(self, batch=1000):
+        # 与 Database.iter_validation_rows 同一契约：只给 id/file_path/tags，
+        # active 过滤在这一层做完（真实现交给 SQL）。
+        for row in self.rows:
+            if row['status'] == 'active':
+                yield {k: row[k] for k in ('id', 'file_path', 'tags')}
 
 
 class ValidationTests(unittest.TestCase):

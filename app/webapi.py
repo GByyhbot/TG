@@ -5,6 +5,7 @@
 from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager, suppress
+import atexit
 import base64
 import io
 import logging
@@ -13,6 +14,7 @@ import random
 import re
 import secrets
 import shutil
+import sqlite3
 import threading
 import time
 import hashlib
@@ -744,24 +746,112 @@ async def api_wallpaper(request: Request = None):
 # 图库高级查询（DB 驱动）：搜索 / 高级筛选 / 相册分组
 # =========================================================
 
-def _db_conn():
-    """打开只读数据库连接（WAL 模式支持并发读取）。"""
-    import sqlite3
+class _SharedReadConn(sqlite3.Connection):
+    """复用的只读连接：调用方的 `conn.close()` 只表示本轮用完（L-23）。
+
+    webapi 的 handler 已落在线程池里跑（H-07），线程数远小于请求数，而以前每个
+    请求都要 connect + 4 条 PRAGMA。句柄按线程登记在 _READ_CONNS（见 _db_conn），
+    真正关闭发生在库文件被替换、进程退出或测试清理临时库时。
+    """
+
+    def close(self):  # noqa: A003 - 语义就是「不关」，句柄由缓存持有
+        return None
+
+
+# thread.ident -> (db 路径, 文件身份, 连接)。用普通字典而不是 threading.local，
+# 是因为清理临时库/停机时持有句柄的是线程池里的工作线程，测试与退出流程
+# 拿不到它们的线程本地值，只能按登记表逐条关闭。
+_READ_CONNS = {}
+_READ_CONNS_LOCK = threading.Lock()
+
+
+def _db_path():
+    return os.path.join(os.getenv("TG_DATA_DIR", "/data"), "collector.db")
+
+
+def _file_identity(path):
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_dev, st.st_ino)
+
+
+def _open_read_conn(path):
     from .db import configure_conn
-    db_path = os.path.join(os.getenv("TG_DATA_DIR", "/data"), "collector.db")
-    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=10)
+    # check_same_thread=False：跨线程误用由 _READ_CONNS 的线程键挡住，
+    # 关掉 sqlite 自带的线程检查才能让退出流程/测试从别的线程释放句柄。
+    conn = sqlite3.connect(
+        f"file:{path}?mode=ro",
+        uri=True,
+        timeout=10,
+        factory=_SharedReadConn,
+        check_same_thread=False,
+    )
     conn.row_factory = sqlite3.Row
     configure_conn(conn, readonly=True)
     conn.execute("PRAGMA query_only=ON")
     return conn
 
 
+def _db_conn():
+    """打开或复用当前线程的只读数据库连接（WAL 模式支持并发读取）。"""
+    path = _db_path()
+    identity = _file_identity(path)
+    key = threading.get_ident()
+    with _READ_CONNS_LOCK:
+        cached = _READ_CONNS.get(key)
+        # 缓存键同时看路径：库目录换了（测试临时库 / TG_DATA_DIR 改动）不能继续沿用，
+        # 只靠 inode 推断读的是哪个文件太脆。
+        if cached is not None and identity is not None and cached[0:2] == (path, identity):
+            return cached[2]
+        _READ_CONNS.pop(key, None)
+    if cached is not None:
+        # 本线程的库文件被换过（备份还原/重建）：旧句柄还指向已删除的 inode。
+        sqlite3.Connection.close(cached[2])
+    conn = _open_read_conn(path)
+    with _READ_CONNS_LOCK:
+        _READ_CONNS[key] = (path, identity, conn)
+    return conn
+
+
+def close_thread_read_conn():
+    """释放本线程缓存的只读句柄；没有可释放的句柄时返回 False。"""
+    with _READ_CONNS_LOCK:
+        cached = _READ_CONNS.pop(threading.get_ident(), None)
+    if cached is None:
+        return False
+    sqlite3.Connection.close(cached[2])
+    return True
+
+
+def close_all_read_conns():
+    """释放全部线程缓存的只读句柄，返回释放条数。
+
+    句柄登记在带线程键的字典里，正是为了让「不是持有者的代码」也能收手：测试删临时库、
+    或运维要把 collector.db 整体移走时，工作线程不会再有机会跑到 _db_conn 里去关旧句柄。
+    只在没有并发读的时候调用——从别的线程关闭连接会让正在用它的请求报错。
+    """
+    with _READ_CONNS_LOCK:
+        entries = list(_READ_CONNS.items())
+        _READ_CONNS.clear()
+    for _key, (_path, _identity, conn) in entries:
+        try:
+            sqlite3.Connection.close(conn)
+        except Exception:
+            log.debug("只读连接释放失败", exc_info=True)
+    return len(entries)
+
+
+# 与 similar_review._CONN_CACHE 同一口径（M-31）：缓存的连接随进程结束一起关，
+# 不靠解释器退出时 GC 顺带处理。
+atexit.register(close_all_read_conns)
+
+
 def _db_conn_rw():
-    """打开可写数据库连接（收藏/标签等写操作使用）。"""
-    import sqlite3
+    """打开可写数据库连接（收藏/标签等写操作使用，不做缓存）。"""
     from .db import configure_conn
-    db_path = os.path.join(os.getenv("TG_DATA_DIR", "/data"), "collector.db")
-    conn = sqlite3.connect(db_path, timeout=15)
+    conn = sqlite3.connect(_db_path(), timeout=15)
     conn.row_factory = sqlite3.Row
     configure_conn(conn)
     return conn

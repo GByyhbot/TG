@@ -240,7 +240,52 @@ PROCESS_SLOT_LIMIT = max(
     1,
     int((CFG.get("download", {}) or {}).get("concurrency", 2) or 2),
 )
-PROCESS_SLOTS = asyncio.Semaphore(PROCESS_SLOT_LIMIT)
+class SlotLimiter:
+    """并发闸：限额可在运行期改，改的是同一个对象而不是换一个 Semaphore（L-03）。
+
+    换 `asyncio.Semaphore` 的坏处是已持锁的任务继续用旧闸、新任务用新闸，
+    两批并发短暂叠加（把并发从 2 调到 4 的瞬间可能跑 6 个下载）。
+    这里以「活跃数 vs 当前限额」判定，调大立即放行更多、调小不强行抢占。
+    """
+
+    def __init__(self, limit):
+        self._limit = max(1, int(limit))
+        self._active = 0
+        self._cond = asyncio.Condition()
+
+    @property
+    def limit(self):
+        return self._limit
+
+    @property
+    def active(self):
+        return self._active
+
+    async def acquire(self):
+        async with self._cond:
+            while self._active >= self._limit:
+                await self._cond.wait()
+            self._active += 1
+
+    async def release(self):
+        async with self._cond:
+            self._active = max(0, self._active - 1)
+            self._cond.notify()
+
+    async def reconfigure(self, limit):
+        async with self._cond:
+            self._limit = max(1, int(limit))
+            self._cond.notify_all()
+
+    async def __aenter__(self):
+        await self.acquire()
+        return self
+
+    async def __aexit__(self, *exc_info):
+        await self.release()
+
+
+PROCESS_SLOTS = SlotLimiter(PROCESS_SLOT_LIMIT)
 
 
 @asynccontextmanager
@@ -265,6 +310,25 @@ MAINTENANCE_LOCK = asyncio.Lock()
 HEAVY_TASK_LOCK = asyncio.Lock()
 DYNAMIC_TASKS = set()
 NAMED_TASKS = {}
+# 常驻后台任务登记表：任务名 -> task（L-12）。进程退出时按登记表统一取消。
+RESIDENT_TASKS = {}
+
+
+def spawn_resident(coro, name):
+    """启动一个常驻任务并登记，退出流程因此不需要再手工罗列它（L-12）。
+
+    原写法是 main() 里 11 个 `asyncio.create_task(...)` 再逐个塞进一个局部列表：
+    新增常驻任务只要忘了加进列表，它就会带着连接活到进程被强杀。
+    """
+    task = asyncio.create_task(coro, name=name)
+    RESIDENT_TASKS[name] = task
+
+    def _forget(done, key=name):
+        if RESIDENT_TASKS.get(key) is done:
+            RESIDENT_TASKS.pop(key, None)
+
+    task.add_done_callback(_forget)
+    return task
 
 # 后台任务优雅取消钩子：label -> callable（设置任务自身的取消标志）。
 # 未注册钩子的任务由 request_cancel 直接取消 asyncio task。
@@ -1151,6 +1215,8 @@ async def resolve_channels():
         return
 
     resolved_count = 0
+    # L-16：整轮解析共用一本计数账，结束后一次性落盘（原来每频道读+写各一次）。
+    guard_ledger = channel_guard.FailureLedger(DATA_DIR)
 
     for info in entries:
 
@@ -1230,7 +1296,7 @@ async def resolve_channels():
                 entity_id
             ] = resolved
 
-            channel_guard.record_success(DATA_DIR, source)
+            guard_ledger.record_success(source)
             resolved_count += 1
 
             log.info(
@@ -1246,7 +1312,7 @@ async def resolve_channels():
         except Exception as error:
 
             error_kind = channel_guard.classify_error(error)
-            fail_count = channel_guard.record_failure(DATA_DIR, source, repr(error))
+            fail_count = guard_ledger.record_failure(source, repr(error))
 
             log.exception(
                 (
@@ -1268,6 +1334,10 @@ async def resolve_channels():
                     f"连续失败：{fail_count} 次"
                 ),
             )
+
+    # L-16：本轮计数一次性落盘，且放到工作线程——NAS 卡住时不会把主循环一起拖住，
+    # 后面的 prune 判定要继续读这份最新计数。
+    await asyncio.to_thread(guard_ledger.flush)
 
     # ── 失效频道源自动清除 ─────────────────────────────
     # M-02：原子替换——clear 与 update 之间无 await，事件循环不会观察到中间态
@@ -1291,6 +1361,14 @@ async def resolve_channels():
 
 
 _AUTO_PRUNE_RUNNING = False
+
+
+async def _clear_guard_counters(candidates):
+    """一批候选合并成「读一次 + 写一次」，且写盘不在事件循环上（L-16）。"""
+    ledger = channel_guard.FailureLedger(DATA_DIR)
+    for source in candidates:
+        ledger.record_success(source)
+    await asyncio.to_thread(ledger.flush)
 
 
 async def auto_prune_dead_sources(candidates, counters, threshold):
@@ -1324,16 +1402,14 @@ async def auto_prune_dead_sources(candidates, counters, threshold):
     )
     if not still_present:
         log.info("自动清除候选已不在配置中（用户手动移除），仅清除计数器：%s", ", ".join(candidates))
-        for source in candidates:
-            channel_guard.record_success(DATA_DIR, source)
+        await _clear_guard_counters(candidates)
         return
 
     _AUTO_PRUNE_RUNNING = True
     try:
         # 先清计数器：写回触发的嵌套重解析不再把这批 source 视为候选；
         # 写回失败时计数从零重新累计（下一轮失败会重建），可接受。
-        for source in candidates:
-            channel_guard.record_success(DATA_DIR, source)
+        await _clear_guard_counters(candidates)
 
         report_cell = {}
 
@@ -1384,13 +1460,13 @@ async def apply_runtime_config(channels=None):
     DOWNLOAD_LIMITER.reconfigure(CFG.get("download", {}) or {})
     _AI_CACHE.update(ts=0.0, cfg=None)
     _RULE_CACHE.update(ts=0.0, rules=[])
-    # 下载并发数热更新：信号量在导入时按旧配置创建，
-    # 不重建的话该设置只能靠重启生效。
-    global PROCESS_SLOTS, PROCESS_SLOT_LIMIT
+    # 下载并发数热更新：闸在导入时按旧配置创建，不重设的话该设置只能靠重启生效。
+    global PROCESS_SLOT_LIMIT
     slots = max(1, int((CFG.get("download", {}) or {}).get("concurrency", 2) or 2))
     if slots != PROCESS_SLOT_LIMIT:
         PROCESS_SLOT_LIMIT = slots
-        PROCESS_SLOTS = asyncio.Semaphore(slots)
+        # L-03：改同一个闸的限额，不再换一个 Semaphore。
+        await PROCESS_SLOTS.reconfigure(slots)
         log.info("下载并发数已调整为 %s", slots)
     try:
         _CONFIG_STATE["mtime_ns"] = CONFIG_PATH.stat().st_mtime_ns
@@ -1398,7 +1474,10 @@ async def apply_runtime_config(channels=None):
         pass
     if channels is not None or channels_changed:
         await resolve_channels()
-        start_background(download_history(), "配置补采")
+        # L-03：补采只在频道表真的变了以后跑。以前任何一次保存（改并发数、改关键词）
+        # 都会起一轮全量历史扫描——靠 cursor 兜住不重复下载，但白扫一遍旧消息。
+        if channels_changed:
+            start_background(download_history(), "配置补采")
 
 
 async def config_watch_task():
@@ -2857,14 +2936,8 @@ async def daily_task(name, run, *, get_schedule, heavy=True, mark_before_run=Fal
 
 
 def iter_image_records(batch=512):
-    """按 id 升序分页遍历全库图片记录，避免一次性载入全表。"""
-    cursor_id = 0
-    while True:
-        rows = [dict(r) for r in DB.image_records_after(cursor_id, limit=batch)]
-        if not rows:
-            return
-        yield from rows
-        cursor_id = rows[-1]["id"]
+    """按 id 升序分页遍历全库图片记录（口径在 Database.iter_image_records，L-11）。"""
+    yield from DB.iter_image_records(batch)
 
 
 async def dedupe_task():
@@ -3576,9 +3649,7 @@ async def main():
 
     await resolve_channels()
 
-    config_task_runner = asyncio.create_task(
-        config_watch_task()
-    )
+    spawn_resident(config_watch_task(), "config_watch")
 
     # -----------------------------------------------------
     # 启动通知
@@ -3603,52 +3674,19 @@ async def main():
         )
 
     # -----------------------------------------------------
-    # 启动历史补采
+    # 启动常驻后台任务（L-12：登记在 RESIDENT_TASKS，退出时统一取消）
     # -----------------------------------------------------
 
-    history_task = asyncio.create_task(
-        download_history()
-    )
-    
-    index_task_runner = asyncio.create_task(
-        index_task()
-    )
-
-    connection_task_runner = asyncio.create_task(
-        connection_monitor_task()
-    )
-
-    maintenance_task_runner = asyncio.create_task(
-        database_maintenance_task()
-    )
-
-    disk_alert_task_runner = asyncio.create_task(
-        disk_alert_task()
-    )
-
-    dedupe_task_runner = asyncio.create_task(
-        dedupe_task()
-    )
-
-    channel_recheck_task_runner = asyncio.create_task(
-        channel_recheck_task()
-    )
-
-    cleanup_task_runner = asyncio.create_task(
-        cleanup_task()
-    )
-
-    stall_monitor_task_runner = asyncio.create_task(
-        stall_monitor_task()
-    )
-
-    # -----------------------------------------------------
-    # 启动日报
-    # -----------------------------------------------------
-
-    report_task = asyncio.create_task(
-        daily_report_task()
-    )
+    spawn_resident(download_history(), "history_backfill")
+    spawn_resident(index_task(), "indexer")
+    spawn_resident(connection_monitor_task(), "connection_monitor")
+    spawn_resident(database_maintenance_task(), "db_maintenance")
+    spawn_resident(disk_alert_task(), "disk_alert")
+    spawn_resident(dedupe_task(), "dedupe")
+    spawn_resident(channel_recheck_task(), "channel_recheck")
+    spawn_resident(cleanup_task(), "cleanup")
+    spawn_resident(stall_monitor_task(), "stall_monitor")
+    spawn_resident(daily_report_task(), "daily_report")
 
     # -----------------------------------------------------
     # 保持运行
@@ -3692,25 +3730,16 @@ async def main():
                 admin_server.stop
             )
 
-        background_tasks = [
-            config_task_runner,
-            history_task,
-            index_task_runner,
-            connection_task_runner,
-            maintenance_task_runner,
-            disk_alert_task_runner,
-            dedupe_task_runner,
-            channel_recheck_task_runner,
-            cleanup_task_runner,
-            stall_monitor_task_runner,
-        ]
-        background_tasks.append(report_task)
-        for task in background_tasks:
+        # L-12：取消清单来自登记结果，不再手工罗列——新增常驻任务忘了加列表，
+        # 以前会一直活到进程被强杀。
+        residents = [t for t in RESIDENT_TASKS.values() if not t.done()]
+        for task in residents:
             task.cancel()
-        await asyncio.gather(
-            *background_tasks,
-            return_exceptions=True,
-        )
+        if residents:
+            await asyncio.gather(
+                *residents,
+                return_exceptions=True,
+            )
 
         dynamic_tasks = list(DYNAMIC_TASKS)
         for task in dynamic_tasks:

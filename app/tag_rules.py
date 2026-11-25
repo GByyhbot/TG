@@ -89,17 +89,20 @@ def match_tags(
             continue
         if r["channel"] and r["channel"] != channel_key:
             continue
-        if r["min_width"] and width and width < r["min_width"]:
+        # L-17：尺寸/体积未知（0）时 `min_*` 视为不满足，否则无元数据的图片会被
+        # 直接打上「高清精选」这类下限标签；`max_*` 仍放行——未知值证明不了越界。
+        if r["min_width"] and (not width or width < r["min_width"]):
             continue
         if r["max_width"] and width and width > r["max_width"]:
             continue
-        if r["min_height"] and height and height < r["min_height"]:
+        if r["min_height"] and (not height or height < r["min_height"]):
             continue
         if r["max_height"] and height and height > r["max_height"]:
             continue
-        if r["min_size_mb"] and size_bytes:
-            if size_bytes < r["min_size_mb"] * 1024 * 1024:
-                continue
+        if r["min_size_mb"] and (
+            not size_bytes or size_bytes < r["min_size_mb"] * 1024 * 1024
+        ):
+            continue
         if r["max_size_mb"] and size_bytes:
             if size_bytes > r["max_size_mb"] * 1024 * 1024:
                 continue

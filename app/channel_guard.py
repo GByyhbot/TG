@@ -39,26 +39,56 @@ def save_failures(data_dir, counters):
     os.replace(tmp, path)
 
 
+class FailureLedger:
+    """一轮解析共用一本账：读一次、内存里改、结束时写一次（L-16）。
+
+    `resolve_channels` 原本对每个 source 各做一次「读 JSON → 改 → 原子写」，
+    N 个频道就是 2N 次同步 IO 且全跑在主循环上；NAS 抖动时整条解析被拖住。
+    """
+
+    def __init__(self, data_dir):
+        self.data_dir = data_dir
+        self.counters = load_failures(data_dir)
+        self.dirty = False
+
+    def record_failure(self, source, error_text):
+        """某 source 解析失败：计数 +1，返回最新计数（不落盘）。"""
+        key = str(source)
+        entry = self.counters.get(key) or {}
+        entry["count"] = int(entry.get("count") or 0) + 1
+        entry["last_error"] = str(error_text)[:300]
+        entry["last_at"] = to_utc_iso()  # M-32：落盘时间统一走 common.to_utc_iso()
+        self.counters[key] = entry
+        self.dirty = True
+        return entry["count"]
+
+    def record_success(self, source):
+        """某 source 解析成功：清除其失败计数（不落盘）。"""
+        if self.counters.pop(str(source), None) is not None:
+            self.dirty = True
+
+    def flush(self):
+        """有变更才写盘，返回是否真的写了。"""
+        if not self.dirty:
+            return False
+        save_failures(self.data_dir, self.counters)
+        self.dirty = False
+        return True
+
+
 def record_failure(data_dir, source, error_text):
-    """某 source 解析失败：计数 +1，记录最近错误与时间，返回最新计数。"""
-    counters = load_failures(data_dir)
-    key = str(source)
-    entry = counters.get(key) or {}
-    entry["count"] = int(entry.get("count") or 0) + 1
-    entry["last_error"] = str(error_text)[:300]
-    entry["last_at"] = to_utc_iso()  # M-32：落盘时间统一走 common.to_utc_iso()
-    counters[key] = entry
-    save_failures(data_dir, counters)
-    return entry["count"]
+    """单条失败即落盘的便捷封装（整轮批量请用 FailureLedger）。"""
+    ledger = FailureLedger(data_dir)
+    count = ledger.record_failure(source, error_text)
+    ledger.flush()
+    return count
 
 
 def record_success(data_dir, source):
-    """某 source 解析成功：清除其失败计数（如有）。"""
-    counters = load_failures(data_dir)
-    key = str(source)
-    if key in counters:
-        del counters[key]
-        save_failures(data_dir, counters)
+    """单条成功即落盘的便捷封装（整轮批量请用 FailureLedger）。"""
+    ledger = FailureLedger(data_dir)
+    ledger.record_success(source)
+    ledger.flush()
 
 
 def prune_candidates(counters, threshold):
