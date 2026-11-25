@@ -1,8 +1,9 @@
-﻿import asyncio
+import asyncio
 import base64
 import binascii
 import hmac
 import html
+import json
 import logging
 import os
 import re
@@ -122,6 +123,24 @@ def _rule_value(rules, key):
     return html.escape(str(value), quote=True) if value != "" else ""
 
 
+def _js_attr(text):
+    """把文案变成能安全放进 onclick 属性里的 JS 字符串（M34）。
+
+    两层转义各管一件事：`json.dumps` 处理 JS 层的引号与反斜杠，
+    `html.escape(quote=True)` 处理属性层的 `"`；浏览器解析属性时先解码 HTML 实体，
+    所以 JS 拿到的仍是原文。只写 `html.escape` 不够——标签名里的 `'` 会截断单引号字符串。
+    """
+    return html.escape(json.dumps(str(text), ensure_ascii=False), quote=True)
+
+
+BACKEND_TEXT_MAP = {'ov-gpu': '核显 GPU（OpenVINO）', 'ort-cpu': 'CPU（onnxruntime）'}
+
+
+def backend_text(backend):
+    """推理设备文案的唯一映射（概览卡与 AI 页共用，D3 口径：/api/status.inference_backend）。"""
+    return BACKEND_TEXT_MAP.get(backend, '未知' if backend else '尚未加载模型')
+
+
 def _render_dashboard(status, csrf_token, backups=None):
     if not status:
         return ""
@@ -235,11 +254,10 @@ def _render_dashboard(status, csrf_token, backups=None):
         last_image_html = '<p class="last-image muted" id="last-image"><b>最近入库</b> <span>尚无入库图片</span></p>'
     token = html.escape(csrf_token, quote=True)
     # 推理设备卡（D3 口径：/api/status.inference_backend；OCR 设计固定 CPU，不新造字段）
-    backend_text_map = {'ov-gpu': '核显 GPU（OpenVINO）', 'ort-cpu': 'CPU（onnxruntime）'}
     _bk = status.get('inference_backend')
-    inference_text = backend_text_map.get(_bk, ('未知' if _bk else '尚未加载模型'))
+    inference_text = backend_text(_bk)
     _fb = int(status.get('inference_fallback_count') or 0)
-    _fb_at = str(status.get('inference_last_fallback') or '')
+    _fb_at = html.escape(str(status.get('inference_last_fallback') or ''), quote=True)
     inference_sub = 'CLIP·NudeNet · OCR：CPU（设计固定）'
     inference_title = inference_sub
     if _fb > 0:
@@ -363,9 +381,9 @@ def _render_dashboard(status, csrf_token, backups=None):
 
 
 def _read_public_api_key():
-    """读取公开随机图 API 秘钥（管理页展示用）。
+    """读取公开随机图 API 密钥（管理页展示用）。
     读取失败时按"未启用"展示，与 webapi 的 fail-closed 校验口径一致，
-    避免把从未生效的默认秘钥当作可用凭据渲染出来。"""
+    避免把从未生效的默认密钥当作可用凭据渲染出来。"""
     try:
         import yaml
         with open(os.getenv("TG_CONFIG", "/app/config.yaml"), encoding="utf-8") as _f:
@@ -376,15 +394,18 @@ def _read_public_api_key():
         return "", False
 
 
-def _render_api_panel(csrf_token, pub_key, pub_enabled):
+def _render_api_panel(csrf_token, pub_key, pub_enabled, error=""):
     """渲染公开随机图 API 配置面板（供独立页面与主页复用）。"""
     badge = "on" if pub_enabled else "off"
     status = "已启用" if pub_enabled else "未启用"
+    key_attrs = field_error_attrs("api-key", error)
+    # 密钥来自配置文件，可能含 `"`：输入框与四个 data-copy 属性共用同一份转义值（M34）
+    pub_key_attr = html.escape(str(pub_key), quote=True)
     return f"""<section class="config-section" id="public-api" aria-labelledby="public-api-title">
 
     <div class="config-heading">
 
-      <div><span class="eyebrow">API MANAGEMENT</span><h2 id="public-api-title">API 管理</h2><p>管理公开随机图片接口的启用状态与访问秘钥，修改后立即生效。</p></div>
+      <div><span class="eyebrow">API MANAGEMENT</span><h2 id="public-api-title">API 管理</h2><p>管理公开随机图片接口的启用状态与访问密钥，修改后立即生效。</p></div>
 
       <span class="api-badge {badge}"><i></i>{status}</span>
 
@@ -394,7 +415,7 @@ def _render_api_panel(csrf_token, pub_key, pub_enabled):
 
       <div class="api-card api-setup">
 
-        <div class="api-card-head"><b>接口秘钥</b></div>
+        <div class="api-card-head"><b>接口密钥</b></div>
 
         <form method="post" action="/admin/api-key" class="api-key-form">
 
@@ -402,14 +423,16 @@ def _render_api_panel(csrf_token, pub_key, pub_enabled):
 
           <div class="api-key-row">
 
-            <label class="sr-only" for="api-key-input">接口秘钥</label>
-            <input id="api-key-input" type="text" name="api_key" value="{pub_key}" maxlength="64" required pattern="[A-Za-z0-9_\\-]{{4,64}}" autocomplete="off" spellcheck="false">
+            <label class="sr-only" for="api-key-input">接口密钥</label>
+            <input id="api-key-input" type="text" name="api_key" value="{pub_key_attr}" maxlength="64" required pattern="[A-Za-z0-9_\\-]{{4,64}}" autocomplete="off" spellcheck="false"{key_attrs}>
 
-            <button type="submit" class="primary">保存秘钥</button>
+            <button type="submit" class="primary">保存密钥</button>
 
           </div>
 
           <small class="api-hint">仅字母 / 数字 / 下划线 / 短横线（4-64 位），保存后立即生效，无需重启。</small>
+
+          <small class="ui-help ui-field-error" role="alert" id="err-api-key">{html.escape(error)}</small>
 
         </form>
 
@@ -419,13 +442,13 @@ def _render_api_panel(csrf_token, pub_key, pub_enabled):
 
         <div class="api-card-head"><b>用法示例</b><span class="api-examples-hint">点击复制</span></div>
 
-        <div class="code-line"><span class="code-tag">随机图</span><code>/api/random?api_key=KEY</code><button type="button" class="copy-btn" data-copy="/api/random?api_key={pub_key}">复制</button></div>
+        <div class="code-line"><span class="code-tag">随机图</span><code>/api/random?api_key=KEY</code><button type="button" class="copy-btn" data-copy="/api/random?api_key={pub_key_attr}">复制</button></div>
 
-        <div class="code-line"><span class="code-tag">指定分类</span><code>/api/random?type=coser&amp;api_key=KEY</code><button type="button" class="copy-btn" data-copy="/api/random?type=coser&amp;api_key={pub_key}">复制</button></div>
+        <div class="code-line"><span class="code-tag">指定分类</span><code>/api/random?type=coser&amp;api_key=KEY</code><button type="button" class="copy-btn" data-copy="/api/random?type=coser&amp;api_key={pub_key_attr}">复制</button></div>
 
-        <div class="code-line"><span class="code-tag">批量 N 张</span><code>/api/random?count=10&amp;api_key=KEY</code><button type="button" class="copy-btn" data-copy="/api/random?count=10&amp;api_key={pub_key}">复制</button></div>
+        <div class="code-line"><span class="code-tag">批量 N 张</span><code>/api/random?count=10&amp;api_key=KEY</code><button type="button" class="copy-btn" data-copy="/api/random?count=10&amp;api_key={pub_key_attr}">复制</button></div>
 
-        <div class="code-line"><span class="code-tag">返回 JSON</span><code>/api/random?format=json&amp;api_key=KEY</code><button type="button" class="copy-btn" data-copy="/api/random?format=json&amp;api_key={pub_key}">复制</button></div>
+        <div class="code-line"><span class="code-tag">返回 JSON</span><code>/api/random?format=json&amp;api_key=KEY</code><button type="button" class="copy-btn" data-copy="/api/random?format=json&amp;api_key={pub_key_attr}">复制</button></div>
 
       </div>
 
@@ -434,51 +457,55 @@ def _render_api_panel(csrf_token, pub_key, pub_enabled):
   </section>"""
 
 
-def _build_category_rows(channels, status):
-    """生成分类配置行 HTML 列表（供主页与独立分类页复用）。"""
-    category_counts = {
-        str(item.get("category")): int(item.get("count", 0))
-        for item in (status or {}).get("category_rows", [])
-    }
-    rows = []
-    for index, channel in enumerate(channels):
-        raw_name = str(channel.get("name", ""))
-        name = html.escape(raw_name, quote=True)
-        raw_category = str(channel.get("category", ""))
-        category = html.escape(raw_category, quote=True)
-        raw_sources = [str(source) for source in channel.get("sources", [])]
-        sources = html.escape("\n".join(raw_sources))
-        checked = " checked" if channel.get("enabled", True) else ""
-        state = "监控中" if checked else "已停用"
-        status_class = "on" if checked else "off"
-        rules = channel.get("download", {}) or {}
-        inherit_selected = " selected" if "phash_enabled" not in rules else ""
-        on_selected = " selected" if rules.get("phash_enabled") is True else ""
-        off_selected = " selected" if rules.get("phash_enabled") is False else ""
-        details_open = " open" if rules else ""
-        rule_badge = f"已覆盖 {len(rules)} 项" if rules else "使用全局设置"
-        rows.append(
-            f"""
+def _category_row_html(*, index=0, name="", category="", sources=(), enabled=True,
+                       rules=None, counts=None, error=""):
+    """分类行的唯一 DOM 来源：服务端逐行渲染与 `#category-row-tpl` 空白行共用（M12）。
+
+    以前 addRow() 在 admin.js 里另写一份模板字符串，改一个字段要动两处，两边已经漂了
+    （JS 版没有 aria-labelledby、占位写成 `#00`）。`index` 只是初始下标，前端 `renumber()`
+    会按实际顺序重写 name 属性与标题 id。
+
+    `error` 是服务端校验文案：能定位到「第 N 行的哪个字段」时，把错误挂到字段上（M36）。
+    """
+    rules = rules or {}
+    counts = counts or {}
+    name_attr = html.escape(str(name), quote=True)
+    category_attr = html.escape(str(category), quote=True)
+    raw_sources = [str(s) for s in sources]
+    sources_text = html.escape("\n".join(raw_sources))
+    title = name_attr or "未命名分类"
+    checked = " checked" if enabled else ""
+    state = "监控中" if enabled else "已停用"
+    status_class = "on" if enabled else "off"
+    inherit_selected = " selected" if "phash_enabled" not in rules else ""
+    on_selected = " selected" if rules.get("phash_enabled") is True else ""
+    off_selected = " selected" if rules.get("phash_enabled") is False else ""
+    details_open = " open" if rules else ""
+    rule_badge = f"已覆盖 {len(rules)} 项" if rules else "使用全局设置"
+    name_attrs, name_err = _field_mark(index, "name", error)
+    category_attrs, category_err = _field_mark(index, "category", error)
+    sources_attrs, sources_err = _field_mark(index, "sources", error)
+    return f"""
 
             <section class="category-row" aria-labelledby="category-title-{index}">
 
               <div class="row-head wide">
 
-                <div class="row-identity"><span class="row-index" aria-hidden="true">#{index + 1:02d}</span><div><h3 class="row-title" id="category-title-{index}">{name or '未命名分类'}</h3><div class="row-meta"><span class="status {status_class}"><i></i>{state}</span><span class="count">{category_counts.get(raw_category, 0)} 张</span><span class="source-count">{len(raw_sources)} 个来源</span></div></div></div>
+                <div class="row-identity"><span class="row-index" aria-hidden="true">#{index + 1:02d}</span><div><h3 class="row-title" id="category-title-{index}">{title}</h3><div class="row-meta"><span class="status {status_class}"><i></i>{state}</span><span class="count">{int(counts.get(str(category), 0))} 张</span><span class="source-count">{len(raw_sources)} 个来源</span></div></div></div>
 
-                <button type="button" class="danger" onclick="removeRow(this)" aria-label="删除分类 {name}">删除</button>
+                <button type="button" class="danger" onclick="TGAdmin.removeRow(this)" aria-label="删除分类 {title}">删除</button>
 
               </div>
 
-              <label class="field"><span>显示名称</span><input class="name-input" name="name_{index}" value="{name}" maxlength="80" autocomplete="off" required><small>用于控制台与通知显示</small></label>
+              <label class="field"><span>显示名称</span><input class="name-input" name="name_{index}" value="{name_attr}" maxlength="80" autocomplete="off" required{name_attrs}><small>用于控制台与通知显示</small>{name_err}</label>
 
-              <label class="field"><span>存储目录</span><input class="category-input" name="category_{index}" value="{category}" maxlength="80" autocomplete="off" required><small>图片保存到该分类目录</small></label>
+              <label class="field"><span>存储目录</span><input class="category-input" name="category_{index}" value="{category_attr}" maxlength="80" autocomplete="off" required{category_attrs}><small>图片保存到该分类目录</small>{category_err}</label>
 
               <label class="switch-field wide"><span><b>启用监控</b><small>关闭后保留配置，但暂停接收新图片</small></span><span class="switch"><input class="enabled-input" type="checkbox" name="enabled_{index}" value="1"{checked}><i aria-hidden="true"></i></span></label>
 
               <label class="field wide"><span>频道来源</span>
 
-                <textarea class="sources-input" name="sources_{index}" rows="4" placeholder="@channel_name&#10;https://t.me/channel_name&#10;-1001234567890">{sources}</textarea><div class="sources-actions"><button type="button" class="picker-btn" onclick="openChannelPicker(this)">从我的频道选择</button></div><small>每行一个 @用户名、t.me 链接或频道 ID</small>
+                <textarea class="sources-input" name="sources_{index}" rows="4"{sources_attrs} placeholder="@channel_name&#10;https://t.me/channel_name&#10;-1001234567890">{sources_text}</textarea><div class="sources-actions"><button type="button" class="picker-btn" onclick="TGAdmin.openChannelPicker(this)">从我的频道选择</button></div><small>每行一个 @用户名、t.me 链接或频道 ID</small>{sources_err}
 
               </label>
 
@@ -512,19 +539,41 @@ def _build_category_rows(channels, status):
             </section>
 
             """
-        )
-    return rows
 
+
+def _build_category_rows(channels, status, error=""):
+    """生成分类配置行 HTML 列表（供主页与独立分类页复用），逐行委托 `_category_row_html`。"""
+    category_counts = {
+        str(item.get("category")): int(item.get("count", 0))
+        for item in (status or {}).get("category_rows", [])
+    }
+    return [
+        _category_row_html(
+            index=index,
+            name=channel.get("name", ""),
+            category=channel.get("category", ""),
+            sources=channel.get("sources", []),
+            enabled=bool(channel.get("enabled", True)),
+            rules=channel.get("download", {}) or {},
+            counts=category_counts,
+            error=error,
+        )
+        for index, channel in enumerate(channels)
+    ]
 
 def _render_categories_section(csrf_token, rows):
-    """渲染分类配置面板（双列卡片布局），供独立分类页使用。"""
+    """渲染分类配置面板（双列卡片布局），供独立分类页使用。
+
+    面板里同时输出 `#category-row-tpl`：新增行的 DOM 由 `_category_row_html()` 独家提供，
+    admin.js 只 clone + `renumber()`，不再另写一份模板字符串（M12 消除双源）。
+    """
     return f"""<section class="config-section" id="categories" aria-labelledby="categories-title">
 
     <div class="config-heading">
 
       <div><span class="eyebrow">CONFIGURATION</span><h2 id="categories-title">分类监控</h2><p>修改后保存即可热更新，无需重启容器。</p></div>
 
-      <div class="search-box"><label for="category-search" class="sr-only">搜索分类</label><input type="search" id="category-search" placeholder="搜索名称、目录或来源" autocomplete="off"></div>
+      <div class="search-box ui-form"><label for="category-search" class="sr-only">搜索分类</label><input type="search" id="category-search" placeholder="搜索名称、目录或来源" autocomplete="off"></div>
 
     </div>
 
@@ -538,13 +587,15 @@ def _render_categories_section(csrf_token, rows):
 
         <div class="toolbar-meta" aria-live="polite"><span id="result-count">{len(rows)} 个分类</span><span class="dirty-indicator" id="dirty-indicator" hidden>有未保存修改</span></div>
 
-        <div class="toolbar-actions"><button type="button" class="secondary" onclick="batchToggle(true)">全部启用</button><button type="button" class="secondary" onclick="batchToggle(false)">全部停用</button><button type="button" class="secondary" id="toggle-disabled" onclick="toggleShowDisabled()">隐藏停用</button><button type="button" class="secondary" onclick="addRow()">＋ 新增分类</button><button type="submit" class="primary">保存并应用</button></div>
+        <div class="toolbar-actions"><button type="button" class="secondary" onclick="TGAdmin.batchToggle(true)">全部启用</button><button type="button" class="secondary" onclick="TGAdmin.batchToggle(false)">全部停用</button><button type="button" class="secondary" id="toggle-disabled" onclick="TGAdmin.toggleShowDisabled()">隐藏停用</button><button type="button" class="secondary" onclick="TGAdmin.addRow()">＋ 新增分类</button><button type="submit" class="primary">保存并应用</button></div>
 
       </div>
 
       <div class="empty-filter" id="empty-filter" hidden>没有匹配的分类，请换一个关键词。</div>
 
       <div id="rows" class="rows-grid">{''.join(rows)}</div>
+
+      <template id="category-row-tpl">{_category_row_html()}</template>
 
     </form>
 
@@ -555,7 +606,7 @@ def render_navigation(active, csrf_token=""):
     """Shared navigation for every administrative page.
 
     输出控制台次级页签的内部内容（链接 + 登出表单）；主题按钮由 render_shell
-    移入 ui 顶栏工具区（admin-theme.js 仍按 #theme-toggle 接管）。"""
+    移入 ui 顶栏工具区（ui-theme.js 按 #theme-toggle 接管）。"""
     links = (('/admin', '运行概览'), ('/admin/categories', '分类配置'), ('/admin/tag-rules', '标签规则'), ('/admin/ai-classify', 'AI分类'), ('/admin/api', 'API管理'), ('/admin/stats', '图库统计'), ('/admin/export', '数据导出'), ('/admin/junk', '图库检测'), ('/admin/trash', '回收站'), ('/gallery', '图库画廊'), ('/', '返回门户'))
     items = []
     for path, label in links:
@@ -568,18 +619,27 @@ def render_navigation(active, csrf_token=""):
 
 
 # 静态资源版本号：改动 admin.css / admin.js 时同步递增，强制浏览器刷新缓存
-ADMIN_CSS_VERSION = "20261121c"
-ADMIN_JS_VERSION = "20261106a"
-ADMIN_THEME_JS_VERSION = "20261106a"
-TOKENS_CSS_VERSION = "20261121a"
+# M2：静态版本由文件内容 sha256 前 8 位生成（app/static_rev.py），不再手工维护；
+# 文件内容变 → URL 变，配合静态路由的 immutable 缓存头自动失效
+from .static_rev import rev as _static_rev
+
+ADMIN_CSS_VERSION = _static_rev("admin.css")
+ADMIN_JS_VERSION = _static_rev("admin.js")
+ADMIN_TABS_JS_VERSION = _static_rev("admin-tabs.js")
+TOKENS_CSS_VERSION = _static_rev("tokens.css")
+UI_CSS_VERSION = _static_rev("ui.css")
+UI_THEME_JS_VERSION = _static_rev("ui-theme.js")
+ADMIN_DIALOG_JS_VERSION = _static_rev("ui-dialog.js")
+UI_HTTP_JS_VERSION = _static_rev("ui-http.js")
 
 
-def _theme_bootstrap_script():
-    return (
-        "<script>try{const savedTheme=localStorage.getItem('tg-theme');"
-        "document.documentElement.dataset.theme=savedTheme||"
-        "(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');}catch(_){}</script>"
-    )
+def page_script(name):
+    """页面专用静态脚本的 `<script src=…>` 标签（M11）：版本同样由文件内容生成。
+
+    必须放在 render_shell 的 `extra_scripts` 槽位——那里在 ui-dialog.js / ui-http.js
+    之后执行，页内脚本才能用到 `uiConfirm` / `tgFetch`。
+    """
+    return f'<script src="/{name}?v={_static_rev(name)}"></script>'
 
 
 def render_shell(*, title, heading, subtitle, active, body, csrf_token,
@@ -589,18 +649,22 @@ def render_shell(*, title, heading, subtitle, active, body, csrf_token,
     heading/subtitle 参数保留兼容既有调用方（D2 裁决后品牌与副标题由顶栏承接）。"""
     from .version import build_info
     release_version = html.escape(build_info()["release"])
-    admin_js = ('<script src="/ui-dialog.js"></script>'
-               + (f'<script src="/admin.js?v={ADMIN_JS_VERSION}"></script>' if include_admin_js else ""))
-    console_active = ' aria-current="page"' if str(active).startswith('/admin') else ""
+    admin_js = (f'<script src="/ui-dialog.js?v={ADMIN_DIALOG_JS_VERSION}"></script>'
+                + f'<script src="/ui-http.js?v={UI_HTTP_JS_VERSION}"></script>'
+                + (f'<script src="/admin.js?v={ADMIN_JS_VERSION}"></script>' if include_admin_js else ""))
+    from .ui_nav import render_nav
     return f"""<!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <title>{html.escape(title)}</title>
-  {_theme_bootstrap_script()}
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e1024">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#eef0fa">
+  <script src="/ui-theme.js?v={UI_THEME_JS_VERSION}"></script>
   <link rel="stylesheet" href="/tokens.css?v={TOKENS_CSS_VERSION}">
-  <link rel="stylesheet" href="/ui.css?v=20261121a">
+  <link rel="stylesheet" href="/ui.css?v={UI_CSS_VERSION}">
   <link rel="stylesheet" href="/admin.css?v={ADMIN_CSS_VERSION}">
 </head>
 <body>
@@ -608,12 +672,7 @@ def render_shell(*, title, heading, subtitle, active, body, csrf_token,
 <header class="ui-topbar">
   <div class="ui-topbar-inner">
     <div class="ui-brand"><span class="ui-brand-mark" aria-hidden="true">TG</span><span class="ui-brand-name">TG 图库</span></div>
-    <nav class="ui-nav" aria-label="主导航">
-      <a class="ui-nav-link" href="/">🧰 工具箱</a>
-      <a class="ui-nav-link" href="/gallery">🖼 图库</a>
-      <a class="ui-nav-link" href="/admin/similar">🔍 相似审核</a>
-      <a class="ui-nav-link" href="/admin"{console_active}>⚙ 控制台</a>
-    </nav>
+    {render_nav(active)}
     <div class="ui-topbar-tools">
       <span class="ui-badge accent" title="构建版本">{release_version}</span>
       <button type="button" class="theme-button" id="theme-toggle" aria-label="切换深浅主题"><span class="theme-icon" aria-hidden="true">🌙</span><span class="theme-label">切换主题</span></button>
@@ -625,7 +684,7 @@ def render_shell(*, title, heading, subtitle, active, body, csrf_token,
 {body}
 </main>
 {admin_js}
-<script src="/admin-theme.js?v={ADMIN_THEME_JS_VERSION}"></script>
+<script src="/admin-tabs.js?v={ADMIN_TABS_JS_VERSION}"></script>
 {extra_scripts}
 </body></html>"""
 
@@ -637,6 +696,43 @@ def render_notice(message="", error="", success_text="操作成功", error_text=
     if error:
         return f'<div class="notice error" role="alert"><span aria-hidden="true">!</span><div><b>{html.escape(error_text)}</b><p>{html.escape(error)}</p></div></div>'
     return ""
+
+
+# ── 字段级错误语义（frontend.md M36）────────────────────────
+# 顶部 `.notice` 只说「失败了」，读屏用户提交后仍要在表单里逐个字段摸哪个错了。
+# 服务端文案里本来就带「第 N 行 名称/目录名/来源」，把它翻译成字段标记即可，不必新造协议。
+_FIELD_ERROR_RE = re.compile(r"第 (\d+) 行(名称|目录名|来源)")
+_FIELD_ERROR_KEYS = {"名称": "name", "目录名": "category", "来源": "sources"}
+
+
+def parse_field_error(error):
+    """从校验文案取 `(行号, 字段名)`；取不到就返回 `(None, "")`，只留顶部通知。"""
+    match = _FIELD_ERROR_RE.search(error or "")
+    if not match:
+        return None, ""
+    return int(match.group(1)) - 1, _FIELD_ERROR_KEYS.get(match.group(2), "")
+
+
+def field_error_attrs(field_id, message):
+    return f' aria-invalid="true" aria-describedby="err-{field_id}"' if message else ""
+
+
+def render_field_error(field_id, message):
+    """字段下方的错误说明，与 `field_error_attrs` 成对使用。"""
+    if not message:
+        return ""
+    return (
+        f'<small class="ui-help ui-field-error" role="alert" id="err-{field_id}">'
+        f'{html.escape(message)}</small>'
+    )
+
+
+def _field_mark(index, field, error):
+    """分类行里某个字段的 `(属性, 错误说明)`；不属于它的错误一律不标记。"""
+    err_index, err_field = parse_field_error(error)
+    message = error if (err_index == index and err_field == field) else ""
+    field_id = f"{field}-{index}"
+    return field_error_attrs(field_id, message), render_field_error(field_id, message)
 
 
 def render_page(
@@ -666,93 +762,8 @@ def render_stats_page(
     status=None,
 ):
     """渲染「图库统计」独立页面：分类占比 / 入库趋势 / 频道排行（原生 SVG）。"""
-    chart_script = """<script>
-(function(){
-  var box = document.getElementById('chart-categories');
-  function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
-  function fmtSize(b){ b=Number(b||0); if(b>=1073741824)return (b/1073741824).toFixed(2)+' GB'; if(b>=1048576)return (b/1048576).toFixed(1)+' MB'; if(b>=1024)return (b/1024).toFixed(0)+' KB'; return b+' B'; }
-
-  function barChart(el, items, opts){
-    opts=opts||{};
-    var max=Math.max.apply(null, items.map(function(x){return x.value||0;}))||1;
-    var html='<div class="hbar-wrap">';
-    items.forEach(function(it,i){
-      var pct=Math.round((it.value/max)*100);
-      var color='var(--chart-'+(i%6+1)+')';
-      html+='<div class="hbar-row"><span class="hbar-label" title="'+esc(it.name)+'">'+esc(it.name)+'</span><span class="hbar-track"><span class="hbar-fill" style="width:'+pct+'%;background:'+color+'"></span></span><span class="hbar-val">'+it.value+(opts.suffix?opts.suffix:'')+'</span></div>';
-    });
-    html+='</div>';
-    el.innerHTML=html;
-  }
-
-  function trendChart(el, items, opts){
-    opts=opts||{};
-    if(!items||!items.length){ el.innerHTML='<p class="chart-empty">暂无数据</p>'; return; }
-    // API 返回按日期倒序（新→旧）：翻转为旧→新，保证横轴时间方向正确。
-    // 不做日历补零——图库活跃可能远离今天，补零会让趋势图整段空白。
-    items=items.slice().reverse();
-    var max=Math.max.apply(null, items.map(function(x){return x.count;}))||1;
-    var w=620, h=220, padL=34, padB=26, padT=14, padR=10;
-    var iw=w-padL-padR, ih=h-padT-padB;
-    var bw=iw/items.length;
-    var pts=[];
-    var defs='<defs><linearGradient id="trendBar" x1="0" y1="0" x2="0" y2="1">'
-      +'<stop offset="0%" stop-color="var(--accent-strong)" stop-opacity=".95"/>'
-      +'<stop offset="100%" stop-color="var(--accent)" stop-opacity=".25"/></linearGradient></defs>';
-    var bars='';
-    items.forEach(function(it,i){
-      var x=padL+i*bw+bw*0.25, y=padT+ih-(it.count/max)*ih;
-      var bw2=bw*0.5;
-      bars+='<rect x="'+x+'" y="'+y+'" width="'+bw2+'" height="'+(padT+ih-y)+'" rx="3" fill="url(#trendBar)"><title>'+esc(it.day)+'：'+it.count+' 张</title></rect>';
-      pts.push([x+bw2/2, y]);
-    });
-    var grid='';
-    for(var g=0; g<=4; g++){
-      var gy=padT+ih-(ih*g/4);
-      grid+='<line x1="'+padL+'" y1="'+gy+'" x2="'+(w-padR)+'" y2="'+gy+'" stroke="var(--line)" stroke-width="1"/>';
-      grid+='<text x="'+(padL-6)+'" y="'+(gy+4)+'" text-anchor="end" class="axis-label">'+Math.round(max*g/4)+'</text>';
-    }
-    // 趋势线用对比色（青），与靛蓝渐变柱分离；点上加圆点标记
-    var line='<polyline points="'+pts.map(function(p){return p[0]+','+p[1];}).join(' ')+'" fill="none" style="stroke:var(--chart-2)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" opacity=".9"/>';
-    var dots=pts.map(function(p){return '<circle cx="'+p[0]+'" cy="'+p[1]+'" r="2.5" style="fill:var(--chart-2)"/>';}).join('');
-    var labels='';
-    var step=Math.max(1, Math.round(items.length/8));
-    items.forEach(function(it,i){
-      if(i%step===0||i===items.length-1){
-        var x=padL+i*bw+bw/2;
-        labels+='<text x="'+x+'" y="'+(h-padB+14)+'" text-anchor="middle" class="axis-label">'+esc(it.day.slice(5))+'</text>';
-      }
-    });
-    el.innerHTML='<svg viewBox="0 0 '+w+' '+h+'" style="width:100%;height:auto">'+defs+grid+line+dots+bars+labels+'</svg>';
-  }
-
-  function load(){
-    var days=document.getElementById('trend-days').value;
-    fetch('/api/stats/analytics?days='+days,{headers:{'Accept':'application/json'}})
-      .then(function(r){ if(!r.ok)throw new Error(r.status); return r.json(); })
-      .then(function(d){
-        var total=d.categories.reduce(function(a,b){return a+b.count;},0);
-        document.getElementById('stats-meta').textContent='共 '+total+' 张 · 分类 '+d.categories.length+' 个 · 频道 '+d.channels.length+' 个';
-        barChart(document.getElementById('chart-categories'), d.categories.map(function(c){return {name:c.name,value:c.count,suffix:''};}));
-        trendChart(document.getElementById('chart-trend'), d.trend, {days:days});
-        barChart(document.getElementById('chart-channels'), d.channels.map(function(c){return {name:c.name,value:c.count,suffix:''};}));
-        barChart(document.getElementById('chart-tags'), (d.tags||[]).slice(0,20).map(function(t){return {name:t.name,value:t.count,suffix:''};}));
-        var noTag = (d.tags||[]).length===0;
-        if(noTag) document.getElementById('chart-tags').innerHTML='<p class="chart-empty">暂无标签数据（可先在 AI 分类或标签规则中打标）</p>';
-      })
-      .catch(function(e){
-        document.getElementById('stats-meta').textContent='加载失败';
-        var els=document.querySelectorAll('.chart-box');
-        for(var i=0;i<els.length;i++)els[i].innerHTML='<p class="chart-empty">数据加载失败，请检查登录状态</p>';
-      });
-  }
-
-  document.getElementById('trend-days').addEventListener('change', load);
-  load();
-})();
-</script>"""
     body = """
-  <div class="stats-head">
+  <div class="stats-head ui-form">
     <div class="section-title">图库统计</div>
     <div class="meta" id="stats-meta">加载中…</div>
     <label class="days-picker">趋势天数
@@ -764,19 +775,19 @@ def render_stats_page(
     </label>
   </div>
   <div class="stats-grid">
-    <section class="stats-card">
+    <section class="ui-card stats-card">
       <h2 class="stats-title">分类占比</h2>
       <div id="chart-categories" class="chart-box"><p class="chart-empty">加载中…</p></div>
     </section>
-    <section class="stats-card">
+    <section class="ui-card stats-card">
       <h2 class="stats-title">每日入库趋势</h2>
       <div id="chart-trend" class="chart-box"><p class="chart-empty">加载中…</p></div>
     </section>
-    <section class="stats-card">
+    <section class="ui-card stats-card">
       <h2 class="stats-title">AI 标签占比（Top 20）</h2>
       <div id="chart-tags" class="chart-box"><p class="chart-empty">加载中…</p></div>
     </section>
-    <section class="stats-card wide">
+    <section class="ui-card stats-card wide">
       <h2 class="stats-title">频道热度排行（Top 20）</h2>
       <div id="chart-channels" class="chart-box"><p class="chart-empty">加载中…</p></div>
     </section>
@@ -789,7 +800,7 @@ def render_stats_page(
         body=body,
         csrf_token=csrf_token,
         main_class="stats-main",
-        extra_scripts=chart_script,
+        extra_scripts=page_script("admin-stats.js"),
     )
 
 
@@ -802,7 +813,7 @@ def render_categories_page(
     backups=None,
 ):
     """渲染「分类配置」独立页面（双列卡片布局）。"""
-    rows = _build_category_rows(channels, status)
+    rows = _build_category_rows(channels, status, error)
     notice = render_notice(message, error)
     body = f"""
   {notice}
@@ -825,15 +836,17 @@ def render_api_page(
     """渲染「公开随机图 API」独立配置页面。"""
     _pub_key, _pub_enabled = _read_public_api_key()
     notice = render_notice(message, error)
-    panel = _render_api_panel(csrf_token, _pub_key, _pub_enabled)
+    panel = _render_api_panel(csrf_token, _pub_key, _pub_enabled, error)
+    # M36：浏览器自己拦下的提交（required / pattern）也要落到同一个字段说明上，
+    # 否则读屏用户只听到一个原生气泡，页面结构里什么都没有。
     body = f"""
   {notice}
   {panel}"""
-    # 主题切换与复制按钮逻辑在全局 admin-theme.js / admin.js 中
+    # 主题切换在全局 ui-theme.js 中；复制按钮逻辑在 admin.js 中
     return render_shell(
         title="API 管理 · TG 图库控制台",
         heading="TG 图库控制台",
-        subtitle="API 接口与访问秘钥管理",
+        subtitle="API 接口与访问密钥管理",
         active="/admin/api",
         body=body,
         csrf_token=csrf_token,
@@ -862,7 +875,7 @@ def render_export_page(
         b = int(c["bytes"] or 0)
         total_bytes += b
         rows.append(
-            f'<tr><td>{cat}</td><td style="text-align:right">{cnt:,}</td><td style="text-align:right">{b / 1048576:.1f} MB</td></tr>'
+            f'<tr><td>{cat}</td><td>{cnt:,}</td><td>{b / 1048576:.1f} MB</td></tr>'
         )
     if not rows:
         rows.append('<tr><td colspan="3">图库为空。</td></tr>')
@@ -871,7 +884,7 @@ def render_export_page(
   {notice}
   <section class="config-section">
     <div class="section-head"><div><span class="eyebrow">EXPORT</span><h2>元数据导出</h2><p>导出全库图片元数据（分类 / 频道 / 尺寸 / 体积 / 标签 / 收藏 / 时间等）。</p></div></div>
-    <div class="export-actions" style="display:flex;gap:14px;flex-wrap:wrap;margin:18px 0 6px">
+    <div class="export-actions">
       <a class="export-card csv" href="/admin/export/csv">
         <span class="export-icon" aria-hidden="true">&#11015;</span>
         <span class="export-main"><b>下载 CSV</b><small>Excel / 表格软件可直接打开</small></span>
@@ -881,10 +894,10 @@ def render_export_page(
         <span class="export-main"><b>下载 JSON</b><small>保留全字段的结构化数据</small></span>
       </a>
     </div>
-    <div class="section-head" style="margin-top:8px"><div><span class="eyebrow">CATEGORIES</span><h2>分类清单</h2><p>共 {len(categories or [])} 个分类，图片 {total:,} 张，占用 {total_bytes / 1048576:.1f} MB。</p></div></div>
-    <div style="overflow-x:auto">
-      <table style="table-layout:fixed">
-        <thead><tr><th style="width:45%">分类</th><th style="text-align:right;width:25%">图片数</th><th style="text-align:right;width:30%">占用</th></tr></thead>
+    <div class="section-head mt-2"><div><span class="eyebrow">CATEGORIES</span><h2>分类清单</h2><p>共 {len(categories or [])} 个分类，图片 {total:,} 张，占用 {total_bytes / 1048576:.1f} MB。</p></div></div>
+    <div class="scroll-x">
+      <table class="export-table">
+        <thead><tr><th>分类</th><th>图片数</th><th>占用</th></tr></thead>
         <tbody>{rows_block}</tbody>
       </table>
     </div>
@@ -973,7 +986,7 @@ def render_tag_rules_page(
   </section>
   <section class="config-section">
     <div class="section-head"><div><span class="eyebrow">APPLY</span><h2>应用到现有图库</h2><p>将当前规则立即应用到库中所有图片（后台执行，数量大时耗时较长）。</p></div></div>
-    <form method="post" action="/admin/tag-rules/apply" style="display:inline"><input type="hidden" name="csrf" value="{csrf_field}"><button type="submit" class="btn primary">开始应用</button></form>
+    <form method="post" action="/admin/tag-rules/apply" class="inline-form"><input type="hidden" name="csrf" value="{csrf_field}"><button type="submit" class="btn primary">开始应用</button></form>
   </section>"""
     return render_shell(
         title="标签规则 · TG 图库控制台",
@@ -1144,6 +1157,7 @@ def render_ai_classify_page(
     evaluation=None,
     metrics24=None,
     redis_status=None,
+    inference_backend=None,
     message="",
     error="",
 ):
@@ -1164,7 +1178,7 @@ def render_ai_classify_page(
     model = cfg.get("model") or {}
     model_on = "checked" if bool(model.get("enabled", False)) else ""
     model_max_tags = max(1, min(8, int(model.get("max_tags_per_image") or 3)))
-    model_path = _html.escape(str(model.get("model_path") or ""))
+    model_path = str(model.get("model_path") or "")
     # 标签管理：labels 列表 + 每标签严格阈值
     labels = cfg.get("labels") or []
     strict = model.get("strict_thresholds") or {}
@@ -1180,12 +1194,14 @@ def render_ai_classify_page(
             continue
         p = str(it.get("prompt") or "").strip()
         th = strict.get(n, "")
+        del_confirm = _js_attr(
+            f'确定删除标签「{n}」？已打该标签的图片不受影响，但后续不再识别该标签。')
         label_rows += (
             "<tr>"
-            f'<td style="padding:6px"><input type="text" name="label_name" value="{_html.escape(n)}" style="width:100%"></td>'
+            f'<td><input type="text" name="label_name" value="{_html.escape(n, quote=True)}"></td>'
             f'<td><textarea class="ai-prompt" name="label_prompt" rows="2" placeholder="使用具体中文描述，重建向量后生效">{_html.escape(p)}</textarea></td>'
-            f'<td><input class="ai-threshold" type="number" step="0.01" min="0" max="1" name="label_threshold" value="{_html.escape(str(th))}" placeholder="阈值（缺失用 0.42）"></td>'
-            f'<td><button type="submit" formaction="/admin/ai-label/delete" formnovalidate name="label" value="{_html.escape(n, quote=True)}" class="btn danger" onclick="return uiConfirmClick(event,\'确定删除标签「{_html.escape(n)}」？已打该标签的图片不受影响，但后续不再识别该标签。\',{{danger:true}})">删除</button></td>'
+            f'<td><input class="ai-threshold" type="number" step="0.01" min="0" max="1" name="label_threshold" value="{_html.escape(str(th), quote=True)}" placeholder="阈值（缺失用 0.42）"></td>'
+            f'<td><button type="submit" formaction="/admin/ai-label/delete" formnovalidate name="label" value="{_html.escape(n, quote=True)}" class="btn danger" onclick="return uiConfirmClick(event,{del_confirm},{{danger:true}})">删除</button></td>'
             "</tr>"
         )
     ai_result = ai_result or {}
@@ -1204,8 +1220,8 @@ def render_ai_classify_page(
     res_progress = ""
     if res_running and res_total:
         res_progress = (
-            f'<div class="prog-bar" style="max-width:480px;margin-top:10px">'
-            f'<div class="prog-fill" style="width:{res_pct}%"></div></div>'
+            f'<div class="ui-progress progress-inline">'
+            f'<i style="--pct:{res_pct}%"></i></div>'
         )
     has_run = bool(ai_result.get("scanned")) or (raw_time not in ("", "-")) or (raw_detail not in ("", "尚未运行"))
     res_btn_disabled = " disabled" if res_running else ""
@@ -1246,9 +1262,9 @@ def render_ai_classify_page(
     hourly_rows = metrics24.get("hourly") or []
     _hmax = max((int(x.get("scanned") or 0) for x in hourly_rows), default=0) or 1
     hourly_html = "".join(
-        f'<div class="hour-cell{" dim" if int(x.get("scanned") or 0) <= 0 else ""}" title="{x.get("h")}:00 扫描 {int(x.get("scanned") or 0)} 张">'
-        f'<i style="height:{max(2, round(56 * int(x.get("scanned") or 0) / _hmax))}px"></i>'
-        f'<small>{x.get("h")}</small></div>'
+        f'<div class="hour-cell{" dim" if int(x.get("scanned") or 0) <= 0 else ""}" title="{int(str(x.get("h") or 0)):02d}:00 扫描 {int(x.get("scanned") or 0)} 张">'
+        f'<i style="--barh:{max(2, round(56 * int(x.get("scanned") or 0) / _hmax))}px"></i>'
+        f'<small>{int(str(x.get("h") or 0)):02d}</small></div>'
         for x in hourly_rows
     ) or '<div class="muted">暂无运行数据</div>'
     redis_badge = (
@@ -1312,7 +1328,8 @@ def render_ai_classify_page(
                 '<text x="' + f"{px(sug_t) + 4:.1f}" + '" y="' + str(PT + 10) + '" class="cv-t" fill="var(--success)">建议 ' + f"{sug_t:.2f}" + "</text>"
             )
         return (
-            '<svg class="ai-calib" viewBox="0 0 ' + str(W) + " " + str(H) + '" role="img" aria-label="标签 ' + str(x.get("label") or "")
+            '<svg class="ai-calib" viewBox="0 0 ' + str(W) + " " + str(H) + '" role="img" aria-label="标签 '
+            + _html.escape(str(x.get("label") or ""), quote=True)
             + ' 校准曲线">' + grid + '<polyline points="' + pts_p + '" fill="none" stroke="var(--chart-2)" stroke-width="2"/>'
             + '<polyline points="' + pts_r + '" fill="none" stroke="var(--warning)" stroke-width="2"/>' + marks
             + '<text x="' + str(PL) + '" y="' + str(H - 4) + '" class="calib-legend" fill="var(--chart-2)">— 精确率</text>'
@@ -1330,9 +1347,9 @@ def render_ai_classify_page(
             cells = "<td>—</td><td>—</td><td>—</td><td>—</td>"
             thresh = "<td>" + format(float(x.get('threshold') or 0), '.3f') + "<small>样本不足，不应用</small></td>"
             action = (
-                '<form method="post" action="/admin/ai-classify/validation/generate" class="rule-actions" style="margin-top:6px">'
-                '<input type="hidden" name="csrf" value="' + str(csrf) + '">'
-                '<input type="hidden" name="label" value="' + str(label) + '">'
+                '<form method="post" action="/admin/ai-classify/validation/generate" class="rule-actions tight">'
+                '<input type="hidden" name="csrf" value="' + _html.escape(str(csrf), quote=True) + '">'
+                '<input type="hidden" name="label" value="' + _html.escape(label, quote=True) + '">'
                 '<button class="btn small">补充正负样本</button></form>')
         else:
             cells = (
@@ -1352,8 +1369,9 @@ def render_ai_classify_page(
         if curve_svg:
             curve_row = '<tr class="metric-curve-row"><td colspan="7">' + curve_svg + "</td></tr>"
         return (
-            '<tr class="metric-' + rec + '">'
-            + "<td><b>" + str(label) + "</b><small>" + str(x.get('recommendation_text') or '')
+            '<tr class="metric-' + _html.escape(rec, quote=True) + '">'
+            + "<td><b>" + _html.escape(label) + "</b><small>"
+            + _html.escape(str(x.get('recommendation_text') or ''))
             + "</small>" + action + "</td>"
             + base_cells + cells + thresh + "</tr>" + curve_row
         )
@@ -1381,14 +1399,14 @@ def render_ai_classify_page(
     <div class="ai-pane active" data-pane="overview">
 
     <div class="ai-overview" aria-label="AI 分类配置概览">
-      <article><span>本地 CLIP</span><strong>{model_state}</strong><small>Chinese-CLIP · CPU</small></article>
+      <article><span>本地 CLIP</span><strong>{model_state}</strong><small>Chinese-CLIP · {_html.escape(backend_text(inference_backend))}</small></article>
       <article><span>识别标签</span><strong>{label_count} 个</strong><small>每张最多 {model_max_tags} 个</small></article>
       <article><span>逐标签阈值</span><strong>{strict_count} 个</strong><small>缺失标签用 0.42 兜底</small></article>
     </div>
 
     {queue_block}
-    <div class="section-head task-output" style="margin-top:20px"><div><span class="eyebrow">TASK</span><h2>分类任务</h2><p>{res_detail}<br><small>时间：{res_time}<br>{telemetry}<br>{telemetry24}</small></p>{res_progress}{hourly_block}
-      <form method="post" action="/admin/action?from=aiclassify" class="rule-actions" style="margin-top:14px;max-width:760px">
+    <div class="section-head task-output"><div><span class="eyebrow">TASK</span><h2>分类任务</h2><p>{res_detail}<br><small>时间：{res_time}<br>{telemetry}<br>{telemetry24}</small></p>{res_progress}{hourly_block}
+      <form method="post" action="/admin/action?from=aiclassify" class="rule-actions">
         <input type="hidden" name="csrf" value="{_html.escape(csrf_token, quote=True)}">
         <button type="submit" name="action" value="ai_classify" class="btn primary"{res_btn_disabled}>开始全库分类</button>
         {stop_btn}
@@ -1412,7 +1430,7 @@ def render_ai_classify_page(
 
       <div class="field check ai-f-200"><label class="check-label"><input type="checkbox" name="model_enabled" value="1" {model_on}> 启用本地 CLIP</label></div>
 
-      <div class="field ai-f-model"><label>模型文件（部署时固定）</label><input type="text" value="{model_path}" disabled placeholder="/data/model/cn_clip_visual.onnx"></div>
+      <div class="field ai-f-model"><label>模型文件（部署时固定）</label><input type="text" value="{_html.escape(str(model_path), quote=True)}" disabled placeholder="/data/model/cn_clip_visual.onnx"></div>
 
 
       <div class="field ai-f-150"><label>每张最多标签</label><input type="number" min="1" max="8" name="model_max_tags" value="{model_max_tags}"></div>
@@ -1420,26 +1438,26 @@ def render_ai_classify_page(
       <div class="field ai-f-block"><label><b>标签管理（AI 输出标签，可增删改；点「保存配置」生效，新增 / 修改识别词后点「重建标签向量」）</b></label></div>
 
       <div class="field ai-table-wrap">
-        <table class="ai-label-table">
+        <table class="ai-label-table ai-label-editor">
           <tr>
-            <th style="width:18%">标签名</th>
-            <th style="width:52%">CLIP 识别词</th>
-            <th style="width:14%">严格阈值</th>
-            <th style="width:16%">操作</th>
+            <th>标签名</th>
+            <th>CLIP 识别词</th>
+            <th>严格阈值</th>
+            <th>操作</th>
           </tr>
           {label_rows}
           <tr>
-            <td><input type="text" name="new_label_name" placeholder="新标签名" style="width:100%"></td>
+            <td><input type="text" name="new_label_name" placeholder="新标签名"></td>
             <td><textarea class="ai-prompt" name="new_label_prompt" rows="2" placeholder="具体描述人物、服装、颜色与可见特征"></textarea></td>
             <td><input class="ai-threshold" type="number" step="0.01" min="0" max="1" name="new_label_threshold" placeholder="全局"></td>
-            <td><span style="color:var(--text-secondary);font-size:12px">填这三格保存即新增</span></td>
+            <td><span class="ai-cell-hint">填这三格保存即新增</span></td>
           </tr>
         </table>
       </div>
 
     </div>
 
-      <div class="rule-actions" style="flex:1 1 100%">
+      <div class="rule-actions flex-full">
         <button type="submit" class="btn primary">保存配置</button>
       </div>
 
@@ -1452,121 +1470,10 @@ def render_ai_classify_page(
       {validation_html}
     </section>
 
-    <div class="task-output ai-evaluation" style="margin-top:20px"><span class="eyebrow">EVALUATION</span><h2>逐标签评估与阈值建议</h2><p>{'评估中：' + str(int(evaluation.get('done') or 0)) + '/' + str(int(evaluation.get('total') or 0)) + ('（复用已有分数 ' + str(int(evaluation.get('reused') or 0)) + ' · 重新识别 ' + str(int(evaluation.get('computed') or 0)) + '）' if not evaluation.get('force_rescore') else '（强制全量重算）') if evaluation.get('running') else ('上次评估：' + str(evaluation.get('time') or validation.get('updated_at') or '尚未运行') + ('（复用 ' + str(int(evaluation.get('reused') or 0)) + ' · 重算 ' + str(int(evaluation.get('computed') or 0)) + '）' if evaluation.get('time') else ''))}。评估使用人工复核为正/负的样本按当前模型计算分数，得出各标签精确率/召回率与建议阈值；可信建议（每类至少 10 正 10 负、建议精确率≥80%、召回率≥25%、F0.5 提升）可一键应用。</p><div class="evaluation-actions"><form method="post" action="/admin/ai-classify/validation/evaluate" class="rule-actions"><input type="hidden" name="csrf" value="{_html.escape(csrf_token, quote=True)}"><label class="check-label" style="font-size:12px"><input type="checkbox" name="force" value="1"> 强制重新识别全部样本分数（模型/识别词刚改动后勾选，较慢）</label><button class="btn primary" {'disabled' if evaluation.get('running') else ''}>重新计算指标</button></form>{apply_threshold_button}</div><div class="ai-table-wrap"><table class="ai-label-table"><tr><th>标签 / 结论</th><th>样本分布</th><th>精确率</th><th>召回率</th><th>F1</th><th>F0.5</th><th>当前 → 建议阈值</th></tr>{metric_rows}</table></div></div>
+    <div class="task-output ai-evaluation"><span class="eyebrow">EVALUATION</span><h2>逐标签评估与阈值建议</h2><p>{'评估中：' + str(int(evaluation.get('done') or 0)) + '/' + str(int(evaluation.get('total') or 0)) + ('（复用已有分数 ' + str(int(evaluation.get('reused') or 0)) + ' · 重新识别 ' + str(int(evaluation.get('computed') or 0)) + '）' if not evaluation.get('force_rescore') else '（强制全量重算）') if evaluation.get('running') else ('上次评估：' + str(evaluation.get('time') or validation.get('updated_at') or '尚未运行') + ('（复用 ' + str(int(evaluation.get('reused') or 0)) + ' · 重算 ' + str(int(evaluation.get('computed') or 0)) + '）' if evaluation.get('time') else ''))}。评估使用人工复核为正/负的样本按当前模型计算分数，得出各标签精确率/召回率与建议阈值；可信建议（每类至少 10 正 10 负、建议精确率≥80%、召回率≥25%、F0.5 提升）可一键应用。</p><div class="evaluation-actions"><form method="post" action="/admin/ai-classify/validation/evaluate" class="rule-actions"><input type="hidden" name="csrf" value="{_html.escape(csrf_token, quote=True)}"><label class="check-label small"><input type="checkbox" name="force" value="1"> 强制重新识别全部样本分数（模型/识别词刚改动后勾选，较慢）</label><button class="btn primary" {'disabled' if evaluation.get('running') else ''}>重新计算指标</button></form>{apply_threshold_button}</div><div class="ai-table-wrap"><table class="ai-label-table"><tr><th>标签 / 结论</th><th>样本分布</th><th>精确率</th><th>召回率</th><th>F1</th><th>F0.5</th><th>当前 → 建议阈值</th></tr>{metric_rows}</table></div></div>
 
-    </div>
-
-  <script>
-  function bindAiValidation() {{
-    var section = document.getElementById('ai-validation');
-    if (!section || section.dataset.bound === '1') return;
-    section.dataset.bound = '1';
-    var feedbackTimer = null;
-    function showError(message) {{
-      var box = section.querySelector('.validation-feedback');
-      if (!box) {{
-        box = document.createElement('div');
-        box.className = 'validation-feedback error';
-        box.setAttribute('role', 'alert');
-        section.querySelector('.ai-validation-body').before(box);
-      }}
-      box.className = 'validation-feedback error';
-      box.textContent = message;
-      clearTimeout(feedbackTimer);
-      feedbackTimer = setTimeout(function () {{ box.remove(); }}, 5000);
-    }}
-    async function replaceSection(url, options) {{
-      section.classList.add('is-loading');
-      section.setAttribute('aria-busy', 'true');
-      try {{
-        options = options || {{}};
-        options.credentials = 'same-origin';
-        options.cache = 'no-store';
-        options.headers = Object.assign({{'Accept':'text/html','X-TG-Fragment':'ai-validation'}}, options.headers || {{}});
-        var response = await fetch(url, options);
-        var text = await response.text();
-        var template = document.createElement('template');
-        template.innerHTML = text.trim();
-        var next = template.content.querySelector('#ai-validation');
-        if (!next) throw new Error('登录状态或页面已过期，请刷新页面。');
-        section.replaceWith(next);
-        bindAiValidation();
-        return response.ok;
-      }} catch (error) {{
-        section.classList.remove('is-loading');
-        section.removeAttribute('aria-busy');
-        showError(error.message || '网络请求失败，请重试。');
-        return false;
-      }}
-    }}
-    async function postSection(form, submitter) {{
-      if (section.classList.contains('is-loading')) return false;
-      section.classList.add('is-loading');
-      section.setAttribute('aria-busy', 'true');
-      try {{
-        var csrfResponse = await fetch('/admin/csrf', {{
-          headers: {{'Accept':'application/json'}}, credentials:'same-origin', cache:'no-store'
-        }});
-        if (!csrfResponse.ok) throw new Error('登录状态已过期，请刷新页面。');
-        var csrfData = await csrfResponse.json();
-        var csrfInput = form.querySelector('input[name="csrf"]');
-        if (!csrfInput || !csrfData.csrf) throw new Error('无法获取最新页面令牌，请刷新后重试。');
-        csrfInput.value = csrfData.csrf;
-        var data = new URLSearchParams();
-        new FormData(form).forEach(function (value, key) {{ data.append(key, String(value)); }});
-        if (submitter && submitter.name) data.set(submitter.name, submitter.value);
-        return replaceSection(form.action, {{method:'POST', body:data}});
-      }} catch (error) {{
-        section.classList.remove('is-loading');
-        section.removeAttribute('aria-busy');
-        showError(error.message || '网络请求失败，请重试。');
-        return false;
-      }}
-    }}
-    var filter = section.querySelector('#ai-validation-label');
-    if (filter) filter.addEventListener('change', function () {{
-      var label = filter.value;
-      var url = '/admin/ai-classify/validation/fragment?label=' + encodeURIComponent(label);
-      replaceSection(url).then(function (ok) {{
-        if (ok) history.replaceState(null, '', '/admin/ai-classify' + (label ? '?label=' + encodeURIComponent(label) : '') + '#ai-validation');
-      }});
-    }});
-    var reviewForm = section.querySelector('#ai-review-form');
-    if (reviewForm) reviewForm.addEventListener('submit', function (event) {{
-      event.preventDefault();
-      var submitter = event.submitter;
-      postSection(reviewForm, submitter);
-    }});
-    var skip = section.querySelector('#review-skip');
-    if (skip) skip.addEventListener('click', function (event) {{
-      event.preventDefault();
-      replaceSection(skip.dataset.fragmentUrl);
-    }});
-    var generate = section.querySelector('#ai-validation-generate');
-    if (generate) generate.addEventListener('submit', function (event) {{
-      event.preventDefault();
-      postSection(generate, event.submitter);
-    }});
-    if (section.dataset.generating === '1') {{
-      window.setTimeout(function () {{
-        var label = section.dataset.label || '';
-        replaceSection('/admin/ai-classify/validation/fragment?label=' + encodeURIComponent(label));
-      }}, 2000);
-    }}
-  }}
-  bindAiValidation();
-  document.addEventListener('keydown', function (event) {{
-    if (event.target && /INPUT|TEXTAREA|SELECT/.test(event.target.tagName)) return;
-    // 仅在「人工复核」页签激活时响应，避免在概览/标签页签误提交
-    var pane = document.getElementById('ai-validation')?.closest('.ai-pane');
-    if (!pane || !pane.classList.contains('active')) return;
-    if (document.getElementById('ai-validation')?.classList.contains('is-loading')) return;
-    if (event.key === '1') document.getElementById('review-positive')?.click();
-    if (event.key === '2') document.getElementById('review-negative')?.click();
-    if (event.key.toLowerCase() === 's') document.getElementById('review-skip')?.click();
-  }});
-  </script>"""
-    # AI 页不加载 admin.js（无仪表盘轮询）；主题/页签切换由全局 admin-theme.js 负责
+    </div>"""
+    # AI 页不加载 admin.js（无仪表盘轮询）；主题切换由 ui-theme.js、页签由 admin-tabs.js 负责
     return render_shell(
         title="AI 分类 · TG 图库控制台",
         heading="TG 图库控制台",
@@ -1576,6 +1483,7 @@ def render_ai_classify_page(
         csrf_token=csrf_token,
         main_class="page-main",
         include_admin_js=False,
+        extra_scripts=page_script("admin-ai.js"),
     )
 
 
@@ -1621,42 +1529,12 @@ def render_junk_page(
     error="",
     status=None,
     cleanup=None,
+    junk_log_total=None,
 ):
     """渲染「图库检测」独立页面：OCR 识别聊天截屏 / 文字广告，确认后删除。"""
     import html as _html
     from urllib.parse import quote as _quote
-    detection_script = """<script>
-    (()=>{let busy=false;
-    async function refresh(){if(document.hidden)return;const el=document.getElementById('similar-detection-status');const ctl=new AbortController();const timer=setTimeout(()=>ctl.abort(),12000);try{const r=await fetch('/api/status',{cache:'no-store',signal:ctl.signal});if(!r.ok)return;const d=await r.json();const info=d.similar_scan||{};const job=(d.background_jobs||[]).find(j=>j.label==='相似图检测');el.textContent=job&&['queued','running','error'].includes(job.state)?job.detail:(info.detail||'尚未扫描');el.style.color='';document.getElementById('similar-detection-time').textContent=info.time||'—';}catch(e){el.textContent='状态刷新失败，稍后自动重试';el.style.color='var(--danger)';}finally{clearTimeout(timer);}}
-    document.querySelectorAll('[data-library-action]').forEach(b=>b.onclick=async()=>{if(busy)return;busy=true;b.disabled=true;try{const c=await(await fetch('/admin/csrf')).json();const r=await fetch('/admin/library/action',{method:'POST',body:new URLSearchParams({csrf:c.csrf,action:b.dataset.libraryAction})});const d=await r.json();if(!d.ok)throw Error(d.error||'提交失败');document.getElementById('similar-detection-status').textContent='已提交，等待后台任务执行';setTimeout(refresh,1000);}catch(e){document.getElementById('similar-detection-status').textContent=e.message;}finally{busy=false;b.disabled=false;}});setInterval(refresh,15000);refresh();})();
-    </script>"""
     # 缩略图点击查看大图（删除决定前先确认内容；勾选仍用左上角复选框）
-    junk_lightbox_script = """<script>
-    (()=>{
-    const box=document.createElement('div');
-    box.className='junk-lightbox';box.hidden=true;
-    box.setAttribute('role','dialog');box.setAttribute('aria-modal','true');box.setAttribute('aria-label','垃圾图大图查看');
-    box.innerHTML='<button class="jl-close" type="button" aria-label="关闭">×</button><button class="jl-prev" type="button" aria-label="上一张">‹</button><img alt=""><button class="jl-next" type="button" aria-label="下一张">›</button><p class="jl-cap"></p>';
-    document.body.appendChild(box);
-    const img=box.querySelector('img'),cap=box.querySelector('.jl-cap');
-    let cur=0,srcs=[];
-    function show(i){if(!srcs.length)return;cur=(i+srcs.length)%srcs.length;img.src=srcs[cur];cap.textContent=(cur+1)+' / '+srcs.length;box.hidden=false;document.body.style.overflow='hidden';}
-    function hide(){box.hidden=true;img.src='';document.body.style.overflow='';}
-    function collect(){srcs=Array.prototype.map.call(document.querySelectorAll('.junk-thumb img'),function(im){return im.src;});}
-    document.addEventListener('click',function(e){
-      if(e.target.closest('.junk-lightbox'))return;
-      const im=e.target.closest('.junk-thumb img');
-      if(!im)return;
-      e.preventDefault();collect();
-      const i=srcs.indexOf(im.src);show(i<0?0:i);
-    });
-    box.querySelector('.jl-close').onclick=hide;
-    box.querySelector('.jl-prev').onclick=function(){show(cur-1);};
-    box.querySelector('.jl-next').onclick=function(){show(cur+1);};
-    box.addEventListener('click',function(e){if(e.target===box)hide();});
-    document.addEventListener('keydown',function(e){if(box.hidden)return;if(e.key==='Escape')hide();if(e.key==='ArrowLeft')show(cur-1);if(e.key==='ArrowRight')show(cur+1);});
-    })();
-    </script>"""
     similar = (status or {}).get('similar_scan') or {}
     similar_detail = _html.escape(str(similar.get('detail') or '尚未扫描'))
     similar_time = _html.escape(str(similar.get('time') or '—'))
@@ -1665,7 +1543,7 @@ def render_junk_page(
         notice = f'<div class="notice success" role="status"><span aria-hidden="true">\u2713</span><div><b>操作成功</b><p>{_html.escape(message)}</p></div></div>'
     elif error:
         notice = f'<div class="notice error" role="alert"><span aria-hidden="true">!</span><div><b>操作失败</b><p>{_html.escape(error)}</p></div></div>'
-    from .junk_detect import progress_state, REASON_LABELS
+    from .junk_detect import progress_state, REASON_LABELS, LOG_LIMIT
     scan_state = progress_state(scan_state or {}, scan_data or {})
     running = bool(scan_state.get("running"))
     scanned = int(scan_state.get("scanned") or 0)
@@ -1695,7 +1573,7 @@ def render_junk_page(
     ]
     for it in card_items:
         rid = int(it.get("id") or 0)
-        rel = _html.escape(str(it.get("rel") or ""))
+        rel = _html.escape(str(it.get("rel") or ""), quote=True)
         boxes = int(it.get("boxes") or 0)
         ratio = float(it.get("ratio") or 0)
         texts = it.get("texts") or []
@@ -1704,7 +1582,7 @@ def render_junk_page(
         reason_html = (
             f' · <b>{_html.escape(reason_label)}</b>' if reason_label else ''
         )
-        url = it.get("thumb") or _quote(str(it.get("rel") or ""), safe="/")
+        url = _html.escape(str(it.get("thumb") or _quote(str(it.get("rel") or ""), safe="/")), quote=True)
         pending_html.append(
             f'<div class="junk-card">'
             f'<label class="junk-thumb"><input type="checkbox" name="ids" value="{rid}" class="junk-check"><img src="{url}" loading="lazy" alt="{rel}"></label>'
@@ -1714,10 +1592,13 @@ def render_junk_page(
             f'</div></div>'
         )
     pending_block = "".join(pending_html) if pending_html else '<p class="empty-note">还没有疑似垃圾图。点击「重新扫描全库」对全库图片做 OCR 文字检测，识别聊天截屏 / 文字广告。</p>'
-    log_lines = junk_log or []
+    log_lines = list(junk_log or [])[:LOG_LIMIT]
+    log_total = int(junk_log_total) if junk_log_total is not None else len(log_lines)
     log_block = "".join(
-        f"<tr><td>{_html.escape(str(ln))}</td></tr>" for ln in log_lines[:30]
+        f"<tr><td>{_html.escape(str(ln))}</td></tr>" for ln in log_lines
     ) or '<tr><td class="empty-note">还没有删除记录</td></tr>'
+    # L7：截断要在页面上说明，否则轮询后行数变化会被读成「日志变多/变少了」
+    log_note = f"仅显示最近 {LOG_LIMIT} 条（共 {log_total} 条）" if log_total > len(log_lines) else ""
     status_line = "扫描失败" if scan_err else ("扫描中" if running else ("已停止" if cancelled else ("已完成" if finished else "未开始")))
     # 上次扫描时间：进程内为空时用扫描结果文件兜底（容器重建后仍可显示历史记录）
     last_scan = started or str((scan_data or {}).get("scanned_at") or "")
@@ -1726,9 +1607,9 @@ def render_junk_page(
     total_display = total
     pct2 = min(100, (scanned * 100 // total_display) if total_display else 0)
     prog = f'''
-      <div class="junk-progress" id="junk-progress">
+      <div class="junk-progress" id="junk-progress" data-running="{str(bool(running)).lower()}">
         <div class="prog-row"><span class="prog-label">进度</span><span class="prog-val">{scanned} / {total_display}（{pct2}%）</span></div>
-        <div class="prog-bar"><div class="prog-fill" style="width:{pct2}%"></div></div>
+        <div class="ui-progress"><i style="--pct:{pct2}%"></i></div>
         <div class="prog-row"><span class="prog-label">状态</span><span class="prog-val">{status_line}</span></div>
         <div class="prog-row"><span class="prog-label">疑似</span><span class="prog-val"><b>{len(pending)}</b> 张待确认 · 已归档 {kept_count or 0} 张 · 已删除 {deleted_count} 张 · 待扫新图 {unscanned or 0}</span></div>
       </div>'''
@@ -1782,11 +1663,11 @@ def render_junk_page(
 
       <form method="post" action="/admin/junk/delete" id="junk-delete-form">
 
-      <div class="section-head" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><div><span class="eyebrow">LIST</span><h2>疑似垃圾图</h2><p>共 {len(pending)} 张待确认。勾选后批量删除。</p></div>
+      <div class="section-head"><div><span class="eyebrow">LIST</span><h2>疑似垃圾图</h2><p>共 {len(pending)} 张待确认。勾选后可移入回收站（7 天内可恢复）。</p></div>
 
           <input type="hidden" name="csrf" value="{_html.escape(csrf_token, quote=True)}">
-          <button type="button" class="btn secondary" id="junk-select-all" onclick="toggleAllJunk()">全选</button>
-          <button type="submit" class="btn danger" id="junk-delete-btn" disabled onclick="return uiConfirmClick(event,'确认删除勾选的图片？此操作不可恢复。',{{danger:true}})">删除选中（0）</button>
+          <button type="button" class="btn secondary" id="junk-select-all">全选</button>
+          <button type="submit" class="btn danger" id="junk-delete-btn" disabled onclick="return uiConfirmClick(event,'将勾选的图片移入回收站，7 天内可在回收站恢复。确定继续？',{{danger:true}})">移入回收站（0）</button>
 
       </div>
 
@@ -1806,203 +1687,13 @@ def render_junk_page(
 
       </div>
 
-    </section>
+      <p class="log-note" id="junk-log-note">{log_note}</p>
 
-  <script>
-
-    // 全选 / 批量删除计数
-    var grid = document.getElementById('junk-grid');
-    var btn = document.getElementById('junk-delete-btn');
-    var selAll = document.getElementById('junk-select-all');
-    function updateCount() {{
-      var boxes = grid ? grid.querySelectorAll('input.junk-check') : [];
-      var n = 0;
-      for (var i = 0; i < boxes.length; i++) {{ if (boxes[i].checked) n++; }}
-      if (btn) {{ btn.textContent = '删除选中（' + n + '）'; btn.disabled = n === 0; }}
-      if (selAll) selAll.textContent = (boxes.length > 0 && n === boxes.length) ? '取消全选' : '全选';
-    }}
-    window.toggleAllJunk = function () {{
-      var boxes = grid ? grid.querySelectorAll('input.junk-check') : [];
-      var allChecked = true;
-      for (var i = 0; i < boxes.length; i++) {{ if (!boxes[i].checked) {{ allChecked = false; break; }} }}
-      for (var j = 0; j < boxes.length; j++) {{ boxes[j].checked = !allChecked; }}
-      updateCount();
-    }};
-    if (grid) grid.addEventListener('change', updateCount);
-    updateCount();
-
-    // ── AJAX 局部刷新：扫描中不再整页刷新，只更新进度 + 列表，勾选不丢失 ──
-    var running = {str(running).lower()};
-    var progressEl = document.getElementById('junk-progress');
-    var logBody = document.getElementById('junk-log-body');
-    var scanBtn = document.getElementById('junk-scan-btn');
-    var stopBtn = document.getElementById('junk-stop-btn');
-    var pollTimer = null;
-
-    function escHtml(s) {{
-      var d = document.createElement('div');
-      d.textContent = (s == null) ? '' : String(s);
-      return d.innerHTML;
-    }}
-
-    function buildJunkCard(it) {{
-      var d = document.createElement('div');
-      d.className = 'junk-card';
-      var lab = document.createElement('label');
-      lab.className = 'junk-thumb';
-      var cb = document.createElement('input');
-      cb.type = 'checkbox'; cb.name = 'ids'; cb.value = it.id; cb.className = 'junk-check';
-      var img = document.createElement('img');
-      img.src = it.thumb; img.loading = 'lazy'; img.alt = it.rel;
-      lab.append(cb, img);
-      var info = document.createElement('div');
-      info.className = 'junk-info';
-      var code = document.createElement('code');
-      code.textContent = it.rel;
-      var meta = document.createElement('div');
-      meta.className = 'junk-meta';
-      var reasonMap = {{dense_text:'密集文字（疑似聊天截屏）',large_text_area:'大字面积（疑似文字广告）',flat_ui_text:'界面扁平+文字（疑似截图/广告）'}};
-      var reasonTxt = it.reason ? (reasonMap[it.reason] || '') : '';
-      meta.textContent = '文字框 ' + it.boxes + ' · 面积占比 ' + (it.ratio * 100).toFixed(1) + '%' + (reasonTxt ? ' · ' + reasonTxt : '');
-      var tx = document.createElement('div');
-      tx.className = 'junk-text';
-      tx.textContent = (it.texts && it.texts.length) ? it.texts.join(' | ') : '—';
-      info.append(code, meta, tx);
-      d.append(lab, info);
-      return d;
-    }}
-
-    function setRunning(r) {{
-      running = r;
-      if (scanBtn) {{ scanBtn.disabled = r; scanBtn.textContent = r ? '扫描中…' : '重新扫描全库'; }}
-      if (stopBtn) stopBtn.disabled = !r;
-      if (r && !pollTimer) {{ pollTimer = setInterval(poll, 4000); poll(); }}
-      else if (!r && pollTimer) {{ clearInterval(pollTimer); pollTimer = null; }}
-    }}
-
-    function updateProgress(d) {{
-      if (!progressEl) return;
-      var pct = d.pct || 0;
-      var st = d.error ? '扫描失败' : (d.running ? '扫描中' : (d.cancelled ? '已停止' : (d.finished ? '已完成' : '未开始')));
-      var errorBox = document.getElementById('junk-scan-error');
-      if (errorBox) {{ errorBox.hidden = !d.error; errorBox.textContent = d.error || ''; }}
-      var vals = progressEl.querySelectorAll('.prog-val');
-      if (vals[0]) vals[0].textContent = d.scanned + ' / ' + d.total + '（' + pct + '%）';
-      var fill = progressEl.querySelector('.prog-fill');
-      if (fill) fill.style.width = pct + '%';
-      if (vals[1]) vals[1].textContent = st;
-      if (vals[2]) vals[2].innerHTML = '<b>' + d.pending_count + '</b> 张待确认 · 已归档 ' + (d.kept_count || 0) + ' 张 · 已删除 ' + d.deleted_count + ' 张 · 待扫新图 ' + (d.unscanned || 0);
-      var completeBtn = document.getElementById('junk-complete-btn');
-      if (completeBtn) {{
-        completeBtn.disabled = !!d.running || d.pending_count === 0;
-        completeBtn.textContent = '完成本轮（' + d.pending_count + '）';
-      }}
-    }}
-
-    function refreshList(d) {{
-      if (!grid) return;
-      var existing = {{}};
-      var cards = grid.querySelectorAll('.junk-card');
-      for (var i = 0; i < cards.length; i++) {{
-        var ccb = cards[i].querySelector('input.junk-check');
-        if (ccb) existing[ccb.value] = true;
-      }}
-      var added = false;
-      var items = d.items || [];
-      for (var j = 0; j < items.length; j++) {{
-        if (!existing[String(items[j].id)]) {{
-          grid.appendChild(buildJunkCard(items[j]));
-          existing[String(items[j].id)] = true;
-          added = true;
-        }}
-      }}
-      if (items.length === 0) {{
-        grid.innerHTML = '<p class="empty-note">还没有疑似垃圾图。点击「重新扫描全库」对全库图片做 OCR 文字检测，识别聊天截屏 / 文字广告。</p>';
-      }}
-      if (logBody) {{
-        var rows = (d.log || []).map(function (l) {{ return '<tr><td>' + escHtml(l) + '</td></tr>'; }}).join('');
-        logBody.innerHTML = rows || '<tr><td class="empty-note">还没有删除记录</td></tr>';
-      }}
-      if (added || items.length === 0) updateCount();
-    }}
-
-    function poll() {{
-      fetch('/admin/junk/list', {{ headers: {{ 'Accept': 'application/json' }} }})
-        .then(function (r) {{ return r.json(); }})
-        .then(function (d) {{
-          if (!d || d.error) return;
-          setRunning(!!d.running);
-          updateProgress(d);
-          refreshList(d);
-        }})
-        .catch(function () {{}});
-    }}
-
-    function getCsrf() {{
-      return fetch('/admin/csrf', {{ headers: {{ 'Accept': 'application/json' }} }})
-        .then(function (r) {{ return r.json(); }})
-        .then(function (d) {{ return (d && d.csrf) ? d.csrf : null; }})
-        .catch(function () {{ return null; }});
-    }}
-
-    function bindSubmit(id, action) {{
-      var f = document.getElementById(id);
-      if (!f) return;
-      f.addEventListener('submit', function (e) {{
-        e.preventDefault();
-        getCsrf().then(function (tok) {{
-          var sp = new URLSearchParams(new FormData(f));
-          if (tok) sp.set('csrf', tok);
-          fetch(action, {{ method: 'POST', body: sp, headers: {{ 'X-Requested-With': 'fetch', 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' }} }})
-            .then(function (r) {{ return r.json().catch(function () {{ return {{ ok: false, error: '响应异常' }}; }}); }})
-            .then(function (d) {{ if (d && d.ok) {{ poll(); }} else {{ uiAlert((d && d.error) || '操作失败'); }} }})
-            .catch(function () {{ uiAlert('网络错误'); }});
-        }});
-      }});
-    }}
-    bindSubmit('junk-scan-form', '/admin/junk/scan');
-    bindSubmit('junk-stop-form', '/admin/junk/stop');
-    bindSubmit('junk-complete-form', '/admin/junk/complete');
-
-    var delForm = document.getElementById('junk-delete-form');
-    if (delForm) {{
-      delForm.addEventListener('submit', function (e) {{
-        e.preventDefault();
-        var boxes = grid ? grid.querySelectorAll('input.junk-check') : [];
-        var ids = [];
-        for (var i = 0; i < boxes.length; i++) {{ if (boxes[i].checked) ids.push(boxes[i].value); }}
-        if (!ids.length) {{ uiAlert('未选择任何图片'); return; }}
-        var sp = new URLSearchParams();
-        getCsrf().then(function (tok) {{
-          sp.set('csrf', tok || '');
-          sp.set('ids', ids.join(','));
-          fetch('/admin/junk/delete', {{ method: 'POST', body: sp, headers: {{ 'X-Requested-With': 'fetch', 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' }} }})
-            .then(function (r) {{ return r.json().catch(function () {{ return {{ ok: false, error: '响应异常' }}; }}); }})
-            .then(function (d) {{
-              if (d && d.ok) {{
-                var rem = {{}};
-                (d.deleted || []).forEach(function (id) {{ rem[String(id)] = true; }});
-                var cards = grid ? Array.prototype.slice.call(grid.querySelectorAll('.junk-card')) : [];
-                cards.forEach(function (c) {{
-                  var ccb = c.querySelector('input.junk-check');
-                  if (ccb && rem[ccb.value]) c.remove();
-                }});
-                updateCount();
-                poll();
-              }} else {{
-                uiAlert((d && d.error) || '删除失败');
-              }}
-            }})
-            .catch(function () {{ uiAlert('网络错误'); }});
-        }});
-      }});
-    }}
-
-    if (running) {{ setRunning(true); }} else {{ poll(); }}
-  </script>
-
-{detection_script}
-{junk_lightbox_script}"""
+    </section>"""
+    # 图库检测页的三个脚本（批量勾选 + 扫描轮询 / 相似检测状态 / 大图灯箱）合并成一个
+    # 静态文件 admin-junk.js；放 extra_scripts 而非 body，是因为 render_shell 的加载顺序是
+    # body → ui-dialog/ui-http/admin.js → admin-tabs.js → extra_scripts，写在 body 里的
+    # 立即执行代码会在 tgFetch/tgPolling/uiConfirm 定义之前求值（M14 迁移后尤其明显）。
     return render_shell(
         title="图库检测 · TG 图库控制台",
         heading="TG 图库控制台",
@@ -2012,6 +1703,7 @@ def render_junk_page(
         csrf_token=csrf_token,
         main_class="page-main junk-page",
         include_admin_js=False,
+        extra_scripts=page_script("admin-junk.js"),
     )
 
 
@@ -2037,7 +1729,7 @@ class AdminServer:
         self.loop = loop
         # 运行状态快照 TTL 缓存：快照含全图库扫描与多次 DB 查询，且经
         # _run_async 阻塞 webapi 事件循环；管理台每渲染一页取一次，
-        # 缓存 10s 可消除连环阻塞，并让 /healthz 不再放大该开销。
+        # 缓存 60s 可消除连环阻塞，并让 /healthz 不再放大该开销。
         self._status_cache = {"ts": None, "data": None}
         self.reload_callback = reload_callback
         self.status_callback = status_callback
@@ -2051,6 +1743,9 @@ class AdminServer:
         self.csrf_token = secrets.token_urlsafe(32)
         self.save_lock = threading.Lock()
         self.auth_lock = threading.Lock()
+        # L-04：快照缓存穿透锁——H-07 之后页面处理器在线程池并发执行，
+        # 缓存过期瞬间多个线程同时穿透会把主循环打出一串全图库扫描
+        self.status_lock = threading.Lock()
         self.auth_failures = {}
     def _authorized(self, header):
         if not header or not header.startswith("Basic "):
@@ -2157,9 +1852,9 @@ class AdminServer:
     def _save_public_api_key(self, api_key):
         api_key = str(api_key or "").strip()
         if not api_key:
-            raise ValueError("API 秘钥不能为空")
+            raise ValueError("API 密钥不能为空")
         if not re.fullmatch(r"[A-Za-z0-9_\-]{4,64}", api_key):
-            raise ValueError("API 秘钥仅支持字母/数字/下划线/短横线，长度 4-64 位")
+            raise ValueError("API 密钥仅支持字母/数字/下划线/短横线，长度 4-64 位")
 
         def mutator(config):
             public_api = dict(config.get("public_api", {}) or {})
@@ -2424,35 +2119,40 @@ class AdminServer:
 
         self._update_config(mutator)
         return label
-    def _run_async(self, callback, *args):
+    def _run_async(self, callback, *args, timeout=60):
         if callback is None or self.loop is None:
             return None
         future = asyncio.run_coroutine_threadsafe(
             callback(*args),
             self.loop,
         )
-        return future.result(timeout=60)
+        return future.result(timeout=timeout)
     def _status(self, max_age=60.0):
         """运行状态快照（TTL 缓存 max_age 秒，默认 60s）。调用方只读，不得修改返回值。
 
         60s：快照内的图库统计含全盘 scandir+stat（大库时是周期性尖峰），前端
         15s 轮询 /api/status 会放大它；任务进度条走 /admin/junk/list 直读
-        SCAN_STATE（实时路径），不受本 TTL 影响。"""
-        now = time.monotonic()
+        SCAN_STATE（实时路径），不受本 TTL 影响。
+        L-04：status_lock 双检锁，防止缓存过期瞬间多线程并发穿透。"""
         cached = self._status_cache
-        if cached["ts"] is not None and now - cached["ts"] <= max_age:
+        if cached["ts"] is not None and time.monotonic() - cached["ts"] <= max_age:
             return cached["data"]
-        try:
-            data = self._run_async(self.status_callback) or {}
-        except Exception as error:
-            log.exception("读取运行状态失败")
-            data = {
-                "healthy": False,
-                "status_error": str(error),
-            }
-        cached["ts"] = now
-        cached["data"] = data
-        return data
+        with self.status_lock:
+            # 双检：等锁期间可能已被其它线程填充
+            if cached["ts"] is not None and time.monotonic() - cached["ts"] <= max_age:
+                return cached["data"]
+            now = time.monotonic()
+            try:
+                data = self._run_async(self.status_callback) or {}
+            except Exception as error:
+                log.exception("读取运行状态失败")
+                data = {
+                    "healthy": False,
+                    "status_error": str(error),
+                }
+            cached["ts"] = now
+            cached["data"] = data
+            return data
     def _db(self):
         """获取数据库句柄（用于导出等只读操作）。"""
         if not self.db_callback:
@@ -2463,13 +2163,21 @@ class AdminServer:
             log.exception("读取数据库句柄失败")
             return None
     def _health(self):
-        # 优先复用 _status 的 TTL 缓存，healthcheck 不再每次穿透到主事件循环
+        # 复用 _status 的 TTL 缓存，但 /healthz 的语义是「现在是否健康」：
+        # 只复用 60 秒内的快照；超龄（例如主循环卡死后无人再刷新缓存）必须
+        # 重新向主循环探测（短超时 10s），探测失败即 unhealthy，容器健康
+        # 检查才会失败并触发重启。注意：这里不回写 _status_cache（页面侧的
+        # _status 会写入完整状态快照，健康快照不能污染它）。
         cached = self._status_cache
-        if cached["ts"] is not None and cached["data"]:
+        if (
+            cached["ts"] is not None
+            and cached["data"]
+            and time.monotonic() - cached["ts"] <= 60.0
+        ):
             return cached["data"]
         try:
             callback = self.health_callback or self.status_callback
-            return self._run_async(callback) or {}
+            return self._run_async(callback, timeout=10) or {}
         except Exception as error:
             log.exception("读取健康状态失败")
             return {

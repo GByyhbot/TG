@@ -16,7 +16,8 @@ ROOT = Path(__file__).resolve().parents[1]
 DIALOG_SOURCES = [
     ROOT / 'app' / 'static' / 'similar.js',
     ROOT / 'app' / 'static' / 'admin.js',
-    ROOT / 'app' / 'static' / 'admin-theme.js',
+    ROOT / 'app' / 'static' / 'admin-tabs.js',
+    ROOT / 'app' / 'static' / 'ui-theme.js',
     ROOT / 'app' / 'static' / 'similar.html',
     ROOT / 'app' / 'static' / 'trash.html',
     ROOT / 'app' / 'gallery_html.py',
@@ -106,15 +107,64 @@ class SimilarDockCompactTests(unittest.TestCase):
         self.assertIn('padding-bottom: 98px;', self.html)
         self.assertNotIn('padding-bottom: 112px;', self.html)
 
+    DIALOG_SRC_RE = re.compile(r'<script src="/ui-dialog\.js(\?v=[^"]+)?"></script>')
+
+    def assert_has_dialog_script(self, text, label):
+        """M2 之后版本参数可有可无：静态页在源码里写死、admin.py 由 static_rev 注入。"""
+        self.assertIsNotNone(
+            self.DIALOG_SRC_RE.search(text),
+            f'{label} 未引入 ui-dialog.js（或缺非法版本号）',
+        )
+
     def test_dialog_script_loaded_on_pages_with_call_sites(self):
         for name in ('similar.html', 'trash.html'):
             page = (ROOT / 'app' / 'static' / name).read_text(encoding='utf-8')
-            self.assertIn('<script src="/ui-dialog.js"></script>', page)
+            self.assert_has_dialog_script(page, name)
         for src in ('app/gallery_html.py', 'app/index_html.py', 'app/admin.py'):
             text = (ROOT / src).read_text(encoding='utf-8')
-            self.assertIn('<script src="/ui-dialog.js"></script>', text)
+            self.assert_has_dialog_script(text, src)
+
+    def test_dialog_script_version_follows_content_hash(self):
+        """服务侧必须带上内容 hash，否则 ui-dialog.js 改动后浏览器仍用旧缓存。"""
+        from app import static_rev
+
+        html = (ROOT / 'app' / 'static' / 'similar.html').read_text(encoding='utf-8')
+        rendered = static_rev.apply(html)
+        self.assertIn(
+            f'<script src="/ui-dialog.js?v={static_rev.rev("ui-dialog.js")}"></script>',
+            rendered,
+        )
+        self.assertNotIn('<script src="/ui-dialog.js"></script>', rendered)
 
 
+
+
+class SimilarCurrentGroupFeedbackTests(unittest.TestCase):
+    """L5/L6：「当前候选组」必须在页面上看得见，且刷新不得并发重入。
+
+    hoverCard 只活在 JS 闭包里——快捷键作用在哪一组，用户在页面上看不到任何反馈；
+    刷新按钮也能在上一批请求未回来时再次触发，两次 replaceChildren 交错会留下半套卡片。
+    """
+
+    def setUp(self):
+        self.html = (ROOT / 'app' / 'static' / 'similar.html').read_text(encoding='utf-8')
+        self.js = (ROOT / 'app' / 'static' / 'similar.js').read_text(encoding='utf-8')
+
+    def test_set_hover_marks_the_card_and_clears_siblings(self):
+        self.assertIn(
+            "candidatesList().forEach(c=>c.classList.toggle('is-active',c===card))", self.js)
+
+    def test_is_active_has_a_visible_style(self):
+        rule = self.html.split('article.sim-item.is-active {', 1)[1].split('}', 1)[0]
+        self.assertIn('var(--accent', rule)
+
+    def test_progress_line_is_announced(self):
+        self.assertIn('id="sim-progress" aria-live="polite"', self.html)
+
+    def test_reload_is_guarded_and_disabled_while_running(self):
+        self.assertIn("async function load(){if(busy)return;busy=true;", self.js)
+        self.assertIn("btn.disabled=true", self.js)
+        self.assertIn("finally{dropSkeletons();busy=false;if(btn)btn.disabled=false;}", self.js)
 
 
 class MobileInspectionGuardTests(unittest.TestCase):

@@ -3,20 +3,20 @@
    ------------------------------------------------------------
    只引用 tokens.css 的标尺/颜色令牌，不写死任何颜色。
    五页统一引入（/ui.css），组件一次实现全站复用：
-   外壳 / 按钮 / 卡片 / chip / 表单 / 表格 / 弹窗 / Toast /
-   空状态 / 骨架屏 / 加载更多 / 进度条。
+   外壳 / 按钮 / 卡片 / chip / 表单 / 表格 / Toast / 空状态 / 骨架屏 /
+   加载更多 / 进度条。弹层不在这里——统一走 ui-dialog.js 的 .ui-dialog-*。
    动效仅 transform/opacity，150–250ms；prefers-reduced-motion
    由 tokens.css 全局禁用。
-   断点：1100 / 760 / 520（D2 裁决配套）。
+   断点：640 / 760 / 1100 三档（护栏 tests/test_ui_breakpoints.py）。
    ============================================================ */
 
 /* ============ 应用外壳：顶栏 / 主导航 / 页脚 ============ */
-/* 吸顶层 z-index 基准：顶栏/吸顶簇 60（高于图库网格悬停 z-2、控制台内容），
-   Toast 1100、弹窗 1000、频道选择器 1200 在其上（注释统一取值口径） */
+/* 吸顶层 z-index 基准：全部引用 tokens.css 的 --z-* 令牌：次级页签 50 / 顶栏 60 /
+   操作坞 90 / 弹窗 1000 / Toast 1100 / 统一弹窗 1200 / skip-link 1300（单一来源） */
 .ui-topbar {
   position: sticky;
   top: 0;
-  z-index: 60;
+  z-index: var(--z-sticky);
   /* 实底打底（≥92%）+ backdrop-filter 装饰：滚动时下方内容不透出 */
   background: color-mix(in srgb, var(--bg-base) 96%, transparent);
   backdrop-filter: blur(18px);
@@ -25,7 +25,7 @@
   box-shadow: var(--shadow-1);
 }
 .ui-topbar-inner {
-  max-width: 1280px;
+  max-width: var(--w-content);
   margin: 0 auto;
   padding: 0 var(--space-6);
   display: flex;
@@ -61,7 +61,6 @@
   white-space: nowrap;
   color: var(--text-main);
 }
-.ui-brand-sub { display: none; }
 .ui-nav {
   display: flex;
   align-items: center;
@@ -106,7 +105,7 @@
   flex: none;
 }
 .ui-footer {
-  max-width: 1280px;
+  max-width: var(--w-content);
   margin: 0 auto;
   padding: var(--space-5) var(--space-6) var(--space-8);
   text-align: center;
@@ -115,10 +114,12 @@
   line-height: 1.7;
 }
 /* 手机端顶栏：品牌行 + 满宽横滚导航行 */
-@media (max-width: 760px) {
+@media(max-width:760px) {
   .ui-topbar-inner { flex-wrap: wrap; padding: var(--space-2) var(--space-4) 0; min-height: 0; row-gap: 0; }
   .ui-nav { order: 3; flex-basis: 100%; justify-content: flex-start; padding-bottom: var(--space-2); }
   .ui-topbar-tools { order: 2; margin-left: auto; }
+  /* L13：手机档顶栏只有品牌 + 主题按钮两格位置，版本徽章让位（版本号在控制台 API 页仍可见） */
+  .ui-topbar-tools .ui-badge { display: none; }
 }
 
 /* ============ 按钮：primary / ghost / danger / small ============ */
@@ -197,7 +198,7 @@
   background: var(--bg-raised);
   border: 1px solid var(--border);
 }
-.ui-badge.accent { color: var(--accent); background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 30%, transparent); }
+.ui-badge.accent { color: var(--accent-text); background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 30%, transparent); }
 .ui-badge.success { color: var(--success); background: var(--success-soft); }
 .ui-badge.warning { color: var(--warning); background: var(--warning-soft); }
 .ui-badge.danger { color: var(--danger); background: var(--danger-soft); }
@@ -209,7 +210,7 @@
   padding: var(--space-1) var(--space-3);
   border-radius: var(--radius-pill);
   font-size: var(--fs-13);
-  color: var(--accent);
+  color: var(--accent-text);
   background: var(--accent-soft);
   border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
   cursor: default;
@@ -226,6 +227,10 @@
 .ui-chip button:hover { color: var(--danger); }
 
 /* ============ 表单：输入 / 选择 / 开关 / 分组 ============ */
+/* 控件作用域约定（M18）：admin.css 的表单基线只认 <form> 和 `.ui-form` 两种容器，
+   不再是页面级 `label{}` / `input{}`。表单外的控件组（如统计页的天数选择器）
+   要享受同一基线，就给它的容器加 `.ui-form`——本文件刻意不给 `.ui-form` 定义样式，
+   它只是锚点，加了它不该改变布局。 */
 .ui-field { display: block; margin: 0 0 var(--space-4); }
 .ui-field > label,
 .ui-field > .ui-label {
@@ -257,6 +262,12 @@
 }
 .ui-input::placeholder, .ui-textarea::placeholder { color: var(--text-weak); }
 .ui-help { display: block; margin-top: var(--space-1); color: var(--text-weak); font-size: var(--fs-12); }
+/* M36：字段级错误。服务端写 aria-invalid，浏览器自己拦下的提交走 :user-invalid，两者同一套视觉。
+   两条规则都要多带一个选择器：admin.css 后加载，`.api-key-row input`、`.field>small`
+   与原 `.ui-field-error` 同为 0-1-1 / 0-1-1，红边和红字会被静默吃掉。 */
+.ui-help.ui-field-error { color: var(--danger); }
+input[aria-invalid="true"]:not([type="checkbox"]), textarea[aria-invalid="true"],
+input:user-invalid:not([type="checkbox"]), textarea:user-invalid { border-color: var(--danger); }
 .ui-fieldset { margin: 0 0 var(--space-4); padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-panel); }
 .ui-fieldset > legend { padding: 0 var(--space-2); color: var(--text-sub); font-size: var(--fs-13); font-weight: 600; }
 /* 开关 */
@@ -294,7 +305,7 @@
 .ui-table th {
   position: sticky;
   top: 0;
-  z-index: 1;
+  z-index:var(--z-content);
   padding: var(--space-3);
   text-align: left;
   color: var(--text-sub);
@@ -310,43 +321,18 @@
 .ui-table tbody tr:last-child td { border-bottom: 0; }
 .ui-table td.num, .ui-table th.num { text-align: right; font-variant-numeric: tabular-nums; }
 
-/* ============ 弹窗 ============ */
-.ui-modal {
-  position: fixed;
-  inset: 0;
-  z-index: 1000;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--space-5);
-  background: color-mix(in srgb, var(--bg-base) 72%, transparent);
-  backdrop-filter: blur(4px);
-  animation: ui-fade-in var(--dur-fast) var(--ease-out);
-}
-.ui-modal[hidden] { display: none; }
-.ui-modal-box {
-  width: min(460px, 94vw);
-  max-height: 86vh;
-  overflow: auto;
-  background: var(--bg-raised);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-3);
-  padding: var(--space-5);
-  animation: ui-pop-in var(--dur-slow) var(--ease-out);
-}
-.ui-modal-title { margin: 0 0 var(--space-2); font-size: var(--fs-16); font-weight: 700; color: var(--text-main); }
-.ui-modal-actions { display: flex; gap: var(--space-2); justify-content: flex-end; margin-top: var(--space-4); }
-@keyframes ui-fade-in { from { opacity: 0; } to { opacity: 1; } }
-@keyframes ui-pop-in { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
+/* M1：原「弹窗」小节（.ui-modal/.ui-modal-box/.ui-modal-title/.ui-modal-actions）整段删除——
+   全站弹层已统一到 ui-dialog.js（.ui-dialog-*），这份同名组件从头到尾没有被任何页面引用，
+   留着只会让人以为还有第二套弹窗可写。`ui-fade-in` 随之作废，`ui-pop-in` 由 Toast 继续使用。 */
 
 /* ============ Toast ============ */
+@keyframes ui-pop-in { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
 .ui-toast-box {
   position: fixed;
   left: 50%;
-  bottom: 84px;
+  bottom: calc(84px + var(--safe-b));
   transform: translateX(-50%);
-  z-index: 1100;
+  z-index: var(--z-toast);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -441,27 +427,62 @@
 .ui-progress > i {
   display: block;
   height: 100%;
+  width: var(--pct, 0%);
   border-radius: var(--radius-pill);
   background: var(--grad);
   transition: width var(--dur-slow) var(--ease-out);
 }
 
 /* ============ 通用工具 ============ */
+/* M20：这几个工具类是「内联 style 的替代出口」——模板里一次性出现的
+   `style="margin-top:8px"` / `style="overflow-x:auto"` / `style="flex:1 1 100%"`
+   一律改用类，值只允许取自 tokens.css 的 --space-* 阶梯，禁止再写自由像素。
+   序号不连续是有意的：没有使用者的档位不进文件（死类名同 M19 口径一并清理）。 */
+.mt-2 { margin-top: var(--space-2); }
+.mt-4 { margin-top: var(--space-4); }
+.mt-5 { margin-top: var(--space-5); }
+.scroll-x { overflow-x: auto; }
+.flex-full { flex: 1 1 100%; }
 [hidden] { display: none !important; }
 .ui-hover-lift { transition: transform var(--dur-fast) var(--ease-out); }
 .ui-hover-lift:hover { transform: translateY(-2px); }
-/* 可点元素触控高度下限（D2/§3.5） */
+/* 可点元素触控高度下限（D2/§3.5）；.ui-btn.small 同特异性需显式列入，否则触屏上仍是 32px */
 @media (pointer: coarse) {
-  .ui-nav-link, .ui-btn, .ui-load-more-btn { min-height: 40px; }
+  .ui-nav-link, .ui-btn, .ui-btn.small, .ui-chip, .ui-load-more-btn { min-height: 40px; }
+}
+
+/* ============ 跳转主内容（全站唯一定义；页面内重复定义请删除） ============ */
+.skip-link {
+  position: fixed;
+  left: 12px;
+  top: -60px;
+  z-index: var(--z-skip);
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+  border: 1px solid var(--border-strong);
+  color: var(--text-main);
+  text-decoration: none;
+  transition: top var(--dur-fast) var(--ease-out);
+}
+.skip-link:focus { top: 12px; }
+
+/* ============ 降低透明度效果偏好 ============ */
+@media (prefers-reduced-transparency: reduce) {
+  .ui-topbar { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--bg-base); }
 }
 
 /* ============ 统一弹窗（ui-dialog.js · 替代原生 confirm/alert/prompt） ============ */
-.ui-dialog-mask{position:fixed;inset:0;z-index:1200;display:flex;align-items:center;justify-content:center;padding:var(--space-5);background:color-mix(in srgb,var(--bg-base) 72%,transparent);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);animation:ui-dialog-fade var(--dur-fast) var(--ease-out)}
+.ui-dialog-mask{position:fixed;inset:0;z-index:var(--z-dialog);display:flex;align-items:center;justify-content:center;padding:var(--space-5);background:color-mix(in srgb,var(--bg-base) 72%,transparent);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);animation:ui-dialog-fade var(--dur-fast) var(--ease-out)}
 .ui-dialog-mask[hidden]{display:none}
 .ui-dialog-card{width:min(92vw,400px);max-height:86vh;overflow:auto;background:var(--bg-raised);border:1px solid var(--border);border-radius:var(--radius-lg);box-shadow:var(--shadow-3);padding:var(--space-5);animation:ui-dialog-pop 160ms var(--ease-out)}
 .ui-dialog-text{margin:0;font-size:var(--fs-14);line-height:1.6;color:var(--text-main);overflow-wrap:anywhere;white-space:pre-line}
 .ui-dialog-input{display:block;width:100%;min-height:42px;margin-top:var(--space-3);padding:0 var(--space-4);color:var(--text-main);background:var(--soft);border:1px solid var(--border);border-radius:var(--radius-md);font:inherit;font-size:var(--fs-14);outline:none}
 .ui-dialog-input:focus{border-color:color-mix(in srgb,var(--accent) 60%,var(--border));box-shadow:0 0 0 3px var(--accent-soft)}
+/* M18：弹窗输入框挂在 body 上、不在任何 <form> 里，控件基线锚定后它拿不到 ≤760 的
+   16px 防 iOS 聚焦放大。实测改动前它也只有 14px（`.ui-dialog-input` 0-1-0 一直压着
+   那条 0-0-1 元素级规则），所以这里是顺手补上的修正，不是恢复旧行为。 */
+@media(max-width:760px) { .ui-dialog-input { font-size: var(--fs-16); } }
 .ui-dialog-actions{display:flex;gap:var(--space-2);justify-content:flex-end;margin-top:var(--space-4)}
 @keyframes ui-dialog-fade{from{opacity:0}to{opacity:1}}
 @keyframes ui-dialog-pop{from{opacity:0;transform:scale(.96)}to{opacity:1;transform:none}}

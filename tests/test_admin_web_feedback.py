@@ -1,3 +1,4 @@
+import asyncio
 import unittest
 
 
@@ -66,7 +67,8 @@ class AdminFeedbackTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_deleted_tag_rule_shows_success_on_original_page(self):
         endpoint = _endpoint(self.router, "/admin/tag-rules", "GET")
-        response = await endpoint(_request("/admin/tag-rules", query="deleted=1"))
+        result = endpoint(_request("/admin/tag-rules", query="deleted=1"))
+        response = await result if asyncio.iscoroutine(result) else result
         self.assertEqual(response.status_code, 200)
         self.assertIn("规则已删除", response.body.decode("utf-8"))
 

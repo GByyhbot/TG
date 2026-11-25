@@ -1,0 +1,121 @@
+"""批次 3 低风险缺陷（frontend.md L1/L2/L9/L10/L12）的回归护栏。
+
+这五条都是"一行改法"，但正因为小，最容易在下一次顺手重构里被改回去：
+`pattern` 的多余转义、门户状态字斜体、防缩放断点、head 里的同步脚本、缺 `<main>` 地标。
+"""
+
+import re
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+STATIC_DIR = ROOT / "app" / "static"
+ADMIN_PY = (ROOT / "app" / "admin.py").read_text(encoding="utf-8")
+ADMIN_WEB_PY = (ROOT / "app" / "admin_web.py").read_text(encoding="utf-8")
+INDEX_PY = (ROOT / "app" / "index_html.py").read_text(encoding="utf-8")
+GALLERY_PY = (ROOT / "app" / "gallery_html.py").read_text(encoding="utf-8")
+ADMIN_CSS = (STATIC_DIR / "admin.css").read_text(encoding="utf-8")
+TRASH_HTML = (STATIC_DIR / "trash.html").read_text(encoding="utf-8")
+
+
+def _media_blocks(css, width):
+    """取出 `@media(max-width:<width>px){…}` 的块体，按花括号配对截取（块内还有嵌套规则）。"""
+    blocks = []
+    for m in re.finditer(r'@media\(max-width:%dpx\)\s*\{' % width, css):
+        depth, end = 1, m.end()
+        while end < len(css) and depth:
+            if css[end] == "{":
+                depth += 1
+            elif css[end] == "}":
+                depth -= 1
+            end += 1
+        blocks.append(css[m.end():end - 1])
+    return blocks
+
+
+class ApiKeyPatternTests(unittest.TestCase):
+    """L1 + M36：字符类里的短横线必须转义。
+
+    - 未转义（`[A-Za-z0-9_-]`）：浏览器按 `v` 标志编译 pattern，Chrome 直接判语法错误
+      并放弃该字段的格式校验——密钥哪怕填 `ab!` 也能提交，M36 的字段级错误也就永远不会触发；
+    - 过度转义（`\\\\-`）：反斜杠本身成了合法字符，与提示文案矛盾。
+    两种都在这条测试里钉住，只允许 `[A-Za-z0-9_\\-]` 这一种写法。
+    """
+
+    def test_pattern_escapes_the_literal_dash(self):
+        # 源码里成对写 `\\-`，渲染出的 HTML 才有一个反斜杠
+        self.assertIn(r'pattern="[A-Za-z0-9_\\-]{{4,64}}"', ADMIN_PY)
+        self.assertNotIn(r'pattern="[A-Za-z0-9_-]{{4,64}}"', ADMIN_PY)
+        self.assertNotIn(r'pattern="[A-Za-z0-9_\\\\-]{{4,64}}"', ADMIN_PY)
+
+    def test_rendered_pattern_allows_only_expected_chars(self):
+        from app.admin import _render_api_panel
+
+        page = _render_api_panel("csrf", "abc_123", True)
+        rendered = re.search(r'pattern="([^"]+)"', page).group(1)
+        self.assertEqual(rendered, r"[A-Za-z0-9_\-]{4,64}")
+        # 渲染出来只能有一个反斜杠：两个会让 `\` 进入字符类
+        self.assertEqual(rendered.count("\\"), 1)
+        self.assertTrue(re.fullmatch(rendered, "abcd"))
+        self.assertTrue(re.fullmatch(rendered, "a_b-c9"))
+        self.assertFalse(re.fullmatch(rendered, "ab\\cd"))
+        self.assertFalse(re.fullmatch(rendered, "ab!c"))
+
+
+class PortalStatusTypographyTests(unittest.TestCase):
+    """L2：状态点用 `<i>`、文字用 `<em>`，两者都不该渲染成斜体。"""
+
+    def test_card_status_resets_font_style(self):
+        block = next(l for l in INDEX_PY.splitlines() if ".card-status em" in l)
+        self.assertIn("font-style:normal", block)
+
+
+class InputZoomGuardTests(unittest.TestCase):
+    """L9：iOS 聚焦放大在 601–760px 同样会发生，16px 规则不能只挂在 ≤640 档。"""
+
+    def test_admin_inputs_bump_to_16px_at_760(self):
+        # M18：这条元素级规则已锚到表单容器上，判据跟着换成锚定后的写法
+        bump = ":where(form,.ui-form) :is(input,textarea,select){font-size:var(--fs-16)}"
+        blocks = _media_blocks(ADMIN_CSS, 760)
+        self.assertTrue(any(bump in b for b in blocks),
+                        "admin.css 的 16px 防缩放未在 ≤760 档生效")
+        for b in _media_blocks(ADMIN_CSS, 640):
+            self.assertNotIn(":is(input,textarea,select){font-size", b,
+                             "同一条规则不该在 640 档重复定义（断点收敛 M9）")
+
+    def test_gallery_search_input_bumps_to_16px(self):
+        self.assertIn(".gallery-search input{height:36px;font-size:var(--fs-16)}", GALLERY_PY)
+
+
+class ScriptPlacementTests(unittest.TestCase):
+    """L10：共享库同步脚本留在 head 会阻塞首帧，其它页都在 `</body>` 前。"""
+
+    def test_libraries_load_after_main(self):
+        self.assertLess(TRASH_HTML.index("</main>"), TRASH_HTML.index('src="/ui-dialog.js"'))
+        self.assertLess(TRASH_HTML.index("</main>"), TRASH_HTML.index('src="/ui-http.js"'))
+
+    def test_libraries_precede_the_inline_call_sites(self):
+        for script in ("ui-dialog.js", "ui-http.js"):
+            self.assertLess(TRASH_HTML.index(script), TRASH_HTML.index("tgFetch("),
+                            f"{script} 必须早于内联脚本里的首次调用")
+
+    def test_head_stays_script_free_except_theme(self):
+        head = TRASH_HTML[:TRASH_HTML.index("</head>")]
+        self.assertIn("ui-theme.js", head)
+        self.assertNotIn("ui-dialog.js", head)
+
+
+class LoginLandmarkTests(unittest.TestCase):
+    """L12：控制台登录页缺 `<main>` 地标，读屏用户拿不到「主要内容」；按钮 36px 偏小。"""
+
+    def test_login_card_is_the_main_landmark(self):
+        self.assertIn('<main class="ui-card login-card ui-auth-shell">', ADMIN_WEB_PY)
+        self.assertNotIn('<div class="login-card ui-auth-shell">', ADMIN_WEB_PY)
+
+    def test_theme_button_is_at_least_40(self):
+        rule = next(l for l in ADMIN_WEB_PY.splitlines() if l.startswith(".theme-toggle{"))
+        self.assertIn("width:40px;height:40px", rule)
+
+
+if __name__ == "__main__":
+    unittest.main()

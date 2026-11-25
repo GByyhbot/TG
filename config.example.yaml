@@ -35,7 +35,7 @@ download:
     day: 5000
 
 runtime:
-  sequential_updates: true
+  sequential_updates: false
   entity_cache_limit: 256
   connect_retry_seconds: 30
   # 失效频道源自动清除：连续 auto_prune_threshold 轮解析失败的 source 将从

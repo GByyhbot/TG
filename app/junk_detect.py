@@ -542,17 +542,28 @@ def delete_junk_items(db, library_dir, data_dir, ids, log=None, notifier=None):
     return ok, failed
 
 
-def junk_log_lines(data_dir, limit=50):
-    """读取最近删除日志（倒序）。"""
+LOG_LIMIT = 30  # 删除日志在页面上最多显示的行数（首屏与 /admin/junk/list 共用，别再各写一份）
+
+
+def junk_log_view(data_dir, limit=LOG_LIMIT):
+    """返回 `(最近 limit 行·倒序, 日志总行数)`。
+
+    总行数用来判断是否被截断：只给截断后的列表，页面就说不清「还有多少条没显示」。
+    """
     path = os.path.join(data_dir, "junk_deleted.log")
     if not os.path.exists(path):
-        return []
+        return [], 0
     try:
         with open(path, "r", encoding="utf-8") as f:
             lines = [ln.strip() for ln in f if ln.strip()]
-        return lines[-limit:][::-1]
     except Exception:
-        return []
+        return [], 0
+    return lines[-limit:][::-1], len(lines)
+
+
+def junk_log_lines(data_dir, limit=LOG_LIMIT):
+    """读取最近删除日志（倒序）。"""
+    return junk_log_view(data_dir, limit)[0]
 
 
 def junk_deleted_count(data_dir):

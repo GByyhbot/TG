@@ -15,6 +15,11 @@ log = logging.getLogger("similar_review")
 # 回收站保留天数（与 maintain() 的 7*86400 过期阈值一致；供列表接口下发页面换算剩余天数）
 RETAIN_DAYS = 7
 
+# M17：回收站分页大小。7 天窗口内可达数百至上千张，全量返回时前端要一次性建出
+# 同样数量的 DOM；60 张约等于两屏，和图库页的 pageSize 对齐。
+TRASH_PAGE_SIZE = 60
+TRASH_STATES = ('trashed', 'moving', 'restoring')
+
 
 # 连接复用缓存（键=库文件路径）：调用方全部持有模块 LOCK，串行访问；
 # DDL 每连接只跑一次，不再每次调用新建连接 + 全量建表（C12）。
@@ -59,14 +64,37 @@ def save_candidates(data_dir, candidates):
         con.executemany("INSERT INTO candidates VALUES (?,?,?,?,'pending') ON CONFLICT(drop_id) DO UPDATE SET keep_id=excluded.keep_id, phash_distance=excluded.phash_distance, dhash_distance=excluded.dhash_distance WHERE candidates.state='pending'", candidates)
 
 
-def list_items(data_dir, kind, limit=100):
+def _trash_where():
+    return "state IN (" + ",".join("?" for _ in TRASH_STATES) + ")"
+
+
+def list_items(data_dir, kind, limit=100, offset=0):
     with LOCK, connect(data_dir) as con:
         if kind == 'trash':
-            sql = "SELECT * FROM trash WHERE state IN ('trashed','moving','restoring') ORDER BY created DESC"
+            sql = f"SELECT * FROM trash WHERE {_trash_where()} ORDER BY created DESC"
+            params = list(TRASH_STATES)
             if limit is not None:
-                sql += f" LIMIT {int(limit)}"
-            return [dict(r) for r in con.execute(sql)]
+                # limit=None 仍是全量（旧的 purge 护栏依赖这个契约）；
+                # 传数字时才走 LIMIT/OFFSET，SQLite 的 LIMIT -1 同样等价于不限。
+                sql += " LIMIT ? OFFSET ?"
+                params += [int(limit), max(0, int(offset))]
+            return [dict(r) for r in con.execute(sql, params)]
         return [dict(r) for r in con.execute("SELECT * FROM candidates WHERE state='pending' ORDER BY drop_id LIMIT 100")]
+
+
+def trash_totals(data_dir):
+    """回收站的整体规模 `(张数, 占用字节)`，与分页无关。
+
+    顶部「当前 N 张 · 占用约 X」必须统计全表：分页后如果按当前页算，翻两页数字就变了。
+    占用取 images 行记录的 size_bytes（采集时落库的真实大小），行缺失的按 0 计。
+    """
+    with LOCK, connect(data_dir) as con:
+        row = con.execute(
+            "SELECT COUNT(*) AS n, COALESCE(SUM(i.size_bytes), 0) AS bytes "
+            f"FROM trash t LEFT JOIN images i ON i.id = t.image_id WHERE t.{_trash_where()}",
+            list(TRASH_STATES),
+        ).fetchone()
+    return int(row["n"]), int(row["bytes"] or 0)
 
 
 def paths(library_dir, data_dir, image_id, rel):

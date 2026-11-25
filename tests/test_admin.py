@@ -32,7 +32,10 @@ class AdminFormTests(unittest.TestCase):
         self.assertIn('href="/admin/stats" aria-current="page"', page)
         # UI 重构（D2 双层导航）：顶栏「控制台」+ 次级页签「图库统计」各一个 aria-current，1→2
         self.assertEqual(page.count('aria-current="page"'), 2)
-        self.assertIn("fetch('/api/stats/analytics?days='", page)
+        # M11：图表脚本外移成静态文件，页面只负责按版本引用它。
+        self.assertRegex(page, r'<script src="/admin-stats\.js\?v=[0-9a-f]{8}"></script>')
+        stats_js = (Path(__file__).resolve().parent.parent / "app" / "static" / "admin-stats.js").read_text(encoding="utf-8")
+        self.assertIn("fetch('/api/stats/analytics?days='", stats_js)
 
     def test_parses_enabled_category_and_deduplicates_sources(self):
         channels = parse_channel_form(

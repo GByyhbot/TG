@@ -1,3 +1,8 @@
+// M11：整包 IIFE——以前 17 个函数与 `form`/`dirty`/`PICKER_DATA` 直接落在 window 上，
+// 任何后加载的脚本都能撞名（`form`、`running`、`api` 都是常见名），也开不了 CSP。
+// 页内 onclick 只允许走 window.TGAdmin 这一个出口，其余全是闭包私有。
+(function () {
+'use strict';
 
 const form = document.getElementById('config-form');
 if (form) form.addEventListener('submit', (e) => {
@@ -30,7 +35,10 @@ function updateRowSummary(row) {
   row.querySelector('.rule-count').textContent = overrides ? ('已覆盖 ' + overrides + ' 项') : '使用全局设置';
   row.querySelector('.danger').setAttribute('aria-label', '删除分类 ' + name);
   status.className = 'status ' + (enabled ? 'on' : 'off');
-  status.innerHTML = '<i></i>' + (enabled ? '监控中' : '已停用');
+  setStatusDot(status, enabled ? '监控中' : '已停用');
+}
+function setStatusDot(el, text) {
+  el.replaceChildren(document.createElement('i'), text);
 }
 function renumber() {
   const rows = [...document.querySelectorAll('.category-row')];
@@ -69,21 +77,15 @@ function removeRow(button) {
   });
 }
 function addRow() {
+  // M12：行的 DOM 由服务端 `#category-row-tpl` 提供（与已有分类行走的是同一个
+  // `_category_row_html()`），这里只 clone + renumber，不再维护第二份模板字符串。
   const host = document.getElementById('rows');
-  const row = document.createElement('section');
-  row.className = 'category-row';
-  row.innerHTML = `<div class="row-head wide"><div class="row-identity"><span class="row-index" aria-hidden="true">#00</span><div><h3 class="row-title">未命名分类</h3><div class="row-meta"><span class="status on"><i></i>监控中</span><span class="count">0 张</span><span class="source-count">0 个来源</span></div></div></div><button type="button" class="danger" onclick="removeRow(this)">删除</button></div>
-    <label class="field"><span>显示名称</span><input class="name-input" name="name_0" maxlength="80" autocomplete="off" required><small>用于控制台与通知显示</small></label>
-    <label class="field"><span>存储目录</span><input class="category-input" name="category_0" maxlength="80" autocomplete="off" required><small>图片保存到该分类目录</small></label>
-    <label class="switch-field wide"><span><b>启用监控</b><small>关闭后保留配置，但暂停接收新图片</small></span><span class="switch"><input class="enabled-input" type="checkbox" name="enabled_0" value="1" checked><i aria-hidden="true"></i></span></label>
-    <label class="field wide"><span>频道来源</span><textarea class="sources-input" name="sources_0" rows="4" placeholder="@channel_name&#10;https://t.me/channel_name&#10;-1001234567890"></textarea><div class="sources-actions"><button type="button" class="picker-btn" onclick="openChannelPicker(this)">从我的频道选择</button></div><small>每行一个 @用户名、t.me 链接或频道 ID</small></label>
-    <details class="rules wide"><summary><span class="rule-summary-copy"><b>分类独立规则</b><small>留空则继承全局设置</small></span><span class="rule-count">使用全局设置</span><i class="chevron" aria-hidden="true"></i></summary><div class="rule-grid">
-    <label>最小宽度<input type="number" min="0" name="rule_min_width_0" placeholder="继承"></label><label>最小高度<input type="number" min="0" name="rule_min_height_0" placeholder="继承"></label>
-    <label>最小体积 KB<input type="number" min="0" name="rule_min_size_kb_0" placeholder="继承"></label><label>最大体积 MB<input type="number" min="0" step="0.1" name="rule_max_size_mb_0" placeholder="继承"></label>
-    <label>最大像素数<input type="number" min="0" name="rule_max_pixels_0" placeholder="继承"></label><label>pHash 距离<input type="number" min="0" max="64" name="rule_phash_distance_0" placeholder="继承"></label><label>dHash 距离<input type="number" min="0" max="64" name="rule_dhash_distance_0" placeholder="继承"></label>
-    <label>历史补采量<input type="number" min="0" name="rule_history_limit_0" placeholder="继承"></label><label>相似图去重<select name="rule_phash_enabled_0"><option value="inherit">继承全局</option><option value="on">启用</option><option value="off">关闭</option></select></label>
-    </div></details>`;
-  host.appendChild(row); renumber(); setDirty(); filterRows(); row.querySelector('.name-input').focus();
+  const tpl = document.getElementById('category-row-tpl');
+  if (!host || !tpl) return;
+  const row = tpl.content.firstElementChild.cloneNode(true);
+  host.appendChild(row);
+  renumber(); setDirty(); filterRows();
+  row.querySelector('.name-input').focus();
 }
 function batchToggle(enable) {
   document.querySelectorAll('.category-row .enabled-input').forEach(cb => {
@@ -130,7 +132,7 @@ function updateDashboard(data) {
   if (!systemStatus) return;
   const healthy = Boolean(data.healthy);
   systemStatus.className = 'status ' + (healthy ? 'on' : 'bad');
-  systemStatus.innerHTML = '<i></i>' + (healthy ? '运行正常' : '需要检查');
+  setStatusDot(systemStatus, healthy ? '运行正常' : '需要检查');
   document.getElementById('uptime').textContent = '↻ 已运行 ' + (data.uptime || '-');
   const count = (value, unit) => Number(value || 0).toLocaleString('zh-CN') + ' ' + unit;
   setMetric('telegram', data.telegram_connected ? '已连接' : '重连中', '', data.telegram_connected ? 'good' : 'warn');
@@ -237,7 +239,11 @@ function updateDashboard(data) {
       const done = parseInt(m[1], 10), total = parseInt(m[2], 10);
       const pct = total > 0 ? Math.min(100, Math.round(done / total * 100)) : 0;
       const bar = document.createElement('div'); bar.className = 'job-progress';
-      bar.innerHTML = '<div class="job-bar"><i style="width:' + pct + '%"></i></div><span class="job-pct">' + pct + '%</span>';
+      const track = document.createElement('div'); track.className = 'job-bar';
+      const fill = document.createElement('i'); fill.style.setProperty('--pct', pct + '%');
+      const pctLabel = document.createElement('span'); pctLabel.className = 'job-pct'; pctLabel.textContent = pct + '%';
+      track.append(fill);
+      bar.append(track, pctLabel);
       row.append(bar);
     }
     const small = document.createElement('small'); small.textContent = (item.time || '') + ' · ' + detail;
@@ -300,7 +306,6 @@ async function refreshStatus(manual = false) {
     const data = await response.json();
     if (!data || typeof data !== 'object') throw new Error('Invalid status payload');
     updateDashboard(data);
-    document.querySelector('.dashboard')?.classList.remove('stale');
     refreshFailures = 0;
     refreshState = 'idle';
     scheduleRefresh();
@@ -342,7 +347,7 @@ if (refreshButton) {
   scheduleRefresh();
   updateRefreshLabel();
 }
-// 主题切换由全局 admin-theme.js 统一处理（避免双绑定）。
+// 主题切换由全局 ui-theme.js 统一处理（避免双绑定）。
 filterRows();
 
 document.addEventListener('click', function(e){
@@ -374,6 +379,7 @@ function closePicker() {
   const o = document.getElementById('picker-overlay');
   if (o) {
     o.hidden = true; o._input = null;
+    if (o._trap) { o._trap(); o._trap = null; }
     const rf = o._returnFocus;
     if (rf && document.contains(rf)) { try { rf.focus(); } catch (_) {} }
     o._returnFocus = null;
@@ -394,6 +400,12 @@ function lineMatchesChannel(line, ch) {
   if (ch.id && line.indexOf(String(ch.id)) !== -1) return true;
   return false;
 }
+function pickerEmpty(text) {
+  const box = document.createElement('div');
+  box.className = 'picker-empty';
+  box.textContent = text;
+  return box;
+}
 function renderPickerList() {
   const o = document.getElementById('picker-overlay');
   const list = o.querySelector('.picker-list');
@@ -413,12 +425,12 @@ function renderPickerList() {
   });
   list.innerHTML = '';
   if (!PICKER_DATA.length) {
-    list.innerHTML = '<div class="picker-empty">未获取到频道/群列表（Telegram 连接或账号会话异常），可手动输入。</div>';
+    list.replaceChildren(pickerEmpty('未获取到频道/群列表（Telegram 连接或账号会话异常），可手动输入。'));
     count.textContent = '0 个频道';
     return;
   }
   if (!filtered.length) {
-    list.innerHTML = '<div class="picker-empty">没有匹配「' + q + '」的频道。</div>';
+    list.replaceChildren(pickerEmpty('没有匹配「' + q + '」的频道。'));
     count.textContent = PICKER_DATA.length + ' 个频道';
     return;
   }
@@ -446,7 +458,7 @@ function loadPicker(refresh) {
   const o = document.getElementById('picker-overlay');
   const list = o.querySelector('.picker-list');
   const count = o.querySelector('.picker-count');
-  list.innerHTML = '<div class="picker-empty">加载中…</div>';
+  list.replaceChildren(pickerEmpty('加载中…'));
   count.textContent = '';
   const url = '/admin/api/account-channels' + (refresh ? '?refresh=1' : '');
   fetch(url, { headers: { 'X-Requested-With': 'fetch' }, credentials: 'same-origin', signal: AbortSignal.timeout(12000) })
@@ -461,7 +473,7 @@ function loadPicker(refresh) {
     })
     .catch(function (err) {
       PICKER_DATA = [];
-      list.innerHTML = '<div class="picker-empty">获取频道列表失败：' + String(err && err.message || err) + '，可手动输入。</div>';
+      list.replaceChildren(pickerEmpty('获取频道列表失败：' + String(err && err.message || err) + '，可手动输入。'));
       count.textContent = '0 个频道';
     });
 }
@@ -508,6 +520,7 @@ function openChannelPicker(btn) {
   o._input = input;
   o._returnFocus = document.activeElement;
   o.hidden = false;
+  o._trap = window.uiTrapFocus(o.querySelector('.picker-panel'), { restore: false });
   o.querySelector('.picker-search').value = '';
   document.body.classList.add('picker-open');
   if (!PICKER_DATA.length) loadPicker(false);
@@ -519,3 +532,26 @@ document.addEventListener('keydown', function (e) {
   if (!o || o.hidden) return;
   if (e.key === 'Escape') { e.stopPropagation(); closePicker(); }
 });
+
+// API 页密钥输入的原生校验气泡（M36 字段级错误）：以前是 render_api_page 的 6 行内联
+// <script>，API 页本就加载 admin.js，没必要再多一个请求。
+(function bindApiKeyValidation() {
+  const input = document.getElementById('api-key-input');
+  const err = document.getElementById('err-api-key');
+  if (!input || !err) return;
+  const set = (message) => {
+    err.textContent = message || '';
+    if (message) {
+      input.setAttribute('aria-invalid', 'true');
+      input.setAttribute('aria-describedby', 'err-api-key');
+    } else {
+      input.removeAttribute('aria-invalid');
+      input.removeAttribute('aria-describedby');
+    }
+  };
+  input.addEventListener('invalid', () => set(input.validationMessage));
+  input.addEventListener('input', () => set(''));
+})();
+
+window.TGAdmin = {removeRow, addRow, batchToggle, toggleShowDisabled, openChannelPicker};
+})();

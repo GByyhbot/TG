@@ -2,19 +2,13 @@ INDEX_HTML = """<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#0e1024">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e1024">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#eef0fa">
 <meta name="color-scheme" content="dark light">
 <title>TG 工具箱</title>
-<script>
-(function(){
-  try{
-    var s=localStorage.getItem("tg-theme");
-    if(!s){s=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";}
-    document.documentElement.dataset.theme=s;
-  }catch(_){}
-})();
-</script>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<script src="/ui-theme.js"></script>
 <link rel="stylesheet" href="/tokens.css?v=20261121a">
 <link rel="stylesheet" href="/ui.css?v=20261121a">
 <style>
@@ -27,8 +21,7 @@ body{margin:0;min-height:100vh;color:var(--text-main);
     radial-gradient(ellipse 60% 50% at 50% 115%,color-mix(in srgb,var(--chart-6) 10%,transparent),transparent 60%),
     var(--bg-base);
   font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif;display:flex;flex-direction:column}
-.skip-link{position:fixed;left:12px;top:-60px;z-index:60;padding:10px 14px;border-radius:var(--radius-md);background:var(--bg-panel);border:1px solid var(--border);color:var(--text-main);text-decoration:none;transition:top var(--dur-fast) var(--ease-out)}
-.skip-link:focus{top:12px}
+/* .skip-link 全站唯一定义在 ui.css（H5：页内副本 z 低于顶栏，聚焦后不可见） */
 
 /* ── Hero：标题 + 实时统计 chips ── */
 .ui-portal{flex:1;width:min(860px,calc(100% - var(--space-12)));margin:0 auto;padding:var(--space-8) 0 var(--space-6);display:flex;flex-direction:column}
@@ -52,11 +45,11 @@ body{margin:0;min-height:100vh;color:var(--text-main);
 .overview.guest .ov-meta strong{font-size:var(--fs-14);color:var(--text-sub);font-weight:500}
 
 /* ── 入口卡（保留 .cards/.card 契约类与 st-* 状态位） ── */
+/* M1：卡片外观（padding/border/radius/background/shadow + hover 抬起）由 ui.css 的
+   `.ui-card` / `.ui-card.hover-lift` 提供，页内只留「横排入口卡」这层布局与链接配色。
+   原 `.card:hover` 的 accent 55% 边框收敛为组件的 40%，与全站卡片悬停一致。 */
 .cards{display:grid;grid-template-columns:1fr;gap:var(--space-4);width:100%;margin:var(--space-5) 0 var(--space-2)}
-.card{display:flex;align-items:center;gap:var(--space-4);padding:var(--space-5) var(--space-6);border:1px solid var(--border);border-radius:var(--radius-lg);
-  background:var(--bg-panel);text-decoration:none;color:var(--text-main);
-  box-shadow:var(--shadow-2);transition:border-color var(--dur-fast) var(--ease-out),transform var(--dur-fast) var(--ease-out),box-shadow var(--dur-fast) var(--ease-out)}
-.card:hover{border-color:color-mix(in srgb,var(--accent) 55%,var(--border));transform:translateY(-2px);box-shadow:var(--shadow-3)}
+.card{display:flex;align-items:center;gap:var(--space-4);text-decoration:none;color:var(--text-main)}
 .card-icon{width:54px;height:54px;flex:none;display:grid;place-items:center;border-radius:var(--radius-lg);font-size:var(--fs-20);line-height:1}
 .card-icon.gallery{background:var(--grad);color:var(--btn-primary-text)}
 .card-icon.login{background:linear-gradient(145deg,var(--accent-hover),var(--accent-active));color:var(--btn-primary-text)}
@@ -66,6 +59,8 @@ body{margin:0;min-height:100vh;color:var(--text-main);
 .card-body p{margin:0;color:var(--text-sub);font-size:var(--fs-13);line-height:1.5}
 .card-status{display:inline-flex;align-items:center;gap:6px;margin-top:var(--space-2);font-size:var(--fs-12);color:var(--text-sub)}
 .card-status i{width:8px;height:8px;border-radius:50%;background:var(--text-weak);flex:none}
+/* L2：<em>/<i> 是状态点与文字的结构标签，不该带来斜体语义 */
+.card-status em,.card-status i{font-style:normal}
 .card-status.ok{color:var(--success)}
 .card-status.ok i{background:var(--success);box-shadow:0 0 8px color-mix(in srgb,var(--success) 50%,transparent)}
 .card-status.err{color:var(--danger)}
@@ -86,11 +81,11 @@ body{margin:0;min-height:100vh;color:var(--text-main);
 .status-line.ok{color:var(--success)}
 .status-line.err{color:var(--danger)}
 
-@media(max-width:720px){
+@media(max-width:760px){
   .overview{grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-2)}
   .ui-hero-title{font-size:var(--fs-20)}
 }
-@media(max-width:520px){
+@media(max-width:640px){
   .ui-portal{width:calc(100% - var(--space-8))}
   .overview{grid-template-columns:1fr 1fr}
   .ov-item{padding:var(--space-3)}
@@ -104,12 +99,7 @@ body{margin:0;min-height:100vh;color:var(--text-main);
 <header class="ui-topbar">
   <div class="ui-topbar-inner">
     <div class="ui-brand"><span class="ui-brand-mark" aria-hidden="true">TG</span><span class="ui-brand-name">TG 工具箱</span></div>
-    <nav class="ui-nav" aria-label="主导航">
-      <a class="ui-nav-link active" href="/" aria-current="page">🧰 工具箱</a>
-      <a class="ui-nav-link" href="/gallery">🖼 图库</a>
-      <a class="ui-nav-link" href="/admin">⚙ 控制台</a>
-      <a class="ui-nav-link" href="/admin/similar">🔍 相似审核</a>
-    </nav>
+    <!--UI_NAV-->
     <div class="ui-topbar-tools">
       <button id="themeToggle" class="ui-btn ghost small" type="button" aria-label="切换主题" title="切换深浅主题"><span class="theme-icon">🌙</span></button>
     </div>
@@ -137,19 +127,19 @@ body{margin:0;min-height:100vh;color:var(--text-main);
   </div>
 
   <div class="cards">
-    <a class="card hover-lift" href="/gallery">
+    <a class="ui-card card hover-lift" href="/gallery">
       <div class="card-icon gallery">&#x1F5BC;</div>
       <div class="card-body"><h2>图库画廊</h2><p>浏览图库分类、随机图片展示与分类筛选</p><span class="card-status" id="st-gallery" hidden><i></i><em></em></span></div>
       <span class="card-arrow">→</span>
     </a>
-    <a class="card hover-lift" href="/tg/login">
+    <a class="ui-card card hover-lift" href="/tg/login">
       <div class="card-icon login">&#x2708;</div>
       <div class="card-body"><h2>TG 账号登录</h2><p>扫码或手机号登录 Telegram，成功后自动切换采集器账号并重启生效</p><span class="card-status" id="st-tg" hidden><i></i><em></em></span></div>
       <span class="card-arrow">→</span>
     </a>
-    <a class="card hover-lift" href="/admin">
+    <a class="ui-card card hover-lift" href="/admin">
       <div class="card-icon admin">&#x2699;</div>
-      <div class="card-body"><h2>管理控制台</h2><p>运行仪表盘、分类监控配置、公开 API 秘钥与维护操作</p><span class="card-status" id="st-admin" hidden><i></i><em></em></span></div>
+      <div class="card-body"><h2>管理控制台</h2><p>运行仪表盘、分类监控配置、公开 API 密钥与维护操作</p><span class="card-status" id="st-admin" hidden><i></i><em></em></span></div>
       <span class="card-arrow">↗</span>
     </a>
   </div>
@@ -164,48 +154,36 @@ body{margin:0;min-height:100vh;color:var(--text-main);
   <div class="status-bar">
     <p class="status-line" id="status-web">正在检测服务状态…</p>
     <p class="status-line" id="status-inference" hidden></p>
-    <p class="status-line" id="status-session" style="display:none"></p>
+    <p class="status-line" id="status-session" hidden></p>
   </div>
 </main>
 <footer class="ui-footer" id="portalFooter" hidden></footer>
 
 <script src="/ui-dialog.js"></script>
+<script src="/ui-http.js"></script>
 <script>
 (function(){
-var themeToggle=document.getElementById("themeToggle");
-var themeIcon=themeToggle.querySelector(".theme-icon");
-function updateThemeIcon(){var d=document.documentElement.dataset.theme==="dark";themeIcon.textContent=d?"☀":"🌙";}
-updateThemeIcon();
-themeToggle.addEventListener("click",function(){
-  var n=document.documentElement.dataset.theme==="dark"?"light":"dark";
-  document.documentElement.dataset.theme=n;
-  try{localStorage.setItem("tg-theme",n);}catch(_){}
-  updateThemeIcon();
-});
-/* Web API 健康 */
+/* Web API 健康（L9：门户 fetch 统一走 tgFetch，超时/异常都收敛为可见状态） */
 var webEl=document.getElementById('status-web');
-fetch('/api/health').then(function(r){
-  if(r.ok){webEl.textContent='Web API 服务正常';webEl.className='status-line ok';}
-  else{webEl.textContent='Web API 服务异常';webEl.className='status-line err';}
-}).catch(function(){webEl.textContent='Web API 服务异常';webEl.className='status-line err';});
-/* 采集器会话信息 */
+tgFetch('/api/health',{timeout:6000}).then(function(){
+  webEl.textContent='Web API 服务正常';webEl.className='status-line ok';
+},function(){webEl.textContent='Web API 服务异常';webEl.className='status-line err';});
+/* 采集器会话信息（未登录或接口不可用时静默，不污染状态条） */
 var sessionEl=document.getElementById('status-session');
-fetch('/api/tg/session/info').then(function(r){if(!r.ok)return;return r.json();}).then(function(data){
+tgFetch('/api/tg/session/info',{timeout:6000}).then(function(data){
   if(data&&data.code===200&&data.data){
     var d=data.data,parts=['会话目录: '+d.session_dir];
     if(d.api_id)parts.unshift('API ID 已配置');
     if(d.api_hash_configured)parts.unshift('API Hash 已配置');
     sessionEl.textContent='采集器会话: '+parts.join(' | ');
-    sessionEl.className='status-line ok';sessionEl.style.display='';
+    sessionEl.className='status-line ok';sessionEl.hidden=false;
   }
 }).catch(function(){});
 /* 卡片状态 + 概览统计 + Hero chips + 推理设备（需登录） */
 function setCardStatus(id,tone,text){var el=document.getElementById(id);if(!el)return;el.hidden=false;el.className='card-status '+(tone||'');el.querySelector('em').textContent=text||'';}
 function setOv(id,tone,label,val){var el=document.getElementById(id);if(!el)return;el.className='ov-item '+(tone||'');var m=el.querySelector('.ov-meta');if(!m)return;m.querySelector('span').textContent=label;m.querySelector('strong').textContent=val||'–';}
 var backendText={ 'ov-gpu':'核显 GPU（OpenVINO）','ort-cpu':'CPU（onnxruntime）' };
-fetch('/api/status',{credentials:'same-origin'}).then(function(r){
-  if(r.ok){
-    return r.json().then(function(j){
+tgFetch('/api/status',{timeout:8000}).then(function(j){
       var s=(j&&j.data)?j.data:(j||{});
       setCardStatus('st-admin','ok','已登录');
       setCardStatus('st-gallery','ok','已登录可浏览');
@@ -226,7 +204,7 @@ fetch('/api/status',{credentials:'same-origin'}).then(function(r){
         document.getElementById('hero-last').textContent='最近入库 '+last;
         hs.hidden=false;
       }
-      /* 推理设备状态条（/api/status.inference_backend，D3 裁决口径） */
+      /* 推理设备状态条（/api/status.inference_backend，D3 口径） */
       var inf=document.getElementById('status-inference');
       if(inf){
         var b=s.inference_backend;
@@ -236,15 +214,24 @@ fetch('/api/status',{credentials:'same-origin'}).then(function(r){
       /* 页脚：图片总数（仅已有数据源；版本号无数据源，省略） */
       var foot=document.getElementById('portalFooter');
       if(foot&&s.total_images!=null){foot.textContent='TG 图库 · '+s.total_images.toLocaleString()+' 张';foot.hidden=false;}
+    },function(e){
+      if(e&&e.status===401){
+        setCardStatus('st-admin','','未登录');
+        setCardStatus('st-gallery','','需登录后浏览');
+        setCardStatus('st-tg','','扫码 / 手机号登录');
+        return;
+      }
+      setCardStatus('st-admin','err','服务异常');setCardStatus('st-gallery','err','服务异常');
     });
-  } else {
-    setCardStatus('st-admin','','未登录');
-    setCardStatus('st-gallery','','需登录后浏览');
-    setCardStatus('st-tg','','扫码 / 手机号登录');
-  }
-}).catch(function(){setCardStatus('st-admin','err','服务异常');setCardStatus('st-gallery','err','服务异常');});
 
 })();
 </script>
 </body>
 </html>"""
+
+# M2：静态资产 URL 统一重写为内容 hash 版本（导入时一次执行）
+from .static_rev import apply as _static_apply
+# M27：主导航单一来源（顺序与「当前页」判定只在 app/ui_nav.py 定义一次）
+from .ui_nav import inject_static_nav as _inject_nav
+
+INDEX_HTML = _inject_nav(_static_apply(INDEX_HTML), "/")

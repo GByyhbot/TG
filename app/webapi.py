@@ -1,4 +1,4 @@
-﻿"""统一 Web API：图库浏览、TG 登录、TG API 代理服务
+"""统一 Web API：图库浏览、TG 登录、TG API 代理服务
 合并原 myapi 的图库浏览功能和独立的 TG 扫码/手机号登录功能。
 提供 Telegram Bot API 的 HTTP 反向代理。
 """
@@ -127,6 +127,11 @@ web_app = FastAPI(
     redoc_url=None,
 )
 
+# L14 传输压缩暂缓：镜像 pin 是 fastapi==0.115.12 → starlette 0.46.x，其
+# `DEFAULT_EXCLUDED_CONTENT_TYPES` 只有 `("text/event-stream",)` 且构造参数不接受排除表，
+# 挂 GZipMiddleware 会让 1 核容器给 JPEG/WebP/缩略图白烧 CPU（本机 starlette 1.6 的长排除表
+# 是升级后的行为，不能作为依据）。批次 7 随 pin 升级或自写 content-type 白名单一起做。
+
 
 # 入参校验失败统一返回 400 + {detail: 字符串}，兼容前端 `d.detail` 文本契约
 # （FastAPI/Pydantic 默认 422 的 detail 是数组，直接抛给前端会显示成 [object Object]）
@@ -172,63 +177,76 @@ ADMIN_STATIC_DIR = os.environ.get('TG_ADMIN_STATIC_DIR') or os.path.join(
 )
 
 
-@web_app.get('/tokens.css', include_in_schema=False)
-def _serve_tokens_css():
-    """全站设计令牌（精致暗金）：所有页面共享的唯一变量来源。"""
-    _p = os.path.join(ADMIN_STATIC_DIR, 'tokens.css')
+# M2：静态资产 URL 由内容 hash 版本化（app/static_rev.py），URL 变即内容变，
+# 因此可以安全地永久缓存；URL 里的 ?v=hash 就是失效机制
+_STATIC_CACHE_HEADERS = {'Cache-Control': 'public, max-age=31536000, immutable'}
+
+
+def _serve_static(name: str, media_type: str) -> Response:
+    _p = os.path.join(ADMIN_STATIC_DIR, name)
     try:
         with open(_p, 'rb') as _f:
-            return Response(content=_f.read(), media_type='text/css; charset=utf-8')
+            return Response(content=_f.read(), media_type=media_type,
+                            headers=_STATIC_CACHE_HEADERS)
     except OSError:
-        return Response(content='', media_type='text/css')
+        return Response(content='', media_type=media_type)
+
+
+@web_app.get('/tokens.css', include_in_schema=False)
+def _serve_tokens_css():
+    """全站设计令牌（靛夜）：所有页面共享的唯一变量来源。"""
+    return _serve_static('tokens.css', 'text/css; charset=utf-8')
 
 @web_app.get('/admin.css', include_in_schema=False)
 def _serve_admin_css():
-    _p = os.path.join(ADMIN_STATIC_DIR, 'admin.css')
-    try:
-        with open(_p, 'rb') as _f:
-            return Response(content=_f.read(), media_type='text/css; charset=utf-8')
-    except OSError:
-        return Response(content='', media_type='text/css')
+    return _serve_static('admin.css', 'text/css; charset=utf-8')
 
 
 @web_app.get('/admin.js', include_in_schema=False)
 def _serve_admin_js():
-    _p = os.path.join(ADMIN_STATIC_DIR, 'admin.js')
-    try:
-        with open(_p, 'rb') as _f:
-            return Response(content=_f.read(), media_type='application/javascript; charset=utf-8')
-    except OSError:
-        return Response(content='', media_type='application/javascript')
+    return _serve_static('admin.js', 'application/javascript; charset=utf-8')
 
 @web_app.get('/ui-dialog.js', include_in_schema=False)
 def _serve_ui_dialog_js():
     """全站统一弹窗组件（替代原生 confirm/alert/prompt）。"""
-    _p = os.path.join(ADMIN_STATIC_DIR, 'ui-dialog.js')
-    try:
-        with open(_p, 'rb') as _f:
-            return Response(content=_f.read(), media_type='application/javascript; charset=utf-8')
-    except OSError:
-        return Response(content='', media_type='application/javascript')
+    return _serve_static('ui-dialog.js', 'application/javascript; charset=utf-8')
 
-@web_app.get('/admin-theme.js', include_in_schema=False)
-def _serve_admin_theme_js():
-    _p = os.path.join(ADMIN_STATIC_DIR, 'admin-theme.js')
-    try:
-        with open(_p, 'rb') as _f:
-            return Response(content=_f.read(), media_type='application/javascript; charset=utf-8')
-    except OSError:
-        return Response(content='', media_type='application/javascript')
+@web_app.get('/ui-http.js', include_in_schema=False)
+def _serve_ui_http_js():
+    """全站共享 fetch 封装与轮询治理（tgFetch / tgPolling）。"""
+    return _serve_static('ui-http.js', 'application/javascript; charset=utf-8')
+
+@web_app.get('/ui-theme.js', include_in_schema=False)
+def _serve_ui_theme_js():
+    """全站主题切换唯一来源（M10）：初始化 data-theme + 接管主题按钮。"""
+    return _serve_static('ui-theme.js', 'application/javascript; charset=utf-8')
+
+@web_app.get('/admin-tabs.js', include_in_schema=False)
+def _serve_admin_tabs_js():
+    """控制台 AI 设置页的子页签切换。"""
+    return _serve_static('admin-tabs.js', 'application/javascript; charset=utf-8')
+
+# M11：控制台三个页面的页内脚本外移成静态文件（admin.py 里不再写 <script>），
+# 花括号不必再在 f-string 里翻倍，浏览器也能按内容版本缓存。
+@web_app.get('/admin-stats.js', include_in_schema=False)
+def _serve_admin_stats_js():
+    """图库统计页的条形图与趋势 SVG。"""
+    return _serve_static('admin-stats.js', 'application/javascript; charset=utf-8')
+
+@web_app.get('/admin-junk.js', include_in_schema=False)
+def _serve_admin_junk_js():
+    """图库检测页的勾选计数、扫描轮询、相似检测状态与大图灯箱。"""
+    return _serve_static('admin-junk.js', 'application/javascript; charset=utf-8')
+
+@web_app.get('/admin-ai.js', include_in_schema=False)
+def _serve_admin_ai_js():
+    """AI 分类页的复核队列、快捷键与识别反馈。"""
+    return _serve_static('admin-ai.js', 'application/javascript; charset=utf-8')
 
 @web_app.get('/ui.css', include_in_schema=False)
 def _serve_ui_css():
     """全站共享组件层（ui.css）：统一外壳与基础组件，五页共用。"""
-    _p = os.path.join(ADMIN_STATIC_DIR, 'ui.css')
-    try:
-        with open(_p, 'rb') as _f:
-            return Response(content=_f.read(), media_type='text/css; charset=utf-8')
-    except OSError:
-        return Response(content='', media_type='text/css')
+    return _serve_static('ui.css', 'text/css; charset=utf-8')
 
 # =========================================================
 # 认证相关
@@ -477,6 +495,8 @@ async def api_categories(api_key: str = Query(""), request: Request = None):
     except OSError:
         pass
     items = await asyncio.to_thread(_tag_counts)
+    # hidden 是 _tag_counts 的局部名，这里必须自己取一次：此前直接引用会 NameError
+    hidden = _hidden_gallery_tags()
     for it in items:
         if it["tag"] in hidden:
             continue
@@ -497,13 +517,17 @@ async def api_stats_analytics(
 ):
     """图库统计分析：分类占比 / 每日入库趋势 / 频道热度排行。"""
     _check_auth(key, request)
-    conn = _db_conn()
-    try:
-        from .db import Database
-        db = Database.from_conn(conn)
-        data = db.analytics(trend_days=days)
-    finally:
-        conn.close()
+    # M-29：analytics 含 4 次聚合 + Python 侧标签计数，大库上可达数百 ms，
+    # 连接生命周期整体挪进线程池执行，不阻塞 webapi 事件循环
+    def _build():
+        conn = _db_conn()
+        try:
+            from .db import Database
+            db = Database.from_conn(conn)
+            return db.analytics(trend_days=days)
+        finally:
+            conn.close()
+    data = await asyncio.to_thread(_build)
     return JSONResponse(data)
 
 
@@ -519,7 +543,8 @@ async def api_image(
     folder = LIBRARY_DIR / category
     if not folder.is_dir():
         return JSONResponse({"code": 404, "msg": "分类不存在"})
-    files = _image_files(folder)
+    # M-06：目录枚举（listdir + 逐文件 isfile）在线程池执行
+    files = await asyncio.to_thread(_image_files, folder)
     if not files:
         return JSONResponse({"code": 404, "msg": "分类没有图片"})
     filename = random.choice(files)
@@ -542,7 +567,9 @@ async def api_image(
 
 def _random_by_tag(tag: str, category: str = "", exclude_set=None, count: int = 1):
     """按规范化标签来源随机选取图片，返回 [(category, filename), ...]。
-    category 非空时限定分类；exclude_set 非空时排除分类（未指定 category 时生效）。"""
+    category 非空时限定分类；exclude_set 非空时排除分类（未指定 category 时生效）。
+    抽样下沉到 SQL（ORDER BY RANDOM() LIMIT ?）：不再把该标签全部 file_path
+    拉进内存后 random.sample（大标签数万行）。调用方须在 to_thread 中执行。"""
     exclude_set = exclude_set or set()
     conn = _db_conn()
     try:
@@ -557,6 +584,9 @@ def _random_by_tag(tag: str, category: str = "", exclude_set=None, count: int = 
             ph = ",".join("?" for _ in exclude_set)
             sql += " AND i.category NOT IN (" + ph + ")"
             params.extend(exclude_set)
+        # DISTINCT 保证不重复；随机排序后取前 n 条等价于原 sample(pool, n)
+        sql += " ORDER BY RANDOM() LIMIT ?"
+        params.append(max(1, int(count or 1)))
         rows = conn.execute(sql, params).fetchall()
     finally:
         conn.close()
@@ -566,10 +596,7 @@ def _random_by_tag(tag: str, category: str = "", exclude_set=None, count: int = 
         parts = fp.split("/")
         if len(parts) >= 2 and parts[0] and parts[-1]:
             pool.append((parts[0], parts[-1]))
-    if not pool:
-        return []
-    n = min(int(count or 1), len(pool))
-    return random.sample(pool, n)
+    return pool
 
 
 _RATE_LIMIT_RATE = 120      # 每分钟最大请求数
@@ -580,6 +607,9 @@ _RATE_BUCKETS_MAX_KEYS = 10000  # 防止公网刷子撑爆内存：超过后整�
 
 def _rate_limit(ip, rate=_RATE_LIMIT_RATE, window=_RATE_LIMIT_WINDOW):
     """滑动窗口限流：超限返回 True。"""
+    # 587 行的重建赋值会把 _RATE_BUCKETS 编译为局部名：缺 global 时
+    # 首次 len(_RATE_BUCKETS) 即 UnboundLocalError，/api/random 等全部 500
+    global _RATE_BUCKETS
     import time as _t
     now = _t.time()
     if len(_RATE_BUCKETS) > _RATE_BUCKETS_MAX_KEYS:
@@ -625,7 +655,9 @@ async def api_random(
 
     # 按 AI 标签（DB tags）随机出图：tag 优先走数据库查询，多标签不受目录限制
     if tag:
-        tag_pool = _random_by_tag(
+        # M-06：DB 随机查询整体进线程池
+        tag_pool = await asyncio.to_thread(
+            _random_by_tag,
             tag,
             category=_safe_category(type) if type else "",
             exclude_set=exclude_set,
@@ -734,8 +766,6 @@ def _db_conn_rw():
     return conn
 
 
-PWA_SW_B64 = "c2VsZi5hZGRFdmVudExpc3RlbmVyKCdpbnN0YWxsJyxlPT5zZWxmLnNraXBXYWl0aW5nKCkpOwpzZWxmLmFkZEV2ZW50TGlzdGVuZXIoJ2FjdGl2YXRlJyxlPT5lLndhaXRVbnRpbChjYWNoZXMua2V5cygpLnRoZW4oa2V5cz0+UHJvbWlzZS5hbGwoa2V5cy5maWx0ZXIoaz0+ay5zdGFydHNXaXRoKCd0Zy1nYWxsZXJ5JykpLm1hcChrPT5jYWNoZXMuZGVsZXRlKGspKSkpLnRoZW4oKCk9PnNlbGYuY2xpZW50cy5jbGFpbSgpKSkpOwovLyBOZXR3b3JrLW9ubHk6IHByb3RlY3RlZCBpbWFnZXMsIEFQSSByZXN1bHRzIGFuZCBhZG1pbiBwYWdlcyBhcmUgbmV2ZXIgY2FjaGVkLgo="
-
 MANIFEST_JSON = {
     "name": "TG 私人图库",
     "short_name": "TG图库",
@@ -744,14 +774,26 @@ MANIFEST_JSON = {
     "scope": "/",
     "display": "standalone",
     "orientation": "any",
-    "theme_color": "#0b0d12",
-    "background_color": "#0b0d12",
+    # M31：原 #0b0d12 是靛夜改版前的近黑底，与 tokens.css 的 --bg-base 不同色；
+    # 深浅两套底色的近黑一侧即深色 --bg-base，浅色页由 theme-color meta 接管
+    "theme_color": "#0e1024",
+    "background_color": "#0e1024",
     "icons": [
         {"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}
     ],
 }
 
-PWA_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="#0b0d12"/><rect x="64" y="64" width="384" height="384" rx="84" fill="none" stroke="#f1c453" stroke-width="28"/><text x="256" y="330" font-family="Arial, sans-serif" font-size="230" font-weight="700" fill="#f1c453" text-anchor="middle">TG</text></svg>'
+PWA_ICON_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">'
+    '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">'
+    '<stop offset="0" stop-color="#818cf8"/>'
+    '<stop offset=".55" stop-color="#c084fc"/>'
+    '<stop offset="1" stop-color="#22d3ee"/>'
+    '</linearGradient></defs>'
+    '<rect width="512" height="512" rx="112" fill="url(#g)"/>'
+    '<text x="256" y="330" font-family="Inter, Arial, sans-serif" font-size="230"'
+    ' font-weight="700" fill="#0e1024" text-anchor="middle">TG</text></svg>'
+)
 
 
 @web_app.get("/manifest.webmanifest")
@@ -762,13 +804,21 @@ async def pwa_manifest():
 
 @web_app.get("/sw.js")
 async def pwa_sw():
-    import base64 as _b64
+    """Service Worker 脚本（L18 决策：网络优先，只清理遗留缓存）。
+
+    文件在 `app/static/sw.js`，与其它页脚本一样直读可 review。
+    缓存头与 `_serve_static` 的 immutable 相反：SW 的注册 URL 固定、不能用内容
+    hash 做版本，只能靠 `no-cache` 让浏览器每次导航重新校验，改动才会生效。
+    """
     from fastapi.responses import Response as _Resp
-    return _Resp(
-        content=_b64.b64decode(PWA_SW_B64).decode("utf-8"),
-        media_type="application/javascript",
-        headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"},
-    )
+    headers = {"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"}
+    try:
+        with open(os.path.join(ADMIN_STATIC_DIR, "sw.js"), "rb") as fh:
+            body = fh.read()
+    except OSError:
+        return _Resp(content="", media_type="application/javascript", headers=headers)
+    return _Resp(content=body, media_type="application/javascript; charset=utf-8",
+                 headers=headers)
 
 
 @web_app.get("/icon.svg")
@@ -802,29 +852,33 @@ async def api_gallery(
     """图库浏览接口（基于 DB，带元数据）：支持关键词/来源频道/尺寸/宽高比/日期筛选。"""
     _check_auth(key, request)
     base_url = str(request.base_url).rstrip("/") if request else ""
-    conn = _db_conn()
-    try:
-        from .db import Database
-        db = Database.from_conn(conn)
-        items, total = db.gallery_query(
-            category=category,
-            q=q,
-            channel=channel,
-            min_width=min_width,
-            max_width=max_width,
-            min_height=min_height,
-            max_height=max_height,
-            ratio=ratio,
-            date_from=date_from,
-            date_to=date_to,
-            favorite=favorite,
-            tag=tag,
-            untagged=untagged,
-            page=page,
-            page_size=page_size,
-        )
-    finally:
-        conn.close()
+    # M-05：COUNT(*) 与分页查询（LIKE '%q%' / 日期 substr 均不可走索引）在
+    # 万级图库上单次 50–300ms，连接生命周期整体挪进线程池执行
+    def _query():
+        conn = _db_conn()
+        try:
+            from .db import Database
+            db = Database.from_conn(conn)
+            return db.gallery_query(
+                category=category,
+                q=q,
+                channel=channel,
+                min_width=min_width,
+                max_width=max_width,
+                min_height=min_height,
+                max_height=max_height,
+                ratio=ratio,
+                date_from=date_from,
+                date_to=date_to,
+                favorite=favorite,
+                tag=tag,
+                untagged=untagged,
+                page=page,
+                page_size=page_size,
+            )
+        finally:
+            conn.close()
+    items, total = await asyncio.to_thread(_query)
 
     pages = max(1, (total + page_size - 1) // page_size) if total else 0
     out_items = []
@@ -970,14 +1024,19 @@ async def api_gallery_meta(
 ):
     """画廊元数据：可用来源频道列表、日期范围（供搜索/筛选控件使用）。"""
     _check_auth(key, request)
-    conn = _db_conn()
-    try:
-        from .db import Database
-        _meta_db = Database.from_conn(conn)
-        channels = _meta_db.gallery_meta_channels(category)
-        date_row = _meta_db.gallery_meta_date_range(category)
-    finally:
-        conn.close()
+    # M-29：MIN/MAX(COALESCE(...)) 全表扫描在线程池执行
+    def _build():
+        conn = _db_conn()
+        try:
+            from .db import Database
+            _meta_db = Database.from_conn(conn)
+            return (
+                _meta_db.gallery_meta_channels(category),
+                _meta_db.gallery_meta_date_range(category),
+            )
+        finally:
+            conn.close()
+    channels, date_row = await asyncio.to_thread(_build)
 
     return JSONResponse({
         "channels": [

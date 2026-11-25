@@ -14,8 +14,13 @@ from app.gallery_html import GALLERY_HTML
 from app.index_html import INDEX_HTML
 from app.login_html import LOGIN_HTML as TG_LOGIN_HTML
 from app import admin_web
+from app.ui_nav import inject_static_nav
 
-SIMILAR_HTML = (Path(__file__).resolve().parents[1] / 'app' / 'static' / 'similar.html').read_text(encoding='utf-8')
+# M27：静态页的主导航是 `<!--UI_NAV-->` 占位，断言跑在注入后的产物上
+SIMILAR_HTML = inject_static_nav(
+    (Path(__file__).resolve().parents[1] / 'app' / 'static' / 'similar.html').read_text(encoding='utf-8'),
+    '/admin/similar',
+)
 
 
 class UiTokenWiringTests(unittest.TestCase):

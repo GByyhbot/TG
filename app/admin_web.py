@@ -1,4 +1,4 @@
-﻿"""将 AdminServer HTTP 请求处理迁移为 FastAPI 路由。
+"""将 AdminServer HTTP 请求处理迁移为 FastAPI 路由。
 
 工厂函数 `build_admin_router(server)` 返回一个
 `fastapi.APIRouter`，挂载到 web_app 后即可替换原
@@ -90,70 +90,64 @@ LOGIN_HTML = """<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark light">
 <title>登录 · TG 图库控制台</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e1024">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#eef0fa">
+<script src="/ui-theme.js"></script>
 <link rel="stylesheet" href="/tokens.css?v=20261121a">
 <link rel="stylesheet" href="/ui.css?v=20261121a">
-<script>
-(function(){try{var s=localStorage.getItem('tg-theme');if(!s){s=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}document.documentElement.dataset.theme=s;}catch(_){}})();
-</script>
 <style>
 /* 页面专属样式（控制台登录）：纯 CSS 品牌光晕背景，颜色全部来自令牌 */
 *{box-sizing:border-box}
 body{margin:0;min-height:100vh;color:var(--text-main);background:radial-gradient(ellipse 60% 42% at 15% 0%,color-mix(in srgb,var(--accent) 16%,transparent),transparent 60%),radial-gradient(ellipse 50% 40% at 85% 92%,color-mix(in srgb,var(--info) 10%,transparent),transparent 60%),radial-gradient(ellipse 60% 50% at 50% 115%,color-mix(in srgb,var(--chart-6) 12%,transparent),transparent 60%),var(--bg-base);display:flex;align-items:center;justify-content:center;padding:var(--space-5);font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif}
 [data-theme="light"] body{background:radial-gradient(ellipse 60% 42% at 15% 0%,color-mix(in srgb,var(--accent) 8%,transparent),transparent 60%),radial-gradient(ellipse 50% 40% at 85% 92%,color-mix(in srgb,var(--info) 5%,transparent),transparent 60%),var(--bg-base)}
-.login-card{position:relative;width:min(400px,100%);padding:40px 36px 32px;border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--bg-panel);box-shadow:var(--shadow-3);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px)}
+/* M1：卡片外壳取自 ui.css `.ui-card`（border 1px var(--border)、radius-lg、bg-panel 逐字相同），
+   页内只留登录卡自己的宽度、内边距、更重的投影与毛玻璃。 */
+.login-card{position:relative;width:min(400px,100%);padding:40px 36px 32px;box-shadow:var(--shadow-3);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px)}
 .login-card::before{content:"";position:absolute;inset:-1px;border-radius:var(--radius-lg);pointer-events:none;background:radial-gradient(circle at 85% 0%,color-mix(in srgb,var(--accent) 14%,transparent),transparent 22rem)}
 .brand{display:flex;align-items:center;gap:14px;margin-bottom:var(--space-5)}
-.brand-mark{width:46px;height:46px;flex:none;display:grid;place-items:center;border-radius:var(--radius-md);background:var(--grad);color:var(--btn-primary-text);font-weight:800;font-size:1.15rem}
-.brand h1{margin:0;font-size:1.35rem;font-weight:700;letter-spacing:-.01em;color:var(--text-main)}
+.brand-mark{width:46px;height:46px;flex:none;display:grid;place-items:center;border-radius:var(--radius-md);background:var(--grad);color:var(--btn-primary-text);font-weight:800;font-size:var(--fs-18)}
+.brand h1{margin:0;font-size:var(--fs-20);font-weight:700;letter-spacing:-.01em;color:var(--text-main)}
 .brand p{margin:2px 0 0;color:var(--text-sub);font-size:var(--fs-13)}
 .field{margin-bottom:var(--space-4)}
 .field label{display:block;font-size:var(--fs-13);color:var(--text-sub);margin-bottom:7px}
-.field input{width:100%;padding:12px 14px;font-size:.95rem;color:var(--text-main);background:var(--soft);border:1px solid var(--border);border-radius:var(--radius-md);outline:none;transition:border-color var(--dur-fast) var(--ease-out),box-shadow var(--dur-fast) var(--ease-out)}
+.field input{width:100%;padding:12px 14px;font-size:var(--fs-14);color:var(--text-main);background:var(--soft);border:1px solid var(--border);border-radius:var(--radius-md);outline:none;transition:border-color var(--dur-fast) var(--ease-out),box-shadow var(--dur-fast) var(--ease-out)}
 .field input:focus{border-color:color-mix(in srgb,var(--accent) 60%,var(--border));box-shadow:0 0 0 3px var(--accent-soft),0 0 18px color-mix(in srgb,var(--accent) 22%,transparent)}
-.btn{width:100%;padding:12px;font-size:.98rem;font-weight:700;color:var(--btn-primary-text);background:var(--grad);border:0;border-radius:var(--radius-md);cursor:pointer;transition:filter var(--dur-fast) var(--ease-out),transform var(--dur-fast) var(--ease-out)}
+.btn{width:100%;padding:12px;font-size:var(--fs-16);font-weight:700;color:var(--btn-primary-text);background:var(--grad);border:0;border-radius:var(--radius-md);cursor:pointer;transition:filter var(--dur-fast) var(--ease-out),transform var(--dur-fast) var(--ease-out)}
 .btn:hover{filter:brightness(1.06);transform:translateY(-1px)}
 .btn:active{transform:none}
 .error{margin:14px 0 0;padding:10px 12px;font-size:var(--fs-13);color:var(--danger);background:var(--danger-soft);border:1px solid color-mix(in srgb,var(--danger) 30%,transparent);border-radius:var(--radius-md);display:none}
 .error.show{display:block;animation:ui-shake 250ms var(--ease-out)}
 @keyframes ui-shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-5px)}75%{transform:translateX(5px)}}
-.theme-toggle{position:absolute;top:16px;right:16px;width:36px;height:36px;display:grid;place-items:center;color:var(--text-sub);border:1px solid var(--border);border-radius:var(--radius-md);background:transparent;cursor:pointer;font-size:1rem;transition:background var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out)}
+.theme-toggle{position:absolute;top:16px;right:16px;width:40px;height:40px;display:grid;place-items:center;color:var(--text-sub);border:1px solid var(--border);border-radius:var(--radius-md);background:transparent;cursor:pointer;font-size:var(--fs-16);transition:background var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out)}
 .theme-toggle:hover{background:var(--soft);color:var(--text-main)}
 .foot{margin-top:var(--space-5);text-align:center;font-size:var(--fs-13);color:var(--text-sub)}
 .foot a{color:var(--accent);text-decoration:none}
 </style>
 </head>
 <body>
-<div class="login-card ui-auth-shell">
+<main class="ui-card login-card ui-auth-shell">
   <button type="button" class="theme-toggle" id="theme-toggle" aria-label="切换深浅主题"><span aria-hidden="true">🌙</span></button>
   <div class="brand"><div class="brand-mark">TG</div><div><h1>TG 图库控制台</h1><p>采集状态、分类规则与维护操作集中管理</p></div></div>
   <form method="post" action="/admin/login" autocomplete="on">
-    <div class="field"><label for="username">用户名</label><input id="username" name="username" type="text" autocomplete="username" required autofocus></div>
-    <div class="field"><label for="password">密码</label><input id="password" name="password" type="password" autocomplete="current-password" required></div>
+    <div class="field"><label for="username">用户名</label><input id="username" name="username" type="text" autocomplete="username" required autofocus __CRED_ATTRS__></div>
+    <div class="field"><label for="password">密码</label><input id="password" name="password" type="password" autocomplete="current-password" required __CRED_ATTRS__></div>
     <button class="btn" type="submit">登 录</button>
-    <div class="error" id="error" role="alert">__ERROR__</div>
+    <div class="error __ERROR_CLASS__" id="error" role="alert">__ERROR__</div>
   </form>
   <div class="foot"><a href="/">返回门户</a></div>
-</div>
-<script>
-(function(){
-  var e=document.getElementById('error');
-  if(e && e.textContent.trim() && e.textContent.trim()!=='__ERROR__'){e.classList.add('show');}
-  var t=document.getElementById('theme-toggle');
-  function syncIcon(){var dark=document.documentElement.dataset.theme==='dark';t.textContent=dark?'☀':'🌙';}
-  t.addEventListener('click',function(){
-    var next=document.documentElement.dataset.theme==='dark'?'light':'dark';
-    document.documentElement.dataset.theme=next;
-    try{localStorage.setItem('tg-theme',next);}catch(_){}
-    syncIcon();
-  });
-  syncIcon();
-})();
-</script>
+</main>
 </body>
 </html>"""
+
+# M2：静态资产 URL 统一重写为内容 hash 版本（导入时一次执行）
+from .static_rev import apply as _static_apply
+from .ui_nav import inject_static_nav
+
+LOGIN_HTML = _static_apply(LOGIN_HTML)
 
 
 def build_admin_router(server):
@@ -192,7 +186,11 @@ def build_admin_router(server):
         if server._authorized(auth):
             server._clear_auth_failures(address)
             return
-        server._record_auth_failure(address)
+        # 登录失败计数：仅统计「提供了 Basic 凭证但不匹配」的真实尝试；
+        # 无凭证访问（页面打开 / 15s 状态轮询 / 过期会话 cookie）不计数，
+        # 否则会话过期后一个开着的管理页签会在数分钟内把该 IP 锁死 5 分钟
+        if auth:
+            server._record_auth_failure(address)
         raise LoginRequired()
 
     def _auth_or_login(request: Request):
@@ -201,16 +199,25 @@ def build_admin_router(server):
             _require_auth(request)
             return None
         except LoginRequired:
-            return _secured(HTMLResponse(content=LOGIN_HTML, status_code=200))
+            return _secured(HTMLResponse(content=_login_page(), status_code=200))
+
+    def _login_page(message: str = "") -> str:
+        """登录页统一出口：出错时把顶部告警挂到两个凭证字段上（M36 字段级错误语义）。
+
+        「用户名或密码错误」刻意不区分是哪一个，所以两个字段一起标 invalid，
+        说明文字指回顶部 `#error`，读屏用户摸到字段时就能听到同一条原因。
+        `show` 由服务端写死：以前靠页内脚本比对 `__ERROR__` 哨兵，而哨兵本身也会被
+        替换掉，条件恒假——告警条一直是 `display:none`。
+        """
+        attrs = 'aria-invalid="true" aria-describedby="error"' if message else ""
+        return (
+            LOGIN_HTML.replace("__CRED_ATTRS__", attrs)
+            .replace("__ERROR_CLASS__", "show" if message else "")
+            .replace("__ERROR__", html.escape(message))
+        )
 
     def _login_response_with_error(message: str) -> HTMLResponse:
-        safe = html.escape(message)
-        return _secured(
-            HTMLResponse(
-                content=LOGIN_HTML.replace("__ERROR__", safe),
-                status_code=200,
-            )
-        )
+        return _secured(HTMLResponse(content=_login_page(message), status_code=200))
 
     def _check_csrf(form: dict) -> None:
         token = form.get("csrf", [""])[0]
@@ -328,7 +335,7 @@ def build_admin_router(server):
 
     # ── 无需认证 ──────────────────────────────────
     @router.get("/healthz")
-    async def healthz():
+    def healthz():
         status = server._health()
         healthy = bool(status.get("healthy"))
         content = {
@@ -346,14 +353,42 @@ def build_admin_router(server):
 
     # ── 登录 / 登出 ────────────────────────────────
     @router.get("/admin/login")
-    async def admin_login_page(request: Request):
+    def admin_login_page(request: Request):
         try:
             _require_auth(request)
         except LoginRequired:
-            return _secured(HTMLResponse(content=LOGIN_HTML, status_code=200))
+            return _secured(HTMLResponse(content=_login_page(), status_code=200))
         except HTTPException as exc:
             raise exc
         return _secured(RedirectResponse(url="/admin", status_code=303))
+
+    # M-07：流式读取请求体并强制上限。先查 Content-Length（未声明或超限直接
+    # 413），再按 chunk 累计、超限即断——避免未登录者用大 body 把 1GiB 容器
+    # 先 OOM 再触发大小检查。登录表单很小，16KB 上限足够。
+    _LOGIN_BODY_MAX = 16 * 1024
+
+    async def _read_body_limited(request: Request, limit: int, label: str) -> bytes:
+        declared = request.headers.get("content-length")
+        if declared:
+            try:
+                if int(declared) > limit:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"{label}过大（上限 {limit} 字节）。",
+                    )
+            except ValueError:
+                pass  # 非法 Content-Length 交给流式累计兑底
+        chunks = []
+        received = 0
+        async for chunk in request.stream():
+            received += len(chunk)
+            if received > limit:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"{label}过大（上限 {limit} 字节）。",
+                )
+            chunks.append(chunk)
+        return b"".join(chunks)
 
     @router.post("/admin/login")
     async def admin_login_submit(request: Request):
@@ -366,7 +401,7 @@ def build_admin_router(server):
                 headers={"Retry-After": str(_LOGIN_LOCK_SECONDS)},
             ))
         # 不用 request.form()（需 python-multipart），改用手动解析 body，零依赖
-        body = await request.body()
+        body = await _read_body_limited(request, _LOGIN_BODY_MAX, "登录表单")
         form = parse_qs(body.decode("utf-8"), keep_blank_values=True) if body else {}
         username = form.get("username", [""])[0]
         password = form.get("password", [""])[0]
@@ -405,8 +440,11 @@ def build_admin_router(server):
         return response
 
     # ── 需认证路由 ────────────────────────────────
+    # H-07：下列 GET 处理器体内均为同步调用（server._status()/_run_async 等），
+    # 声明为同步 def 后由 FastAPI 线程池执行，不再阻塞 webapi 事件循环
+    # （_run_async 的 future.result 最多等待 60s）。含 await 的处理器保持 async。
     @router.get("/api/status")
-    async def api_status(request: Request):
+    def api_status(request: Request):
         try:
             _require_auth(request)
         except LoginRequired:
@@ -414,7 +452,7 @@ def build_admin_router(server):
         return _secured(JSONResponse(content=server._status()))
 
     @router.get("/admin/categories")
-    async def admin_categories_page(request: Request):
+    def admin_categories_page(request: Request):
         login_resp = _auth_or_login(request)
         if login_resp is not None:
             return login_resp
@@ -443,7 +481,7 @@ def build_admin_router(server):
             return _render_error(request, str(error))
 
     @router.get("/admin/stats")
-    async def admin_stats_page(request: Request):
+    def admin_stats_page(request: Request):
         login_resp = _auth_or_login(request)
         if login_resp is not None:
             return login_resp
@@ -458,7 +496,7 @@ def build_admin_router(server):
             return _render_error(request, str(error))
 
     @router.get("/admin/export")
-    async def admin_export_page(request: Request):
+    def admin_export_page(request: Request):
         login_resp = _auth_or_login(request)
         if login_resp is not None:
             return login_resp
@@ -512,7 +550,7 @@ def build_admin_router(server):
             return _render_error(request, str(error))
 
     @router.get("/admin/export/json")
-    async def admin_export_json(request: Request):
+    def admin_export_json(request: Request):
         login_resp = _auth_or_login(request)
         if login_resp is not None:
             return login_resp
@@ -529,7 +567,7 @@ def build_admin_router(server):
             return _render_error(request, str(error))
 
     @router.get("/admin/api")
-    async def admin_api_page(request: Request):
+    def admin_api_page(request: Request):
         login_resp = _auth_or_login(request)
         if login_resp is not None:
             return login_resp
@@ -537,7 +575,7 @@ def build_admin_router(server):
         message = ""
         error = ""
         if query.get("saved") == ["1"]:
-            message = "API 秘钥已保存并生效。"
+            message = "API 密钥已保存并生效。"
         if query.get("error") == ["1"]:
             error = "保存失败，请重试。"
         elif query.get("error"):
@@ -550,7 +588,7 @@ def build_admin_router(server):
         return _secured(HTMLResponse(content=html_text, status_code=200))
 
     @router.get("/admin")
-    async def admin_page(request: Request):
+    def admin_page(request: Request):
         login_resp = _auth_or_login(request)
         if login_resp is not None:
             return login_resp
@@ -592,9 +630,11 @@ def build_admin_router(server):
 
     # ── 共享 POST 处理函数 ────────────────────────
     async def _handle_post(request: Request):
-        body = await request.body()
-        if not 0 < len(body) <= MAX_BODY_BYTES:
-            raise ValueError("请求内容为空或过大。")
+        # M-07：上限在流式读取中强制（Content-Length 预检 + 累计截断），
+        # 不再把整个 body 读进内存后才检查大小
+        body = await _read_body_limited(request, MAX_BODY_BYTES, "表单")
+        if not body:
+            raise ValueError("请求内容为空。")
         return parse_qs(body.decode("utf-8"), keep_blank_values=True)
 
     @router.post("/admin/save")
@@ -683,13 +723,13 @@ def build_admin_router(server):
             server._save_public_api_key(api_key)
             return _secured(RedirectResponse(url="/admin/api?saved=1", status_code=303))
         except Exception as error:
-            log.exception("保存公开 API 秘钥失败")
+            log.exception("保存公开 API 密钥失败")
             from urllib.parse import quote as _quote
             return _secured(RedirectResponse(url=f"/admin/api?error={_quote(str(error))}", status_code=303))
 
 
     @router.get("/admin/tag-rules")
-    async def admin_tag_rules_page(request: Request):
+    def admin_tag_rules_page(request: Request):
         login_resp = _auth_or_login(request)
         if login_resp is not None:
             return login_resp
@@ -783,7 +823,7 @@ def build_admin_router(server):
             return _secured(RedirectResponse(url=f"/admin/tag-rules?error={_quote(str(error))}", status_code=303))
 
     @router.get("/admin/ai-classify")
-    async def admin_ai_classify(request: Request):
+    def admin_ai_classify(request: Request):
         login_resp = _auth_or_login(request)
         if login_resp is not None:
             return login_resp
@@ -822,6 +862,7 @@ def build_admin_router(server):
             evaluation=dict(_ai_validation.EVAL_STATE),
             metrics24=_ai_metrics.summary(server.data_dir),
             redis_status=_redis.status(),
+            inference_backend=(server._status() or {}).get('inference_backend'),
             message=message,
             error=error,
         )
@@ -854,6 +895,7 @@ def build_admin_router(server):
                 validation_item=_ai_validation.next_item(data), evaluation=dict(_ai_validation.EVAL_STATE),
                 metrics24=_ai_metrics.summary(server.data_dir),
                 redis_status=_redis.status(),
+                inference_backend=(server._status() or {}).get('inference_backend'),
             )))
         except Exception as error:
             log.exception("单图 AI 诊断失败")
@@ -861,7 +903,7 @@ def build_admin_router(server):
             return _secured(RedirectResponse(url=f"/admin/ai-classify?error={_quote(str(error))}", status_code=303))
 
     @router.get("/admin/ai-classify/validation/fragment")
-    async def admin_ai_validation_fragment(request: Request):
+    def admin_ai_validation_fragment(request: Request):
         login_resp = _auth_or_login(request)
         if login_resp is not None:
             return login_resp
@@ -1113,22 +1155,38 @@ def build_admin_router(server):
                 message = "已提交磁盘清理任务，在后台执行。"
             if query.get("cleanup_error"):
                 error = query["cleanup_error"][0]
+            # M-17：_status()（TTL 未命中时同步等主循环最长 60s）与 junk_scan.json
+            # 整份解析等同步 IO 挪进线程池，不在 webapi 事件循环上执行
+            def _collect():
+                scan_data = _junk.load_scan(server.data_dir)
+                junk_log, junk_log_total = _junk.junk_log_view(server.data_dir)
+                return {
+                    "cleanup": server._load_cleanup(),
+                    "status": server._status(),
+                    "scan_data": scan_data,
+                    "junk_log": junk_log,
+                    "junk_log_total": junk_log_total,
+                    "deleted_count": _junk.junk_deleted_count(server.data_dir),
+                    "kept_count": _junk.scan_counts(server.data_dir)["kept"],
+                }
+            _sync = await asyncio.to_thread(_collect)
             html_text = render_junk_page(
                 server.csrf_token,
-                cleanup=server._load_cleanup(),
-                status=server._status(),
+                cleanup=_sync["cleanup"],
+                status=_sync["status"],
                 scan_state=_junk.SCAN_STATE,
-                scan_data=_junk.load_scan(server.data_dir),
-                junk_log=_junk.junk_log_lines(server.data_dir),
-                deleted_count=_junk.junk_deleted_count(server.data_dir),
+                scan_data=_sync["scan_data"],
+                junk_log=_sync["junk_log"],
+                junk_log_total=_sync["junk_log_total"],
+                deleted_count=_sync["deleted_count"],
                 db_total=(await asyncio.to_thread(
                     lambda: server.db_callback().count_active_images() if server.db_callback else 0
                 )),
-                kept_count=_junk.scan_counts(server.data_dir)["kept"],
+                kept_count=_sync["kept_count"],
                 unscanned=(await asyncio.to_thread(
                     lambda: server.db_callback().unscanned_count() if server.db_callback else 0
                 )),
-                pending_items=_junk_pending_items(_junk.load_scan(server.data_dir)),
+                pending_items=_junk_pending_items(_sync["scan_data"]),
                 message=message,
                 error=error,
             )
@@ -1250,17 +1308,20 @@ def build_admin_router(server):
             return _error_redirect("/admin/junk", exc)
 
     @router.get("/admin/similar.js")
-    async def admin_similar_script(request: Request):
+    def admin_similar_script(request: Request):
         from pathlib import Path
         return _secured(Response((Path(__file__).parent / 'static' / 'similar.js').read_text(encoding='utf-8-sig'), media_type='application/javascript'))
 
     @router.get("/admin/similar")
-    async def admin_similar(request: Request):
+    def admin_similar(request: Request):
         auth = _auth_or_login(request)
         if auth is not None:
             return auth
         from pathlib import Path
-        return _secured(HTMLResponse((Path(__file__).parent / 'static' / 'similar.html').read_text(encoding='utf-8')))
+        # M2：模板内静态资产 URL 重写为内容 hash 版本（每次服务时执行，开销 <1ms）
+        # M27：`<!--UI_NAV-->` 占位换成本页 active 的主导航片段
+        return _secured(HTMLResponse(inject_static_nav(_static_apply(
+            (Path(__file__).parent / 'static' / 'similar.html').read_text(encoding='utf-8')), '/admin/similar')))
 
     @router.get("/admin/similar/list")
     async def admin_similar_list(request: Request):
@@ -1291,7 +1352,7 @@ def build_admin_router(server):
         return _secured(JSONResponse(await asyncio.to_thread(listing)))
 
     @router.get("/admin/similar/image/{image_id}")
-    async def admin_similar_image(request: Request, image_id: int):
+    def admin_similar_image(request: Request, image_id: int):
         auth = _auth_or_login(request)
         if auth is not None:
             return auth
@@ -1358,42 +1419,46 @@ def build_admin_router(server):
             return _secured(JSONResponse(dict(ok=False,error=str(exc)),status_code=400))
 
     @router.get("/admin/trash")
-    async def admin_trash(request: Request):
+    def admin_trash(request: Request):
         auth = _auth_or_login(request)
         if auth is not None:
             return auth
         from pathlib import Path
-        return _secured(HTMLResponse((Path(__file__).parent / 'static' / 'trash.html').read_text(encoding='utf-8')))
+        return _secured(HTMLResponse(inject_static_nav(_static_apply(
+            (Path(__file__).parent / 'static' / 'trash.html').read_text(encoding='utf-8')), '/admin/trash')))
 
     @router.get("/admin/trash/list")
-    async def admin_trash_list(request: Request):
+    async def admin_trash_list(request: Request, limit: int = 0, offset: int = 0):
         auth = _auth_or_login(request)
         if auth is not None:
             return auth
         from . import similar_review as review
         db = server.db_callback()
+        # M17：分页返回。默认页大小取 review.TRASH_PAGE_SIZE，上限 200 挡住
+        # `?limit=999999`（那等于把整站 DOM 拉回来）；offset 负数按 0 算，
+        # 负数 LIMIT 在 SQLite 里是「不限」，不能透传。
+        page_size = max(1, min(int(limit) or review.TRASH_PAGE_SIZE, 200))
+        start = max(0, int(offset))
+
         def listing():
-            # 回收站页全量返回（list_items limit=None 提上限）：回收站有 7 天
-            # 自动过期兜底、体量天然有界，无需分页；/admin/similar/list 维持 100 上限不变。
-            items = review.list_items(server.data_dir, 'trash', limit=None)
+            items = review.list_items(server.data_dir, 'trash', limit=page_size, offset=start)
             rows = db.get_images_full([item['image_id'] for item in items]) if (items and db) else {}
-            total_bytes = 0
             for item in items:
                 row = rows.get(item['image_id'])
-                info = {
+                item['image_id_info'] = {
                     k: row.get(k) for k in ('width', 'height', 'size_bytes', 'favorite', 'status',
                                             'file_path', 'category', 'channel_title')
                 } if row else {}
-                item['image_id_info'] = info
-                # 占用合计取 images 行记录的 size_bytes（采集时落库的真实大小）；
-                # 取不到的行按 0 计，全取不到时前端只报数量。
-                total_bytes += int(info.get('size_bytes') or 0)
-            return {'items': items, 'total': len(items), 'total_bytes': total_bytes,
+            # 顶部「当前 N 张 · 占用约 X」统计全表，不能只算当前页
+            total, total_bytes = review.trash_totals(server.data_dir)
+            return {'items': items, 'total': total, 'total_bytes': total_bytes,
+                    'limit': page_size, 'offset': start,
+                    'has_more': start + len(items) < total,
                     'retain_days': review.RETAIN_DAYS}
         return _secured(JSONResponse(await asyncio.to_thread(listing)))
 
     @router.get("/admin/csrf")
-    async def admin_csrf(request: Request):
+    def admin_csrf(request: Request):
         """返回当前 csrf token（前端 AJAX 提交前动态获取，避免长驻页面/容器重启后 token 过期）。"""
         login_resp = _auth_or_login(request)
         if login_resp is not None:
@@ -1406,9 +1471,19 @@ def build_admin_router(server):
         login_resp = _auth_or_login(request)
         if login_resp is not None:
             return login_resp
-        scan_data = _junk.load_scan(server.data_dir)
-        items = _junk_pending_items(scan_data)
-        st = _junk.progress_state(_junk.SCAN_STATE, scan_data)
+        # M-17：这是扫描期间的 AJAX 轮询接口——junk_scan.json 整份解析、
+        # 删除日志全量读取等同步 IO 全部挪进线程池，不再阻塞 webapi 事件循环
+        def _collect():
+            scan_data = _junk.load_scan(server.data_dir)
+            return (
+                _junk_pending_items(scan_data),
+                _junk.progress_state(_junk.SCAN_STATE, scan_data),
+                _junk.junk_log_view(server.data_dir),
+                _junk.scan_counts(server.data_dir),
+                _junk.junk_deleted_count(server.data_dir),
+            )
+        items, st, junk_log_view, _counts, _deleted = await asyncio.to_thread(_collect)
+        log_lines, log_total = junk_log_view
         total = int(st.get("total") or 0)
         scanned = int(st.get("scanned") or 0)
         # 图库当前实际总数（实时 DB 统计，避免扫描启动快照与删除后不一致）
@@ -1420,8 +1495,6 @@ def build_admin_router(server):
         except Exception:
             pass
         pct = min(100, (scanned * 100 // total) if total else 0)
-        junk_log = _junk.junk_log_lines(server.data_dir)
-        _counts = _junk.scan_counts(server.data_dir)
         _unscanned = 0
         try:
             _dbc2 = server.db_callback() if server.db_callback else None
@@ -1433,9 +1506,11 @@ def build_admin_router(server):
             "items": items,
             "pending_count": len(items),
             "kept_count": _counts["kept"],
-            "deleted_count": _junk.junk_deleted_count(server.data_dir),
+            "deleted_count": _deleted,
             "unscanned": _unscanned,
-            "log": junk_log[:30],
+            "log": log_lines,
+            "log_limit": _junk.LOG_LIMIT,
+            "log_total": log_total,
             "running": bool(st.get("running")),
             "cancelled": bool(st.get("cancelled")),
             "scanned": scanned,

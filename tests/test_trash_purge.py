@@ -5,6 +5,7 @@
 purge-all、moving/restoring 跳过、路由层未登录拒绝与鉴权后的端到端 purge。
 purge 语义必须与 similar_review.maintain() 的 7 天过期路径逐字一致。
 """
+import asyncio
 import tempfile
 import unittest
 from pathlib import Path
@@ -203,7 +204,10 @@ class TrashRouteTests(unittest.IsolatedAsyncioTestCase):
         for path, method in (('/admin/trash', 'GET'), ('/admin/trash/list', 'GET'),
                              ('/admin/similar/decide', 'POST')):
             endpoint = _endpoint(router, path, method)
-            response = await endpoint(_request(path, method=method, body=b'action=purge&ids=1'))
+            # H-07 后 GET 页面处理器为同步 def（FastAPI 线程池执行），直接调用
+            # 返回 Response；仍为 async def 的处理器（含 await）返回协程需 await
+            result = endpoint(_request(path, method=method, body=b'action=purge&ids=1'))
+            response = await result if asyncio.iscoroutine(result) else result
             self.assertEqual(response.status_code, 200, path)
             body = response.body.decode('utf-8')
             self.assertIn(login_marker, body, f'{path} 未登录时应返回登录页')
@@ -270,7 +274,8 @@ class TrashRouteTests(unittest.IsolatedAsyncioTestCase):
         junk_detect.set_runtime(None, self.root, self.root)
         router = build_admin_router(_AuthedServer(self.root, self.db))
         endpoint = _endpoint(router, '/admin/trash', 'GET')
-        response = await endpoint(_request('/admin/trash'))
+        result = endpoint(_request('/admin/trash'))
+        response = await result if asyncio.iscoroutine(result) else result
         self.assertEqual(response.status_code, 200)
         body = response.body.decode('utf-8')
         self.assertIn('ui-topbar', body)

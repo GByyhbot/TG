@@ -7,12 +7,47 @@
    表单辅助（服务端渲染表单的内联处理器用）：
      uiConfirmSubmit(event, msg, {danger})  — form onsubmit；确认后放行提交
      uiConfirmClick(event, msg, {danger})   — 按钮 onclick；确认后 requestSubmit(submitter)
+   弹层辅助（供灯箱/选择器等自绘弹层复用）：
+     uiTrapFocus(container, {restore}) → release() — Tab 循环 + 背景 main 设 inert
    样式在 ui.css（.ui-dialog-*），令牌靛夜系；Esc/点遮罩 = 取消；
    z-index 1200：高于操作坞(90)/吸顶层(60)，与频道选择器同档。 */
 (function () {
   'use strict';
   let root = null, textEl = null, inputEl = null, cancelBtn = null, okBtn = null;
-  let activeResolve = null, lastFocus = null, mode = null;
+  let activeResolve = null, lastFocus = null, mode = null, activeTrap = null;
+
+  const FOCUSABLE = 'button,[href],input,select,textarea,[tabindex]:not([tabindex="-1"])';
+
+  /* H7 焦点陷阱：Tab 在弹层内循环，背景 <main> 设 inert（弹层必须挂在 main 之外）。
+     返回 release()：解绑键盘监听、恢复 inert；restore:false 表示调用方自己归还焦点。 */
+  window.uiTrapFocus = function (container, opts) {
+    opts = opts || {};
+    const shell = document.getElementById('main-content') || document.querySelector('main');
+    const wasInert = !shell || shell.hasAttribute('inert');
+    const lastFocused = document.activeElement;
+    function onKey(e) {
+      if (e.key !== 'Tab') return;
+      const list = Array.prototype.filter.call(container.querySelectorAll(FOCUSABLE),
+        el => !el.disabled && el.offsetParent !== null);
+      if (!list.length) return;
+      const first = list[0], last = list[list.length - 1], active = document.activeElement;
+      const outside = !container.contains(active);
+      if (e.shiftKey && (active === first || outside)) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && (active === last || outside)) { e.preventDefault(); first.focus(); }
+    }
+    container.addEventListener('keydown', onKey);
+    if (shell && !wasInert) shell.setAttribute('inert', '');
+    let released = false;
+    return function release() {
+      if (released) return;
+      released = true;
+      container.removeEventListener('keydown', onKey);
+      if (shell && !wasInert) shell.removeAttribute('inert');
+      if (opts.restore !== false && lastFocused && document.contains(lastFocused)) {
+        try { lastFocused.focus(); } catch (_) { /* 元素可能已移除 */ }
+      }
+    };
+  };
 
   function ensure() {
     if (root) return;
@@ -49,6 +84,7 @@
     activeResolve = null;
     mode = null;
     root.hidden = true;
+    if (activeTrap) { activeTrap(); activeTrap = null; }
     if (lastFocus && document.contains(lastFocus)) { try { lastFocus.focus(); } catch (_) { /* 焦点丢失可忽略 */ } }
     lastFocus = null;
     resolve(value);
@@ -65,6 +101,8 @@
     okBtn.className = 'ui-btn ui-dialog-ok ' + (opts.danger ? 'danger' : 'primary');
     cancelBtn.hidden = !!opts.hideCancel;
     root.hidden = false;
+    if (activeTrap) { activeTrap(); activeTrap = null; }
+    activeTrap = window.uiTrapFocus(root.querySelector('.ui-dialog-card'), { restore: false });
     const focusEl = opts.input !== undefined ? inputEl : (opts.hideCancel || opts.defaultFocusOk ? okBtn : cancelBtn);
     setTimeout(() => { try { focusEl.focus(); if (opts.input !== undefined) inputEl.select(); } catch (_) { /* 元素可能已移除 */ } }, 0);
     return new Promise(resolve => { activeResolve = resolve; });

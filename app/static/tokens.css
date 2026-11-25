@@ -5,6 +5,8 @@
    浅色经 [data-theme="light"] 以同名变量重定义（机主裁决 D1）。
    标尺令牌（圆角/间距/字号/动效/阴影）为 ui.css 的唯一取值来源；
    历史双名（admin 系 / 前台系）全部保留为别名，老页面零破坏。
+   断点规范（媒体查询不能用 var()，只能统一数值）：640 / 760 / 1100 三档。
+   层级规范：所有 fixed/sticky 元素的 z-index 只引用 --z-* 令牌。
    ============================================================ */
 
 :root {
@@ -23,13 +25,14 @@
   /* ── 文字：主 / 次 / 弱 ── */
   --text-main: #f1f2f8;
   --text-sub: #9aa0c3;
-  --text-weak: #646a94;
+  --text-weak: #868cb8;
 
   /* ── 品牌强调（靛蓝）及其交互态 ── */
   --accent: #818cf8;
   --accent-hover: #a5b4fc;
   --accent-active: #6366f1;
   --accent-soft: rgba(129, 140, 248, .14);
+  --accent-text: var(--accent);   /* 文字/链接用强调色（对比度按正文要求校准）；填充/边框用 --accent */
 
   /* ── 语义色（success / warning / danger / info） ── */
   --success: #34d399;
@@ -64,18 +67,58 @@
   --space-12: 48px;
 
   /* ── 字号标尺 ── */
+  --fs-11: 11px;
   --fs-12: 12px;
   --fs-13: 13px;
   --fs-14: 14px;
   --fs-16: 16px;
+  --fs-18: 18px;
   --fs-20: 20px;
   --fs-24: 24px;
+  --fs-28: 28px;
 
   /* ── 动效：时长与缓动（仅 transform/opacity 使用） ── */
   --dur-fast: 150ms;
   --dur-slow: 250ms;
   --ease-out: cubic-bezier(.22, .61, .36, 1);
   --ease-inout: cubic-bezier(.4, 0, .2, 1);
+
+  /* ── 层级：全站单一权威表（护栏 tests/test_ui_zindex.py 禁止裸数字）
+     背景 0 < 内容 1 < 卡片悬浮 2 < 卡片角标 3 < 表格吸顶 1
+     < 工具条 40 < 次级页签 50 < 顶栏 60 < 拖框 75 < 返回顶部 110
+     < 弹窗/灯箱 1000 < 灯箱内控件 1010 < Toast 1100 < 统一弹窗/频道选择器 1200
+     < skip-link 1300
+     注：.tag-modal 历史值 80 低于选择栏 90（短屏被压住），已升为 --z-modal。 ── */
+  --z-backdrop: 0;
+  --z-content: 1;
+  --z-card-hover: 2;
+  --z-card-badge: 3;
+  --z-popover: 20;
+  --z-toolbar: 40;
+  --z-subtabs: 50;
+  --z-sticky: 60;
+  --z-drag: 75;
+  --z-dock: 90;
+  --z-backtop: 110;
+  --z-modal: 1000;
+  --z-modal-raised: 1010;
+  --z-toast: 1100;
+  --z-dialog: 1200;
+  --z-skip: 1300;
+
+  /* ── 壳层几何：顶栏 56px + 次级页签 44px（吸顶元素 top / scroll-margin-top 的计算基准） ── */
+  --shell-topbar-h: 56px;
+  --shell-subtabs-h: 44px;
+  --shell-h: calc(var(--shell-topbar-h) + var(--shell-subtabs-h));
+
+  /* ── 内容宽度：图库宽 / 控制台中 / 门户窄 ── */
+  --w-wide: 2400px;
+  --w-content: 1280px;
+  --w-portal: 1120px;
+
+  /* ── 移动端安全区（需 viewport meta 带 viewport-fit=cover，否则 env() 恒为 0） ── */
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
 
   /* ── 品牌渐变（靛蓝→紫→青） ── */
   --grad: linear-gradient(120deg, #818cf8, #c084fc 55%, #22d3ee);
@@ -139,20 +182,22 @@
 
   --text-main: #1c1e3a;
   --text-sub: #5d6284;
-  --text-weak: #8b90b4;
+  --text-weak: #5d6284;   /* 浅色下无更浅的达标余量：与 --text-sub 同值，放弃第三层级 */
 
   --accent: #6366f1;
   --accent-hover: #4f46e5;
   --accent-active: #4338ca;
   --accent-soft: rgba(99, 102, 241, .12);
+  --accent-text: #4f46e5;        /* 浅色下 #6366f1 作正文仅 3.93:1，文字/链接改用深一档（5.53:1） */
 
-  --success: #059669;
+  /* 语义色按正文对比度 ≥4.5:1 复算（底 #eef0fa / 对应 soft 底） */
+  --success: #047857;
   --success-soft: #e6faf2;
-  --warning: #b45309;
+  --warning: #92400e;
   --warning-soft: #fef3d9;
-  --danger: #e11d48;
+  --danger: #be123c;
   --danger-soft: #ffe9ee;
-  --info: #0284c7;
+  --info: #0369a1;
   --info-soft: #e0f2fe;
 
   --shadow-1: 0 2px 8px rgba(35, 38, 90, .06);
@@ -189,7 +234,8 @@
   --primary-dark: var(--accent-active);
   --primary-soft: var(--accent-soft);
   --accent-strong: var(--accent-hover);
-  --btn-primary-text: #ffffff;
+  /* 浅色不再把主按钮文字改成白色：白字压在靛→紫→青渐变上对比度 2.98 / 6.98 / 1.81，
+     沿用深色文字 #0e1024 为 6.30 / 7.11 / 10.39 */
 }
 
 /* ---------- 共享原语 ---------- */
@@ -221,6 +267,12 @@
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
+}
+
+/* 手机档壳层几何：顶栏折成品牌行 + 满宽导航行（约 100px），次级页签转 static 不再占吸顶高度。
+   媒体查询里不能用 var()，但自定义属性本身可以按断点重定义，故所有 calc() 组合自动跟随。 */
+@media (max-width: 760px) {
+  :root { --shell-topbar-h: 100px; --shell-subtabs-h: 0px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

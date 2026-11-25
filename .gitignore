@@ -21,3 +21,25 @@ vendor/
 
 # 工作区记忆与会话数据
 .workbuddy/
+
+# 本地工具与审查产物（2026-11-24 审查 H-01）
+.audit_client.py
+.sync_temp_dir/
+.zcode/
+.zwork/
+.pytest_cache/
+.venv/
+venv/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+tools/_*.py
+
+# 本地跑过完整服务后生成的运行数据
+data/thumbs/
+data/recycle-bin/
+data/model/
+data/ov_cache/
+data/*.json
+data/*.jsonl

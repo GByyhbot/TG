@@ -1,4 +1,4 @@
-﻿import asyncio
+import asyncio
 import json
 import logging
 import os
@@ -206,8 +206,12 @@ CLIENT = TelegramClient(
     API_ID,
     API_HASH,
     proxy=PROXY,
+    # M-01：sequential_updates=True 会让上一条更新的 handler 返回后才派发下一条，
+    # process_message 内含下载等待 → 一个频道的大图下载阻塞所有频道的消息派发，
+    # PROCESS_SLOTS 的并发形同虚设。改默认 False，去重与并发已由
+    # claim_process_slot + PROCESS_SLOTS 保证。
     sequential_updates=bool(
-        RUNTIME_CFG.get("sequential_updates", True)
+        RUNTIME_CFG.get("sequential_updates", False)
     ),
     entity_cache_limit=max(
         100,
@@ -569,6 +573,37 @@ async def download_media_with_retry(message, tmp_base, channel_key, cfg):
 # 处理单条 Telegram 图片
 # =========================================================
 
+def _resolve_library_path(category_dir, message, info, digest, ext):
+    """在 category_dir 下为新图选定不冲突的最终路径（同步，供 to_thread 调用）。
+
+    同名冲突时加长哈希前缀而不是覆盖既有图库文件：digest 相同前缀却不同
+    内容的概率趋近于零，但一旦发生覆盖会静默损坏另一条 DB 记录指向的文件。
+    若全长 sha256 仍同名，视为同一内容的重复入库（sha 去重漏网），返回 None
+    由调用方丢弃临时文件。
+    """
+    final_path = category_dir / output_filename(
+        message,
+        info,
+        digest,
+        ext,
+    )
+
+    hash_length = 12
+    while final_path.exists() and hash_length < 64:
+        hash_length = min(hash_length * 2 + 8, 64)
+        final_path = category_dir / output_filename(
+            message,
+            info,
+            digest,
+            ext,
+            hash_length=hash_length,
+        )
+
+    if final_path.exists():
+        return None
+    return final_path
+
+
 async def process_message(
     message,
     info: dict,
@@ -882,36 +917,21 @@ async def process_message(
                 tmp_path,
             )
 
-            filename = output_filename(
+            # H-06：路径探测（exists 循环）与移动（跨设备时退化为整文件拷贝）
+            # 都是同步 IO，整体挪到线程池执行，不再阻塞事件循环。
+            # M-24：先落 <name>.partial 再同目录 os.replace 原子改名，
+            # 跨设备拷贝中断时图库只留 .partial 残件（iter_library_files
+            # 会忽略），不会出现指向截断文件的“正常”文件名。
+            final_path = await asyncio.to_thread(
+                _resolve_library_path,
+                category_dir,
                 message,
                 info,
                 digest,
                 ext,
             )
 
-            final_path = (
-                category_dir
-                / filename
-            )
-
-            # 同名冲突时加长哈希前缀而不是覆盖既有图库文件：
-            # digest 相同前缀却不同内容的概率趋近于零，但一旦发生覆盖会
-            # 静默损坏另一条 DB 记录指向的文件。若全长 sha256 仍同名，
-            # 视为同一内容的重复入库（sha 去重漏网），丢弃临时文件。
-            hash_length = 12
-            while final_path.exists() and hash_length < 64:
-
-                hash_length = min(hash_length * 2 + 8, 64)
-
-                final_path = category_dir / output_filename(
-                    message,
-                    info,
-                    digest,
-                    ext,
-                    hash_length=hash_length,
-                )
-
-            if final_path.exists():
+            if final_path is None:
 
                 tmp_path.unlink(
                     missing_ok=True
@@ -932,12 +952,19 @@ async def process_message(
 
                 return
 
-            # ---------------------------------------------
-            # 移动到图库
-            # ---------------------------------------------
+            staged_path = final_path.with_name(
+                final_path.name + ".partial"
+            )
 
-            shutil.move(
+            await asyncio.to_thread(
+                shutil.move,
                 str(tmp_path),
+                str(staged_path),
+            )
+
+            await asyncio.to_thread(
+                os.replace,
+                str(staged_path),
                 str(final_path),
             )
 
@@ -1089,7 +1116,11 @@ async def process_message(
 
 async def resolve_channels():
 
-    CHANNEL_BY_ID.clear()
+    # M-02：先在局部 new_map 里完成全部解析，循环结束后原子替换全局
+    # CHANNEL_BY_ID。原实现先 clear 再逐频道 await get_entity，窗口期内
+    # 到达的新消息查不到频道（on_new_message 按 CHANNEL_BY_ID 路由）
+    # 会被静默丢弃。
+    new_map = {}
 
     entries = (
         enabled_channel_entries()
@@ -1104,6 +1135,7 @@ async def resolve_channels():
             )
         )
 
+        CHANNEL_BY_ID.clear()
         return
 
     resolved_count = 0
@@ -1164,8 +1196,8 @@ async def resolve_channels():
                 }
             )
 
-            if entity_id in CHANNEL_BY_ID:
-                previous = CHANNEL_BY_ID[entity_id]
+            if entity_id in new_map:
+                previous = new_map[entity_id]
                 log.error(
                     "频道重复配置：%s 同时属于 %s 和 %s，保留前者",
                     title,
@@ -1182,7 +1214,7 @@ async def resolve_channels():
                 )
                 continue
 
-            CHANNEL_BY_ID[
+            new_map[
                 entity_id
             ] = resolved
 
@@ -1226,6 +1258,10 @@ async def resolve_channels():
             )
 
     # ── 失效频道源自动清除 ─────────────────────────────
+    # M-02：原子替换——clear 与 update 之间无 await，事件循环不会观察到中间态
+    CHANNEL_BY_ID.clear()
+    CHANNEL_BY_ID.update(new_map)
+
     # 健康轮守卫：本轮至少 1 个 source 解析成功才判定（全失败 = 网络/代理故障，
     # 不能作为频道失效的证据）。达到连续失败阈值的 source 经
     # AdminServer._update_config 安全写回（备份 + dump 回验 + 热更）移除。
@@ -1799,6 +1835,12 @@ async def admin_status_snapshot():
 
     disk_free_bytes = None
     disk_free_percent = None
+    # M-16：today_count 内部是同步 Redis 调用（连接/命令各 2s 超时）。
+    # 本快照在主循环上执行，Redis 宕机时每 30s 阻塞一次主循环；挪进线程池。
+    try:
+        _today_downloads = await asyncio.to_thread(DOWNLOAD_LIMITER.today_count)
+    except Exception:
+        _today_downloads = 0
     try:
         disk_usage = shutil.disk_usage(LIBRARY_DIR)
         disk_free_bytes = disk_usage.free
@@ -1850,11 +1892,12 @@ async def admin_status_snapshot():
         # 状态判定：掉线(红) / 静默(黄) / 正常(绿)
         status = "ok"
         status_text = "正常"
+        # age_hours 必须在分支外初始化：TG 掉线分支不赋值，而 merged_health 会读取它
+        age_hours = None
         if not CLIENT.is_connected():
             status = "down"
             status_text = "TG 掉线"
         else:
-            age_hours = None
             if last_at:
                 try:
                     last_dt = datetime.fromisoformat(str(last_at).replace("Z", "+00:00"))
@@ -1923,7 +1966,7 @@ async def admin_status_snapshot():
         "inference_fallback_count": backend_info().get("fallback_count", 0),
         "inference_last_fallback": backend_info().get("last_fallback_at", ""),
         "quota": {
-            "today_downloads": DOWNLOAD_LIMITER.today_count(),
+            "today_downloads": _today_downloads,
             "daily_limit": DOWNLOAD_LIMITER.limits.get("day", 0),
             "hour_limit": DOWNLOAD_LIMITER.limits.get("hour", 0),
             "minute_limit": DOWNLOAD_LIMITER.limits.get("minute", 0),
@@ -2514,13 +2557,17 @@ async def generate_thumbnails(repair=False):
 # =========================================================
 
 def iter_library_files():
-    """遍历图库一级分类目录下的文件，yield (category, path, 相对路径)。跳过隐藏目录。"""
+    """遍历图库一级分类目录下的文件，yield (category, path, 相对路径)。
+
+    跳过隐藏目录与 *.partial 残件（M-24：跨设备落盘的中转文件，
+    正常完成后已被 os.replace 改名，中断残留的不应被当作图库文件统计/入库）。
+    """
     for folder in sorted(
         d for d in LIBRARY_DIR.iterdir()
         if d.is_dir() and not d.name.startswith(".")
     ):
         for p in folder.iterdir():
-            if p.is_file():
+            if p.is_file() and not p.name.endswith(".partial"):
                 yield folder.name, p, f"{folder.name}/{p.name}"
 
 
