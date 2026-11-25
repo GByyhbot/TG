@@ -6,10 +6,10 @@ import json
 import os
 import tempfile
 import threading
-from datetime import datetime
 from pathlib import Path
 
 from . import ai_classify
+from .common import local_stamp, now_local  # M-32：时间表示单一来源
 
 _LOCK = threading.RLock()
 EVAL_STATE = {"running": False, "done": 0, "total": 0, "error": "", "metrics": [], "time": "",
@@ -59,7 +59,7 @@ def load(data_dir):
 def save(data_dir, value):
     path = _path(data_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
-    value["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    value["updated_at"] = local_stamp()
     fd, temp = tempfile.mkstemp(prefix=".ai-validation-", suffix=".json", dir=str(path.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
@@ -138,7 +138,7 @@ def generate_candidates(db, labels, data_dir, per_kind=30):
             "round": next_round,
             "labels": list(labels),
             "added": added,
-            "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "created_at": local_stamp(),
         })
         data.update(version=2, items=items, metrics=[], round_history=history)
         save(data_dir, data)
@@ -215,7 +215,7 @@ def generate_stratified_candidates(
 
     GEN_STATE.update(
         running=True, done=0, total=len(unique_rows), error="", added=0,
-        labels=target_labels, time=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        labels=target_labels, time=local_stamp(),
     )
     analyses = {}
     try:
@@ -302,14 +302,14 @@ def generate_stratified_candidates(
             history.append({
                 "round": next_round, "labels": target_labels, "added": added,
                 "strategy": "score_stratified", "per_label": per_label,
-                "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "created_at": local_stamp(),
             })
             data.update(version=3, items=items, metrics=[], round_history=history)
             save(data_dir, data)
-        GEN_STATE.update(running=False, added=added, error="", time=datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+        GEN_STATE.update(running=False, added=added, error="", time=local_stamp())
         return summary(data)
     except Exception as exc:
-        GEN_STATE.update(running=False, error=str(exc), time=datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+        GEN_STATE.update(running=False, error=str(exc), time=local_stamp())
         raise
 
 
@@ -327,7 +327,7 @@ def reset(db, labels, data_dir, per_kind=30):
     import shutil
     path = _path(data_dir)
     if path.exists():
-        archive = Path(data_dir) / ("ai-validation.archive-" + datetime.now().strftime("%Y%m%d-%H%M%S") + ".json")
+        archive = Path(data_dir) / ("ai-validation.archive-" + now_local().strftime("%Y%m%d-%H%M%S") + ".json")
         try:
             shutil.copy2(path, archive)
         except Exception:
@@ -590,7 +590,7 @@ def _evaluate(db, library_dir, cfg, data_dir):
         data2 = load(data_dir)
         data2["metrics"] = final_metrics
         save(data_dir, data2)
-    EVAL_STATE.update(running=False, metrics=final_metrics, time=datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+    EVAL_STATE.update(running=False, metrics=final_metrics, time=local_stamp())
 
 
 def start_evaluation(db, library_dir, cfg, data_dir):
@@ -608,5 +608,5 @@ def evaluate(db, library_dir, cfg, data_dir):
         _evaluate(db, library_dir, cfg, data_dir)
         return dict(EVAL_STATE)
     except Exception as exc:
-        EVAL_STATE.update(running=False, error=str(exc), time=datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+        EVAL_STATE.update(running=False, error=str(exc), time=local_stamp())
         raise

@@ -3,7 +3,9 @@ import hmac
 import os
 import re
 import time
+from datetime import datetime, timedelta, timezone, tzinfo
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import socks
 import yaml
@@ -17,6 +19,115 @@ SESSION_PATH = os.getenv(
     "TG_SESSION",
     str(DATA_DIR / "sessions" / "tgcollector"),
 )
+
+# ── M-32：时间表示的单一来源 ──
+# 镜像里同时存在过 4 种写法（本地 naive、UTC naive、UTC ISO 带 Z、带 +00:00 偏移的
+# ISO），容器 TZ=Asia/Shanghai 时"本地 naive"与 UTC 差 8 小时，读取方只能靠隐式约定
+# 补偿（如 admin_status_snapshot 对 last_at 做 replace("Z", "+00:00")）。约定显式化为两条：
+#   · 落库文本（SQLite TEXT，与 CURRENT_TIMESTAMP 同格式，可直接字符串范围比较）→ to_utc_db()
+#   · 落盘 JSON / 接口字段（自描述、无歧义）→ to_utc_iso()
+# 读取一律经 parse_utc()，展示层再按 local_tz() 转本地。
+UTC_DB_FORMAT = "%Y-%m-%d %H:%M:%S"
+UTC_ISO_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+_local_tz_cache: dict = {}
+
+
+def utc_now() -> datetime:
+    """带时区的当前 UTC 时间：所有"现在"的取值都走这里，不再用本地 naive。"""
+    return datetime.now(timezone.utc)
+
+
+def _as_utc(value) -> datetime:
+    if value is None:
+        return utc_now()
+    if isinstance(value, str):
+        return parse_utc(value)
+    if isinstance(value, (int, float)):
+        return datetime.fromtimestamp(float(value), timezone.utc)
+    if not isinstance(value, datetime):
+        raise TypeError(f"无法识别的时间值：{value!r}")
+    if value.tzinfo is None:
+        # 无偏移的历史串按 UTC 解释：DB 的 CURRENT_TIMESTAMP 与旧入库行都是 UTC。
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def parse_utc(value) -> datetime:
+    """把四种历史写法（naive UTC / 'YYYY-MM-DD HH:MM:SS' / '...Z' / 带偏移 ISO）统一成 aware UTC。"""
+    if isinstance(value, datetime):
+        return _as_utc(value)
+    text = str(value or "").strip()
+    if not text:
+        raise ValueError("时间串为空")
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
+    return _as_utc(datetime.fromisoformat(text))
+
+
+def to_utc_db(value=None) -> str:
+    """落库文本：UTC、无偏移，与 SQLite CURRENT_TIMESTAMP 同格式（混格式会让范围比较错位）。"""
+    return _as_utc(value).strftime(UTC_DB_FORMAT)
+
+
+def to_utc_iso(value=None) -> str:
+    """落盘与接口：UTC 且自带 Z，读取方不需要猜时区。"""
+    return _as_utc(value).strftime(UTC_ISO_FORMAT)
+
+
+def local_tz() -> tzinfo:
+    """展示用的本地时区，取自 TZ 环境变量（Compose 设 Asia/Shanghai）。
+
+    优先 IANA 数据库；TZ 写成 POSIX（如 CST-8）或库缺失时退到手工偏移；
+    TZ 未设置时按 UTC——与容器实际时钟一致，不再像 _today_bounds 那样硬编码 +8。
+    """
+    name = (os.getenv("TZ") or "").strip()
+    if not name:
+        return timezone.utc
+    cached = _local_tz_cache.get(name)
+    if cached is not None:
+        return cached
+    resolved: tzinfo = timezone.utc
+    if not name.startswith(":"):
+        try:
+            resolved = ZoneInfo(name)
+        except Exception:
+            resolved = _posix_tz(name) or timezone.utc
+    else:
+        resolved = _posix_tz(name[1:]) or timezone.utc
+    _local_tz_cache[name] = resolved
+    return resolved
+
+
+def _posix_tz(name: str):
+    """从 'STD-08' / 'CST-8:30' 这类 POSIX 串取出固定偏移；取不到返回 None。"""
+    match = re.search(r"([+-])(\d{1,2})(?::(\d{2}))?(?::(\d{2}))?$", name)
+    if not match:
+        return None
+    sign, hours, minutes, seconds = match.groups()
+    offset = timedelta(
+        hours=int(hours),
+        minutes=int(minutes or 0),
+        seconds=int(seconds or 0),
+    )
+    # POSIX 的符号与 ISO 8601 相反：串里的偏移是「本地 + offset = UTC」，
+    # 所以 CST-8 表示 UTC+8、XXX+5 表示 UTC-5。
+    return timezone(offset if sign == "-" else -offset)
+
+
+def now_local() -> datetime:
+    """按 TZ 解释的当前时间，只用于界面展示与"今天"的自然日边界。"""
+    return datetime.now(local_tz())
+
+
+def local_stamp(value=None) -> str:
+    """给人看的本地时间串（告警正文、后台任务 time 字段等）。
+
+    与 to_utc_db() 同格式但语义相反——那是 UTC 落库，这是本地展示，
+    两者都必须显式调用，不能再让 `datetime.now()` 自己去猜。
+    """
+    base = _as_utc(value).astimezone(local_tz()) if value is not None else now_local()
+    return base.strftime(UTC_DB_FORMAT)
+
 
 # ── 管理台会话 Cookie（admin_web 与 webapi 共用的唯一实现）──
 SESSION_COOKIE = "tg_admin_session"

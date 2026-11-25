@@ -1,9 +1,10 @@
 import asyncio
 import logging
 import os
-from datetime import datetime
 from html import escape
 from time import monotonic
+
+from .common import local_stamp
 
 
 log = logging.getLogger("notify")
@@ -16,7 +17,7 @@ def _html(value):
 
 
 def _now():
-    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    return local_stamp()  # M-32：告警正文给人看，显式取 TZ 本地时间
 
 
 def _stats(rows, limit=20):

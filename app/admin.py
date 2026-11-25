@@ -11,8 +11,9 @@ import secrets
 import shutil
 import threading
 import time
-from datetime import datetime
 from pathlib import Path
+
+from .common import now_local  # M-32：文件名时间戳取 TZ 本地
 log = logging.getLogger("admin")
 MAX_BODY_BYTES = 128 * 1024
 MAX_GROUPS = 100
@@ -1796,7 +1797,7 @@ class AdminServer:
         ]
     def _backup_current_config(self):
         self.backup_dir.mkdir(parents=True, exist_ok=True)
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+        stamp = now_local().strftime("%Y%m%d-%H%M%S-%f")
         backup_path = self.backup_dir / f"config-{stamp}.yaml"
         shutil.copy2(self.config_path, backup_path)
         try:

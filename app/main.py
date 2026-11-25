@@ -24,6 +24,11 @@ from telethon.errors import AuthKeyDuplicatedError
 
 from .common import (
     CONFIG_PATH,
+    local_stamp,
+    utc_now,
+    now_local,
+    parse_utc,
+    to_utc_db,
     DATA_DIR,
     DB_PATH,
     LIBRARY_DIR,
@@ -164,7 +169,7 @@ def _mark_connect_failure(count, fatal):
             "count={}\nfatal={}\ntime={}\n".format(
                 int(count),
                 "True" if fatal else "False",
-                datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                local_stamp(),
             ),
             encoding="utf-8",
         )
@@ -353,7 +358,7 @@ def start_background(coroutine, label=None, heavy=False, cancel_hook=None):
                 "label": label,
                 "state": "queued" if heavy and HEAVY_TASK_LOCK.locked() else "running",
                 "detail": "等待其他重任务完成" if heavy and HEAVY_TASK_LOCK.locked() else "正在执行",
-                "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "time": local_stamp(),
             }
             _persist_background_jobs()
         try:
@@ -381,7 +386,7 @@ def start_background(coroutine, label=None, heavy=False, cancel_hook=None):
                 BACKGROUND_JOBS[label].update(
                     state="error",
                     detail=str(error)[:300],
-                    time=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                    time=local_stamp(),
                 )
                 _persist_background_jobs()
             await safe_notify(
@@ -398,7 +403,7 @@ def start_background(coroutine, label=None, heavy=False, cancel_hook=None):
                     state = 'error' if outcome.get('failed') or outcome.get('deleted') == -1 else 'ok'
                 BACKGROUND_JOBS[label].update(state=state,
                     detail=outcome.get('detail') or ('执行完成' if state == 'ok' else '请查看任务日志'),
-                    time=datetime.now().strftime('%Y-%m-%d %H:%M:%S'))
+                    time=local_stamp())
                 _persist_background_jobs()
             return result
 
@@ -986,22 +991,11 @@ async def process_message(
                 None,
             )
 
+            # M-32/M-20：message_date 落库统一为 UTC 无偏移串（与 SQLite
+            # CURRENT_TIMESTAMP 同格式），gallery_query 的
+            # substr(COALESCE(message_date, created_at),1,10) 不再靠"两种格式碰巧同前缀"。
             if message_date:
-
-                if (
-                    message_date.tzinfo
-                    is None
-                ):
-
-                    message_date = (
-                        message_date.replace(
-                            tzinfo=timezone.utc
-                        )
-                    )
-
-                message_date = (
-                    message_date.isoformat()
-                )
+                message_date = to_utc_db(message_date)
 
             # ---------------------------------------------
             # 数据库入库
@@ -1724,7 +1718,7 @@ async def send_daily_report():
         )
 
         sent = await NOTIFIER.daily(
-            report_date=datetime.now().strftime("%Y-%m-%d"),
+            report_date=now_local().strftime("%Y-%m-%d"),
             saved=saved,
             saved_size=format_size(saved_bytes),
             duplicate=duplicate,
@@ -1900,9 +1894,8 @@ async def admin_status_snapshot():
         else:
             if last_at:
                 try:
-                    last_dt = datetime.fromisoformat(str(last_at).replace("Z", "+00:00"))
-                    if last_dt.tzinfo is None:
-                        last_dt = last_dt.replace(tzinfo=timezone.utc)
+                    # M-32：last_at 由 channel_guard 以 UTC ISO(Z) 落盘，读取统一走 parse_utc()
+                    last_dt = parse_utc(last_at)
                     age_hours = (now_ts - last_dt.timestamp()) / 3600.0
                 except Exception:
                     age_hours = None
@@ -2052,12 +2045,12 @@ async def handle_admin_action(action, label=""):
             log.info("重建标签向量结果：%s", r)
             if r.get("ok"):
                 AI_CLASSIFY_RESULT.update(
-                    running=False, time=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                    running=False, time=local_stamp(),
                     detail=f"已重建标签向量：{r.get('labels')} 个标签 → {r.get('path')}",
                 )
             else:
                 AI_CLASSIFY_RESULT.update(
-                    running=False, time=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                    running=False, time=local_stamp(),
                     detail=f"重建标签向量失败：{r.get('error')}",
                 )
         start_background(_do_rebuild(), "重建标签向量", heavy=True)
@@ -2090,7 +2083,7 @@ async def handle_admin_action(action, label=""):
         gen_per_label = 30 if label else 18
         _ai_validation.GEN_STATE.update(
             running=True, done=0, total=0, error="", added=0,
-            labels=gen_labels, time=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            labels=gen_labels, time=local_stamp(),
         )
         async def _do_generation():
             await asyncio.to_thread(
@@ -2114,7 +2107,7 @@ async def handle_admin_action(action, label=""):
         # 后台分层生成第一轮候选（与「生成候选」同一套分层+分数策略）
         _ai_validation.GEN_STATE.update(
             running=True, done=0, total=0, error="", added=0,
-            labels=[], time=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            labels=[], time=local_stamp(),
         )
         async def _do_generation_after_reset():
             await asyncio.to_thread(
@@ -2362,7 +2355,7 @@ async def scan_similar_all():
         await asyncio.to_thread(similar_review.save_candidates, DATA_DIR, candidates)
         detail = f"扫描 {scanned} 张，发现 {len(pairs)} 对相似图，生成 {len(candidates)} 项待确认候选。确认后移入回收站，保留 7 天。"
         SIMILAR_SCAN_RESULT = dict(count=len(candidates), removed=0,
-            time=datetime.now().strftime("%Y-%m-%d %H:%M:%S"), detail=detail)
+            time=local_stamp(), detail=detail)
         log.info(detail)
     except Exception:
         log.exception("相似图检测失败")
@@ -2419,7 +2412,7 @@ async def run_ai_classify_all():
     from .ai_jobs import classify_pending
     def progress(result):
         AI_CLASSIFY_RESULT.update(result, running=True, count=result['updated'],
-                                  detail=f"已处理 {result['scanned']} 张", time=datetime.now().isoformat())
+                                  detail=f"已处理 {result['scanned']} 张", time=local_stamp())
     _AUTO_AI_FLAG['active'] = True
     try:
         cfg = get_ai_classify_cfg()
@@ -2429,7 +2422,7 @@ async def run_ai_classify_all():
             stopped, progress,
             wait_ready=lambda: wait_for_background_resources('AI 自动分类', stopped))
         AI_CLASSIFY_RESULT = dict(result, running=False, count=result['updated'],
-                                 time=datetime.now().isoformat())
+                                 time=local_stamp())
         _ai_metrics.record(DATA_DIR, dict(result, status=result['state']))
         return result
     except Exception:
@@ -2531,7 +2524,7 @@ async def generate_thumbnails(repair=False):
             job.update(
                 state="running",
                 detail=f"已处理 {done}/{total}（成功 {ok}，失败 {fail}）",
-                time=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                time=local_stamp(),
             )
 
     thumb_root.mkdir(parents=True, exist_ok=True)
@@ -2645,9 +2638,9 @@ def _rebuild_orphan_index_sync():
                 width, height = image.size
                 phash_value = perceptual_hash(image)
             size = path.stat().st_size
-            mtime = datetime.fromtimestamp(
-                path.stat().st_mtime, timezone.utc
-            ).strftime("%Y-%m-%d %H:%M:%S")
+            # 文件 mtime 是 epoch（绝对时刻），统一经 to_utc_db 落成 UTC 文本，
+            # 与 created_at 的其它写入方同格式（M-32）。
+            mtime = to_utc_db(path.stat().st_mtime)
             DB.insert_orphan(
                 category=cat,
                 channel_key=f"orphan-{cat}",
@@ -2751,7 +2744,7 @@ async def daily_task(name, run, *, get_schedule, heavy=True, mark_before_run=Fal
     last_date = None
     while True:
         enabled, hour, minute = get_schedule()
-        now = datetime.now()
+        now = now_local()
         current_date = now.strftime("%Y-%m-%d")
         if enabled and now.hour == hour and now.minute == minute and last_date != current_date:
             if mark_before_run:
@@ -2922,7 +2915,7 @@ async def run_database_maintenance(force=False):
 
 
         if maintenance_cfg.get("backup_enabled", True):
-            stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+            stamp = now_local().strftime("%Y%m%d-%H%M%S-%f")
             backup_path = backup_dir / f"collector-{stamp}.db"
             await asyncio.to_thread(DB.backup_to, backup_path)
 
@@ -2979,7 +2972,7 @@ async def disk_alert_task():
                         f"📀 已用 <b>{used_percent:.1f}%</b>"
                         f"（{format_size(usage.used)} / {format_size(usage.total)}）\n"
                         f"📉 剩余 <b>{format_size(usage.free)}</b>\n"
-                        f"🕒 <code>{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}</code>",
+                        f"🕒 <code>{local_stamp()}</code>",
                     )
                 else:
                     log.warning("磁盘水位持续超阈值：%.1f%%", used_percent)
@@ -3008,7 +3001,7 @@ async def run_cleanup(force=False):
         keep_days = max(1, int(cfg.get("keep_days", 90)))
         min_size_mb = float(cfg.get("min_size_mb", 0) or 0)
         max_width = int(cfg.get("max_width", 0) or 0)
-        older_than = (datetime.now(timezone.utc) - timedelta(days=keep_days)).strftime("%Y-%m-%d %H:%M:%S")
+        older_than = to_utc_db(utc_now() - timedelta(days=keep_days))
         min_size_bytes = int(min_size_mb * 1024 * 1024) if min_size_mb > 0 else 0
         deleted = 0
         freed = 0
@@ -3164,12 +3157,7 @@ async def stall_monitor_task():
 
         try:
 
-            cutoff = (
-                datetime.now(timezone.utc)
-                - timedelta(hours=hours)
-            ).strftime(
-                "%Y-%m-%d %H:%M:%S"
-            )
+            cutoff = to_utc_db(utc_now() - timedelta(hours=hours))
             recent = DB.count_since(cutoff)
 
             if recent <= 0:
@@ -3185,7 +3173,7 @@ async def stall_monitor_task():
                         "🟥 <b>TG 图库采集器 · 采集停滞告警</b>\n\n"
                         f"⏸ 最近 <b>{hours} 小时</b>无任何新图片入库\n"
                         f"📦 图库总量　<b>{DB.count_active_images():,}</b> 张\n"
-                        f"🕒 <code>{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}</code>\n\n"
+                        f"🕒 <code>{local_stamp()}</code>\n\n"
                         "可能原因：频道无新消息 / 代理异常 / 会话失效",
                     )
 

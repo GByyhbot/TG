@@ -11,7 +11,7 @@
 import json
 import os
 import time
-from datetime import datetime, timezone
+from .common import to_utc_iso  # M-32：落盘时间单一来源
 
 
 def failures_path(data_dir):
@@ -46,7 +46,7 @@ def record_failure(data_dir, source, error_text):
     entry = counters.get(key) or {}
     entry["count"] = int(entry.get("count") or 0) + 1
     entry["last_error"] = str(error_text)[:300]
-    entry["last_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    entry["last_at"] = to_utc_iso()  # M-32：落盘时间统一走 common.to_utc_iso()
     counters[key] = entry
     save_failures(data_dir, counters)
     return entry["count"]

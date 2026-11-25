@@ -8,6 +8,8 @@ from pathlib import Path
 from unittest.mock import patch
 from datetime import datetime, timezone, timedelta
 
+from app.common import local_stamp, to_utc_db, utc_now
+
 from app.db import Database
 from app.phash import similar_hash_pairs
 
@@ -125,6 +127,7 @@ class LogicAuditTests(unittest.TestCase):
         fn = next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name=='run_cleanup')
         env = dict(DB=self.db, CFG={'cleanup': {'enabled': True}}, LIBRARY_DIR=self.root,
                    DATA_DIR=self.root, datetime=datetime, timezone=timezone, timedelta=timedelta,
+                   local_stamp=local_stamp, to_utc_db=to_utc_db, utc_now=utc_now,
                    asyncio=asyncio, log=logging.getLogger('test'), NOTIFIER=None, format_size=str)
         exec(compile(ast.Module(body=[fn], type_ignores=[]), 'main.py', 'exec'), env)
         self.insert()
@@ -143,7 +146,8 @@ class LogicAuditTests(unittest.TestCase):
             async def ready(label): pass
             env = dict(asyncio=asyncio, NAMED_TASKS={}, DYNAMIC_TASKS=set(), BACKGROUND_JOBS={}, CANCEL_HOOKS={},
                        HEAVY_TASK_LOCK=asyncio.Lock(), _persist_background_jobs=lambda: None,
-                       datetime=datetime, NOTIFIER=None, log=logging.getLogger('test'), wait_for_background_resources=ready)
+                       datetime=datetime, local_stamp=local_stamp, NOTIFIER=None,
+                       log=logging.getLogger('test'), wait_for_background_resources=ready)
             exec(compile(ast.Module(body=[fn], type_ignores=[]), 'main.py', 'exec'), env)
             calls = []
             async def work():

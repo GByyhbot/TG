@@ -16,6 +16,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from app import similar_review as review
+from app.common import local_stamp
 
 
 def _extract_scan_fn():
@@ -47,6 +48,7 @@ class SimilarScanScopeTests(unittest.TestCase):
         env = dict(
             __name__='app.main', __package__='app',
             asyncio=asyncio, log=logging.getLogger('test'), datetime=datetime,
+            local_stamp=local_stamp,
             CFG={'download': {'phash_distance': 12, 'dhash_distance': 12}},
             iter_image_records=iter_image_records,
             similar_hash_pairs=lambda records, phash_threshold, dhash_threshold: ([(1, 2)], 1),

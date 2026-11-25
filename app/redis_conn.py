@@ -7,7 +7,8 @@
 import os
 import threading
 import time
-from datetime import datetime
+
+from .common import to_utc_iso
 
 _REDIS_URL = os.getenv(
     "REDIS_URL",
@@ -92,7 +93,7 @@ def _mark_degraded():
     """记录一次降级（Redis 不可用，回退内存计数）。"""
     global _degraded_at, _degraded_count
     with _degraded_lock:
-        _degraded_at = datetime.now().isoformat(timespec="seconds")
+        _degraded_at = to_utc_iso()  # M-32：面板读取方无需猜这是本地还是 UTC
         _degraded_count += 1
 
 

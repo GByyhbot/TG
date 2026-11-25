@@ -1,8 +1,9 @@
 import json
 import logging
 import os
-from datetime import datetime
 from pathlib import Path
+
+from .common import local_stamp
 
 
 log = logging.getLogger("indexer")
@@ -77,7 +78,7 @@ class LibraryIndexer:
     def save_from_database(self, categories):
         """Build the public index from lightweight database aggregates."""
         data = {
-            "update_time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "update_time": local_stamp(),
             "total": {
                 "count": 0,
                 "size": 0,

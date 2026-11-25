@@ -6,8 +6,10 @@ import json
 import os
 import tempfile
 import threading
-from datetime import datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
+
+from .common import local_tz, parse_utc, to_utc_iso, utc_now
 
 _LOCK = threading.RLock()
 
@@ -17,12 +19,12 @@ def _path(data_dir):
 
 
 def load(data_dir, hours=24):
-    cutoff = datetime.now() - timedelta(hours=max(1, int(hours)))
+    cutoff = utc_now() - timedelta(hours=max(1, int(hours)))
     rows = []
     try:
         for line in _path(data_dir).read_text(encoding="utf-8").splitlines():
             item = json.loads(line)
-            when = datetime.fromisoformat(str(item.get("timestamp") or ""))
+            when = parse_utc(item.get("timestamp") or "")
             if when >= cutoff:
                 rows.append(item)
     except FileNotFoundError:
@@ -34,7 +36,7 @@ def load(data_dir, hours=24):
 
 def record(data_dir, values):
     item = dict(values or {})
-    item["timestamp"] = datetime.now().isoformat(timespec="seconds")
+    item["timestamp"] = to_utc_iso()  # M-32：jsonl 里只存 UTC(Z)，读取方 parse_utc 兜住旧行
     with _LOCK:
         path = _path(data_dir)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -60,7 +62,7 @@ def summary(data_dir, hours=24):
 
     def _when(item):
         try:
-            return datetime.fromisoformat(str(item.get("timestamp") or ""))
+            return parse_utc(item.get("timestamp") or "")
         except Exception:
             return None
 
@@ -70,7 +72,7 @@ def summary(data_dir, hours=24):
 
     # 逐小时趋势：最近 24 小时，旧 -> 新
     hourly = []
-    now = datetime.now()
+    now = utc_now()
     for h in range(23, -1, -1):
         start = now - timedelta(hours=h + 1)
         end = now - timedelta(hours=h)
@@ -80,7 +82,7 @@ def summary(data_dir, hours=24):
             if when is not None and start <= when < end:
                 scanned_h += int(x.get("scanned") or 0)
         hourly.append({
-            "h": start.strftime("%H"),
+            "h": start.astimezone(local_tz()).strftime("%H"),  # 刻度按 TZ 本地小时
             "scanned": scanned_h,
         })
 
