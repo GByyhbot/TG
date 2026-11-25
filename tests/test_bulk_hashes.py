@@ -59,6 +59,25 @@ class BulkSetHashesTests(unittest.TestCase):
         self.db.conn.commit()
         self.assertEqual(self._read(image_id), ('aaaa', 'bbbb'))
 
+    def test_unrelated_columns_survive(self):
+        """M-22：补哈希只动 phash/dhash——独立连接 + executemany 的 UPDATE
+        一旦把列清单写宽，收藏、标签、状态会被静默回滚。"""
+        image_id = self._add_blank(9)
+        with self.db.conn:
+            self.db.conn.execute(
+                "UPDATE images SET favorite=1, tags='人像,夜景', status='active' WHERE id=?",
+                (image_id,))
+        before = self.db.conn.execute(
+            "SELECT favorite,tags,status,file_path,sha256 FROM images WHERE id=?",
+            (image_id,)).fetchone()
+        self.db.bulk_set_hashes([(image_id, 'aaaa', 'bbbb')])
+        after = self.db.conn.execute(
+            "SELECT favorite,tags,status,file_path,sha256 FROM images WHERE id=?",
+            (image_id,)).fetchone()
+        self.assertEqual(tuple(after), tuple(before))
+        self.assertEqual(after['favorite'], 1)
+        self.assertEqual(after['tags'], '人像,夜景')
+
     def test_batch_multiple_rows(self):
         ids = [self._add_blank(i) for i in range(4, 8)]
         n = self.db.bulk_set_hashes([(i, f'{i:016x}', f'{i:016x}') for i in ids])
