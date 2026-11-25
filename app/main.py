@@ -2974,31 +2974,6 @@ async def dedupe_task():
     )
 
 
-async def index_task():
-    log.info("图库索引任务启动，配置变化后自动调整")
-
-
-    while True:
-        try:
-            categories = [dict(row) for row in DB.categories()]
-            await asyncio.to_thread(
-                INDEXER.save_from_database,
-                categories,
-            )
-            # M-22：wal_checkpoint 会真的推盘，放线程里跑，别卡事件循环
-            await asyncio.to_thread(DB.checkpoint)
-
-        except Exception:
-            log.exception(
-                "定时索引生成失败"
-            )
-
-        interval = int((CFG.get("index", {}) or {}).get("interval", 1800))
-        await asyncio.sleep(
-            max(60, interval)
-        )
-
-
 async def repair_missing_library_records():
     last_id = 0
     repaired = 0
@@ -3431,7 +3406,7 @@ async def main():
 
     global NOTIFIER
 
-    # GC 调优（512M 容器内降低 CPU/内存开销）：
+    # GC 调优（容器额度以 docker-compose.yml 的 mem_limit 为准，当前 1g）：
     # 1) 提高 gen0 阈值，降低 GC 触发频率（对象大多长命，频繁 young GC 白扫）；
     # 2) freeze 把启动期加载的长命对象（模块/配置/模型骨架）移出回收集，
     #    后续 GC 不再扫描它们，CPU 开销随对象规模显著下降。
@@ -3678,7 +3653,6 @@ async def main():
     # -----------------------------------------------------
 
     spawn_resident(download_history(), "history_backfill")
-    spawn_resident(index_task(), "indexer")
     spawn_resident(connection_monitor_task(), "connection_monitor")
     spawn_resident(database_maintenance_task(), "db_maintenance")
     spawn_resident(disk_alert_task(), "disk_alert")

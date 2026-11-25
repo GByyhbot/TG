@@ -1,4 +1,3 @@
-import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -35,18 +34,3 @@ class LibraryIndexerTests(unittest.TestCase):
             self.assertEqual(data['categories']['second']['size'], 30)
             self.assertEqual(data['total']['count'], 3)
             self.assertEqual(data['total']['size'], 60)
-
-    def test_database_index_is_written_atomically(self):
-        with tempfile.TemporaryDirectory() as temp_dir:
-            indexer = LibraryIndexer(Path(temp_dir))
-            data = indexer.save_from_database([
-                {'category': 'one', 'count': 2, 'bytes': 1024},
-                {'category': 'two', 'count': 3, 'bytes': 2048},
-            ])
-
-            saved = json.loads(indexer.index_file.read_text(encoding='utf-8'))
-            self.assertEqual(data['total']['count'], 5)
-            self.assertEqual(saved['total']['size'], 3072)
-            self.assertFalse(
-                indexer.index_file.with_suffix('.json.tmp').exists()
-            )

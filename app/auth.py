@@ -21,9 +21,9 @@ async def main():
     proxy = get_proxy(cfg)
 
     print("=" * 60)
-    print("TG Gallery Collector - Telegram ????")
+    print("TG Gallery Collector - Telegram 登录助手")
     print("=" * 60)
-    print("???%s" % proxy_description(cfg))
+    print("代理：%s" % proxy_description(cfg))
 
     phone = os.getenv("TG_AUTH_PHONE", "").strip()
     code = os.getenv("TG_AUTH_CODE", "").strip()
@@ -33,11 +33,11 @@ async def main():
 
     try:
         if phone:
-            print("\n????????? %s" % phone)
+            print("\n正在用手机号登录：%s" % phone)
             await client.connect()
             if not await client.is_user_authorized():
                 if code:
-                    print("???? %s ..." % phone)
+                    print("正在提交验证码：%s ..." % phone)
                     sent = await client.send_code_request(phone)
                     try:
                         await client.sign_in(phone, code, phone_code_hash=sent.phone_code_hash)
@@ -45,23 +45,23 @@ async def main():
                         if password_2fa:
                             await client.sign_in(password=password_2fa)
                         else:
-                            raise RuntimeError("???????????? TG_AUTH_2FA ????")
+                            raise RuntimeError("该账号已开启两步验证，请设置 TG_AUTH_2FA 后重试")
                 else:
                     sent = await client.send_code_request(phone)
-                    print("??????? %s" % phone)
+                    print("验证码已发送至 %s" % phone)
                     print("phone_code_hash: %s" % sent.phone_code_hash)
-                    print("?? TG_AUTH_CODE ???: docker compose run --rm -e TG_AUTH_CODE=<code> tgcollector python -m app.auth")
+                    print("设置验证码的方式：docker compose run --rm -e TG_AUTH_CODE=<code> tgcollector python -m app.auth")
                     return
         else:
-            print("\n???????????? +86xxxxxxxxxxx\n")
+            print("\n未设置 TG_AUTH_PHONE，进入交互登录；手机号格式如 +86xxxxxxxxxxx\n")
             await client.start()
 
         me = await client.get_me()
         print("\n" + "=" * 60)
-        print("Telegram ????")
-        print("???%s" % getattr(me, "first_name", ""))
-        print("????@%s" % (getattr(me, "username", "") or "?"))
-        print("Session?%s.session" % SESSION_PATH)
+        print("Telegram 登录成功")
+        print("昵称：%s" % getattr(me, "first_name", ""))
+        print("用户名：@%s" % (getattr(me, "username", "") or "?"))
+        print("Session：%s.session" % SESSION_PATH)
         print("=" * 60)
 
     finally:

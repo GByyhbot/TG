@@ -82,8 +82,10 @@ SESSIONS_DIR = Path(os.getenv("TG_DATA_DIR", "/data")) / "sessions"
 # TG API 凭据
 TG_API_ID = int(os.getenv("TG_API_ID", "0"))
 TG_API_HASH = os.getenv("TG_API_HASH", "")
-# TG ?????????????????
-TG_LOGIN_PROXY = os.getenv("TG_LOGIN_PROXY", "socks5://192.168.31.96:7890")
+# TG 登录代理兜底：优先读 config.yaml 的 proxy 段（见 _login_proxy），这里只在
+# 什么都没配时生效。默认留空——以前硬编码内网 socks5 地址，换机器/换网络时会
+# 静默连不上且看不出原因。
+TG_LOGIN_PROXY = os.getenv("TG_LOGIN_PROXY", "")
 # 登录状态内存存储 (login_id -> state)
 _LOGIN_STATES: dict[str, dict] = {}
 _LOGIN_LOCK = threading.Lock()
@@ -271,7 +273,7 @@ def _safe_category(name: str) -> str:
         raise HTTPException(status_code=400, detail="无效的请求方式")
     return clean
 def _parse_proxy(proxy_str: str):
-    """???????"""
+    """把 socks5://host:port 这类代理串解析成 Telethon 需要的三元组；无法识别返回 None。"""
     if not proxy_str:
         return None
     m = re.match(r"(socks5|http|socks4)://([^:]+):(\d+)", str(proxy_str))
@@ -286,8 +288,12 @@ def _login_proxy():
         if proxy:
             return proxy
     except Exception:
-        pass
-    return _parse_proxy(TG_LOGIN_PROXY)
+        log.debug("登录代理读取 config.yaml 失败，改用 TG_LOGIN_PROXY", exc_info=True)
+    parsed = _parse_proxy(TG_LOGIN_PROXY)
+    if parsed is None:
+        # 两处都没配：直连。以前这里藏着内网默认代理，换环境后报的是连接错误而不是「没配代理」
+        log.warning("未配置登录代理（config.yaml 的 proxy 段或 TG_LOGIN_PROXY），将直连 Telegram")
+    return parsed
 # --- 管理台会话 Cookie 校验：实现统一放在 common（与 admin_web 共用） ---
 from .common import SESSION_COOKIE  # noqa: E402  # L-06：Cookie 名单源，此处只引用
 
@@ -305,10 +311,15 @@ def _verify_admin_session(request: Request) -> bool:
     from .common import verify_session_token
     return verify_session_token(token)
 def _check_auth(key: str, request: Request = None) -> None:
-    """Authenticate via admin session cookie or API key (cookie preferred)."""
+    """Authenticate via admin session cookie or API key (cookie preferred).
+
+    L-14 读取密钥的传递口径：优先 `X-API-Key` 头，查询串 `?key=` 只为 `<img src>`
+    这类带不上请求头的场景和既有外链保留——查询串会进 uvicorn/反向代理访问日志与
+    浏览器历史。新增接口不要再把 key 做成 Query 参数（护栏测试钉住现有清单）。
+    """
     if request is not None and _verify_admin_session(request):
         return
-    key = key or (request.headers.get("X-API-Key", "") if request else "")
+    key = (request.headers.get("X-API-Key", "") if request else "") or key
     if key and hmac.compare_digest(key.encode('utf-8', 'replace'), _public_api_key().encode('utf-8')):
         return
     raise HTTPException(status_code=403, detail="需要登录管理控制台或提供有效 API Key")
@@ -384,7 +395,8 @@ async def protect_media(request: Request, call_next):
     if path.startswith(('/images/', '/thumbs/')):
         authorized = _verify_admin_session(request)
         if not authorized:
-            key = request.query_params.get('key', '') or request.headers.get('X-API-Key', '')
+            # L-14：与 _check_auth 同一口径——头优先，查询串只留给 <img src> 与旧外链。
+            key = request.headers.get('X-API-Key', '') or request.query_params.get('key', '')
             authorized = bool(key and hmac.compare_digest(key.encode('utf-8', 'replace'), _public_api_key().encode('utf-8')))
         if not authorized:
             try:

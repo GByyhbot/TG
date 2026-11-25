@@ -84,8 +84,8 @@ botproxy:
   enabled: true
   port: 8091
 
-# TG ?????????? docker-compose.yml ???
-# TG_LOGIN_PROXY: socks5://192.168.31.96:7890
+# 登录代理兜底：优先用上面的 proxy 段；只有 config.yaml 没配 proxy 时这一项才生效，两处都不配则直连 Telegram
+# TG_LOGIN_PROXY: socks5://127.0.0.1:7890
 
 channels:
   - name: 示例分类
@@ -112,5 +112,3 @@ notify:
     hour: 23
     minute: 59
 
-index:
-  interval: 1800

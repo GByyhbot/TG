@@ -227,7 +227,6 @@ def load_config() -> dict:
     cfg.setdefault("runtime", {})
     cfg.setdefault("admin", {})
     cfg.setdefault("notify", {})
-    cfg.setdefault("index", {})
     cfg.setdefault("maintenance", {})
     cfg.setdefault("botproxy", {})
     cfg.setdefault("webapi", {})
@@ -244,7 +243,6 @@ def load_config() -> dict:
         'runtime',
         'admin',
         'notify',
-        'index',
         'maintenance',
         'botproxy',
         'webapi',
@@ -260,7 +258,6 @@ def load_config() -> dict:
         ('runtime', 'entity_cache_limit', 100, 100000),
         ('runtime', 'connect_retry_seconds', 5, 3600),
         ('notify', 'error_cooldown_seconds', 0, 86400),
-        ('index', 'interval', 60, 604800),
         ('maintenance', 'interval_seconds', 3600, 2592000),
         ('maintenance', 'backup_keep', 1, 100),
         # M-19：processed 记账保留期，0 = 不清理（维护窗口据此决定是否调用 prune_processed）

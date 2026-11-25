@@ -6,8 +6,9 @@ from pathlib import Path
   - 文字框数量 >= 8      → 聊天截屏（气泡 / 消息文本密集）
   - 文字面积占比 >= 0.08 → 文字广告（大字块占画面比例大）
 任一命中即判为垃圾图。正常照片（角落水印）通常 0~2 个框、占比 < 0.02。
-推理引擎：独立子进程中的 onnxruntime CPU（512MiB→640MiB 容器内实测
-OV 峰值 ~510MB 必触发 memcg OOM，ORT 峰值 362MB 且检出框数一致）；
+推理引擎：独立子进程中的 onnxruntime CPU。旧 512MiB→640MiB 额度下的历史实测：
+OV 峰值 ~510MB 必触发 memcg OOM，ORT 峰值 362MB 且检出框数一致；当前容器额度以
+docker-compose.yml 的 mem_limit 为准（1g），仍沿用 ORT。
 超时终止进程，下次调用重新加载。
 """
 import logging

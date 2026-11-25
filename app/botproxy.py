@@ -168,7 +168,7 @@ async def _forward(token: str, method: str, request: Request):
     target_url = f"{BOT_API_BASE}/bot{token}/{method}"
     query_params = dict(request.query_params)
     # 请求体上限：Bot API 文件上传最大 50MB，超限直接 413，
-    # 防止无鉴权端点被超大请求体打爆 512M 容器内存（body 全量读入）
+    # 防止无鉴权端点被超大请求体打爆容器内存（body 全量读入；额度见 compose mem_limit）
     content_length = int(request.headers.get("content-length") or 0)
     if content_length > 52_428_800:
         raise HTTPException(status_code=413, detail="请求体过大（上限 50MB）")

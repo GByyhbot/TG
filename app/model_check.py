@@ -20,7 +20,7 @@ def check(config_path, reserve_mib=64):
         path = str(Path(directory) / 'sample.png')
         sample = Image.new('RGB', (640, 480), 'white')
         draw = ImageDraw.Draw(sample)
-        draw.multiline_text((20,20), 'TG image test 123\nOCR recovery check\nMemory budget 512 MiB',
+        draw.multiline_text((20,20), 'TG image test 123\nOCR recovery check\nMemory budget text sample',
                             font=ImageFont.load_default(size=24), fill='black', spacing=20)
         sample.save(path)
         sample.close()

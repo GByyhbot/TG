@@ -448,7 +448,7 @@ class ResidentTaskTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('asyncio.create_task(', src,
                          'L-12：main() 里又出现裸 create_task，取消清单会漏')
         self.assertIn('RESIDENT_TASKS', src, 'L-12：退出流程不再读登记表')
-        self.assertEqual(src.count('spawn_resident('), 11,
+        self.assertEqual(src.count('spawn_resident('), 10,
                          'L-12：常驻任务数量与登记次数对不上')
 
 

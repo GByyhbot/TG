@@ -1,9 +1,6 @@
-import json
 import logging
 import os
 from pathlib import Path
-
-from .common import local_stamp
 
 
 log = logging.getLogger("indexer")
@@ -21,7 +18,6 @@ IMAGE_EXTENSIONS = frozenset({
 class LibraryIndexer:
     def __init__(self, library_dir: Path):
         self.library_dir = Path(library_dir)
-        self.index_file = self.library_dir / "index.json"
 
     def scan_filesystem(self):
         """Return actual first-level image counts and sizes from the library."""
@@ -75,39 +71,3 @@ class LibraryIndexer:
         )
         return data
 
-    def save_from_database(self, categories):
-        """Build the public index from lightweight database aggregates."""
-        data = {
-            "update_time": local_stamp(),
-            "total": {
-                "count": 0,
-                "size": 0,
-            },
-            "categories": {},
-        }
-
-        for row in categories:
-            category = str(row["category"])
-            count = int(row["count"] or 0)
-            size = int(row["bytes"] or 0)
-            data["categories"][category] = {
-                "count": count,
-                "size": size,
-                "size_mb": round(size / 1024 / 1024, 2),
-            }
-            data["total"]["count"] += count
-            data["total"]["size"] += size
-
-        data["total"]["size_mb"] = round(
-            data["total"]["size"] / 1024 / 1024,
-            2,
-        )
-
-        temporary = self.index_file.with_suffix(".json.tmp")
-        temporary.write_text(
-            json.dumps(data, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
-        os.replace(temporary, self.index_file)
-        log.info("图库索引更新完成: %s 张", data["total"]["count"])
-        return data
