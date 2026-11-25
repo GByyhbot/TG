@@ -511,7 +511,20 @@ def delete_junk_items(db, library_dir, data_dir, ids, log=None, notifier=None):
                     raise ValueError("图片路径超出图库目录")
                 # A failed filesystem deletion must not report success or erase the row.
                 from .similar_review import recycle
-                recycle(db, library_dir, data_dir, int(rid))
+                stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+                prev_status, prev_at = db.get_junk_decision(rid)
+                # M-30：决策先行——先把 junk_review 置 deleted，再移文件。反过来的话，
+                # recycle 成功而状态写失败（锁超时/进程被杀）会留下「文件在回收站、
+                # 决策仍 pending」：管理页继续列为待确认，再点删除又被 recycle 的
+                # status!='active' 挡成「图片已变更」，只能人工清库。
+                db.set_junk_review_status(rid, "deleted", stamp)
+                try:
+                    recycle(db, library_dir, data_dir, int(rid))
+                except Exception:
+                    # 文件没动成，决策按原值退回（时间列一并还原），管理页可重新操作。
+                    if prev_status and prev_status != "deleted":
+                        db.set_junk_review_status(rid, prev_status, prev_at)
+                    raise
                 try:
                     (Path(data_dir) / "thumbs" / (rel + ".webp")).unlink(missing_ok=True)
                 except OSError:
@@ -521,10 +534,8 @@ def delete_junk_items(db, library_dir, data_dir, ids, log=None, notifier=None):
                 it = existing.get(int(rid))
                 if it is not None:
                     it["status"] = "deleted"
-                    it["deleted_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
-                # 同步主库决策状态（权威存储）
-                db.set_junk_review_status(rid, "deleted", time.strftime("%Y-%m-%d %H:%M:%S"))
-                lf.write("%s\t%s\t%s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), rid, rel))
+                    it["deleted_at"] = stamp
+                lf.write("%s\t%s\t%s\n" % (stamp, rid, rel))
                 ok += 1
             except Exception as exc:
                 failed.append((rid, str(exc)))

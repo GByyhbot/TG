@@ -1,5 +1,6 @@
 """Persistent similarity review and recoverable file moves."""
 from contextlib import contextmanager
+import atexit
 import logging
 import os
 import errno
@@ -34,6 +35,11 @@ def close_cached_connections():
         except Exception:
             pass
     _CONN_CACHE.clear()
+
+
+# M-31：连接随进程结束一起关（与 ocr_runtime.CLIENT.stop 同一口径），
+# 否则 _CONN_CACHE 里的写连接只在解释器退出时被 GC 顺带处理。
+atexit.register(close_cached_connections)
 
 
 @contextmanager
@@ -143,7 +149,8 @@ def recycle(db, library_dir, data_dir, image_id):
         con.commit()  # Durable intent before moving the original.
         try:
             move_file(original, target)
-            con.execute("UPDATE images SET status='trashed' WHERE id=?", (image_id,))
+            # M-31：images 走 Database 方法，与主写者共用同一把 _lock；trash 行仍在本连接事务里。
+            db.set_image_status(image_id, 'trashed')
             con.execute("UPDATE trash SET state='trashed' WHERE image_id=?", (image_id,))
         except Exception:
             if target.exists() and not original.exists():
@@ -164,7 +171,7 @@ def restore(db, library_dir, data_dir, image_id):
         original.parent.mkdir(parents=True, exist_ok=True)
         move_file(target, original)
         try:
-            con.execute('UPDATE images SET status=? WHERE id=?', (row['previous_status'], image_id))
+            db.set_image_status(image_id, row['previous_status'])
             con.execute("UPDATE trash SET state='restored' WHERE image_id=?", (image_id,))
         except Exception:
             move_file(original, target)
@@ -193,7 +200,7 @@ def purge(db, library_dir, data_dir, image_id):
         if not target.is_file() or original.exists():
             raise ValueError('文件状态已变化，请刷新列表后重试')
         freed = target.stat().st_size
-        con.execute("UPDATE images SET status='trashed' WHERE id=?", (row['image_id'],))
+        db.set_image_status(row['image_id'], 'trashed')
         # 意图先行：先置 expiring 并提交，再删文件；unlink 后中断由 maintain() 的
         # expiring 分支在下次维护时收敛为 expired（与 maintain() 相同）。
         con.execute("UPDATE trash SET state='expiring' WHERE image_id=?", (row['image_id'],))
@@ -254,8 +261,11 @@ def decide(db, library_dir, data_dir, image_id, action):
 
 
 def maintain(db, library_dir, data_dir, now=None):
-    """Reconcile interrupted moves, then expire originals after seven days."""
+    """Reconcile interrupted moves, then expire originals after seven days.
+
+    单张失败（NAS 只读、权限、文件消失）只推迟这一行，其余照常在本次窗口对账。"""
     now = time.time() if now is None else now
+    deferred = 0
     with LOCK, connect(data_dir, db) as con:
         for row in con.execute("SELECT * FROM trash WHERE state IN ('moving','restoring','trashed','expiring')").fetchall():
             original, target = paths(library_dir,data_dir,row['image_id'],row['file_path'])
@@ -263,6 +273,7 @@ def maintain(db, library_dir, data_dir, now=None):
                 # expiring 中断恢复：文件已删（unlink 后崩溃），直接收敛为 expired，
                 # 保留 images 行与哈希防复采，不再永久卡在 trashed。
                 con.execute("UPDATE trash SET state='expired' WHERE image_id=?",(row['image_id'],))
+                con.commit()  # M-31：本轮结束即交还写锁，见循环末尾
                 continue
             if original.is_file() and not target.exists():
                 state, status = 'restored', row['previous_status']
@@ -270,16 +281,37 @@ def maintain(db, library_dir, data_dir, now=None):
                 state, status = 'trashed', 'trashed'
             else:
                 continue  # Never guess if files are missing or duplicated.
-            con.execute('UPDATE images SET status=? WHERE id=?',(status,row['image_id']))
+            db.set_image_status(row['image_id'], status)
             if state == 'trashed' and now - row['created'] >= 7*86400:
                 # 意图先行：先置 expiring 并提交，再删文件；unlink 后中断由上面的
                 # expiring 分支在下次 maintain 收敛为 expired。
                 con.execute("UPDATE trash SET state='expiring' WHERE image_id=?",(row['image_id'],))
                 con.commit()
-                target.unlink()
+                try:
+                    target.unlink()
+                except OSError as exc:
+                    # M-31：NAS 只读/权限使一次 unlink 抛错时只推迟这一行——
+                    # 状态留在 expiring，下轮 maintain 由上面的 expiring 分支重试，
+                    # 其余行继续对账（旧写法裸调用会中止整轮维护，见 M-13）。
+                    deferred += 1
+                    log.warning("回收站过期删除失败 #%s（保留 expiring，下轮重试）：%s",
+                                row['image_id'], exc)
+                    continue
                 thumb = Path(data_dir) / 'thumbs' / (row['file_path'] + '.webp')
                 thumb_root = (Path(data_dir) / 'thumbs').resolve()
-                if thumb.resolve().is_relative_to(thumb_root):
-                    thumb.unlink(missing_ok=True)
+                try:
+                    if thumb.resolve().is_relative_to(thumb_root):
+                        thumb.unlink(missing_ok=True)
+                except OSError as exc:
+                    # 缩略图删不掉不影响原图已过期：记数继续，不中断本轮。
+                    deferred += 1
+                    log.warning("过期缩略图删除失败 #%s：%s", row['image_id'], exc)
                 state = 'expired'  # Keep the image row and hashes to prevent recollection.
             con.execute('UPDATE trash SET state=? WHERE image_id=?',(state,row['image_id']))
+            # M-31：images 改走 Database 主连接，两条连接不能同时握写事务——
+            # 每轮结束先提交交还写锁，否则下一行的 set_image_status 会等到
+            # busy_timeout（30 s）后抛 database is locked，整轮维护反而更脆。
+            con.commit()
+    if deferred:
+        log.warning("回收站维护：%d 张本轮未删成（状态保留 expiring，下轮重试）", deferred)
+    return {'deferred': deferred}

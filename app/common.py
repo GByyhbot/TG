@@ -15,6 +15,11 @@ DATA_DIR = Path(os.getenv("TG_DATA_DIR", "/data"))
 LIBRARY_DIR = DATA_DIR / "library"
 TMP_DIR = DATA_DIR / "tmp"
 DB_PATH = DATA_DIR / "collector.db"
+# M-26：缩略图根目录只有这一处定义。此前批量生成、清理、webapi 各写各的
+# `Path(os.getenv("TG_DATA_DIR", "/data")) / "thumbs"`，其中两处绕过本模块直接读
+# 环境变量——一旦 TG_DATA_DIR 改成相对路径或换默认值，批量预热与清理就会指向
+# 不同目录（生成在一处、判断"有没有缩略图"在另一处，表现为永远在重新生成）。
+THUMBS_DIR = DATA_DIR / "thumbs"
 SESSION_PATH = os.getenv(
     "TG_SESSION",
     str(DATA_DIR / "sessions" / "tgcollector"),

@@ -688,12 +688,27 @@ class Database:
                  ",".join(str(t) for t in (texts or [])[:12]), str(scanned_at)),
             )
 
+    # 决策状态 ↔ 时间戳列（写与回滚共用一份映射，避免两处各写一套）
+    JUNK_TIME_COLUMNS = {"kept": "kept_at", "deleted": "deleted_at"}
+
+    def get_junk_decision(self, image_id):
+        """返回该图的 (status, 对应时间戳)：删除失败时要按原值回滚，
+        不能只恢复 status 而把时间列抹成空。"""
+        self.ensure_junk_review()
+        with self._lock:
+            row = self.conn.execute(
+                "SELECT * FROM junk_review WHERE id=?", (int(image_id),)).fetchone()
+        if not row:
+            return None, ""
+        status = str(row["status"])
+        return status, str(row[self.JUNK_TIME_COLUMNS.get(status, "scanned_at")] or "")
+
     def set_junk_review_status(self, image_id, status, at=""):
         """更新垃圾图决策状态：pending/kept/deleted。"""
         status = str(status)
         if status not in ("pending", "kept", "deleted"):
             raise ValueError("非法垃圾图状态")
-        column = {"kept": "kept_at", "deleted": "deleted_at"}.get(status, "scanned_at")
+        column = self.JUNK_TIME_COLUMNS.get(status, "scanned_at")
         with self._lock, self.conn:
             self.conn.execute(
                 "UPDATE junk_review SET status=?, %s=? WHERE id=?" % column,
@@ -923,6 +938,22 @@ class Database:
                 "DELETE FROM images WHERE id=?",
                 (image_id,),
             )
+
+    def set_image_status(self, image_id, status, expect=None):
+        """images.status 的统一写入口（M-31）。
+
+        回收站与相似审核此前用自己的连接直接 UPDATE images，和主写者之间只剩
+        WAL + busy_timeout 兜着，Database._lock 被旁路；expect 给定时做条件更新，
+        返回是否命中，供调用方判「图片已变更」。"""
+        sql = "UPDATE images SET status=? WHERE id=?"
+        params = [str(status), int(image_id)]
+        if expect is not None:
+            sql += " AND status=?"
+            params.append(str(expect))
+        with self._lock, self.conn:
+            result = self.conn.execute(sql, params)
+            changed = bool(result.rowcount)
+        return changed
 
     def claim_cleanup_image(self, image_id):
         """Move one active image into the recoverable cleanup state."""
@@ -1694,6 +1725,15 @@ class Database:
         obj.path = Path(conn.execute("PRAGMA database_list").fetchone()[2])
         obj._lock = threading.RLock()
         return obj
+
+    def tags_of_source(self, image_id, source='rule'):
+        """只读某一来源当前的标签（有序列表）：全库重扫先用它判这行会不会变，
+        没变化的行不再付一次 5 条语句的写事务。"""
+        with self._lock:
+            rows = self.conn.execute(
+                'SELECT tag FROM image_tag_sources WHERE image_id=? AND source=? ORDER BY tag',
+                (image_id, source)).fetchall()
+        return [r[0] for r in rows]
 
     def set_tags(self, image_id, tags, source='manual'):
         """写入某一来源(manual/ai/rule)的标签：只替换该来源、保留其他来源，

@@ -31,6 +31,7 @@ from .common import (
     to_utc_db,
     DATA_DIR,
     DB_PATH,
+    THUMBS_DIR,
     LIBRARY_DIR,
     TMP_DIR,
     SESSION_PATH,
@@ -2502,11 +2503,22 @@ def _apply_tag_rules_worker():
         if not new_tags:
             continue
         existing = (row.get("tags") or "").strip()
-        tag_str = _tag_rules.merge_tags(existing, new_tags)
-        DB.set_tags(row["id"], ",".join(new_tags), source="rule")
-        if tag_str != existing:
+        existing_set = {t for t in existing.split(",") if t.strip()}
+        # M-25：set_tags 一次是 5 条语句的写事务，全库 1 万张就白写 1 万次。
+        # 规则来源已经等于 new_tags、且合并缓存也确实带着这些标签时直接跳过；
+        # 仍要读来源而不是只看缓存，规则收窄（该删的旧标签）才不会被跳过。
+        rule_tags = sorted(set(new_tags))
+        if set(new_tags) <= existing_set and DB.tags_of_source(row["id"], "rule") == rule_tags:
+            continue
+        merged = DB.set_tags(row["id"], ",".join(new_tags), source="rule")
+        # M-25：是否算「更新」以 set_tags 真正合并出来的结果为准，
+        # 而不是另算一遍 merge_tags（口径不同，多来源合并可能被它算漏）。
+        if set(merged) != existing_set:
             updated += 1
-    DB.checkpoint()
+    try:
+        DB.checkpoint()
+    except Exception as exc:  # noqa: BLE001 - 收尾 WAL 不是主流程，但不能静默失败
+        log.warning("标签规则应用后 wal_checkpoint 失败（不影响本次结果）：%s", exc)
     log.info("标签规则应用完成：扫描 %d 张，更新 %d 张", scanned, updated)
     return scanned, updated
 
@@ -2548,7 +2560,8 @@ async def generate_thumbnails(repair=False):
     from .thumbs import THUMB_MAX_EDGE, scan_for_thumbnails
     THUMB_WORKERS = thumb_workers()
 
-    thumb_root = Path(os.getenv("TG_DATA_DIR", "/data")) / "thumbs"
+    # M-26：缩略图根目录取 common.THUMBS_DIR，不再自己读环境变量拼路径
+    thumb_root = THUMBS_DIR
     def progress(done, total, ok, fail):
         label = "缩略图生成"
         job = BACKGROUND_JOBS.get(label)
@@ -3125,7 +3138,7 @@ async def run_cleanup(force=False):
                         fp.unlink(missing_ok=True)
                     DB.delete_image_record(row["id"])
                     try:
-                        (DATA_DIR / "thumbs" / (row["file_path"] + ".webp")).unlink(missing_ok=True)
+                        (THUMBS_DIR / (row["file_path"] + ".webp")).unlink(missing_ok=True)
                     except OSError:
                         log.warning("缩略图清理失败：%s", row["file_path"])
                     deleted += 1

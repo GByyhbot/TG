@@ -73,7 +73,8 @@ LIBRARY_DIR = Path(os.getenv("TG_LIBRARY_DIR", os.path.join(
 ))).resolve()
 
 # 缩略图目录（与原图相对路径一致，文件名追加 .webp）
-THUMBS_DIR = Path(os.getenv("TG_DATA_DIR", "/data")) / "thumbs"
+# M-26：唯一口径在 common，批量预热/清理/懒生成三方指向同一目录
+from .common import THUMBS_DIR  # noqa: E402
 # 会话存储目录
 SESSIONS_DIR = Path(os.getenv("TG_DATA_DIR", "/data")) / "sessions"
 # TG API 凭据
