@@ -65,6 +65,11 @@ maintenance:
   repair_missing: true
   backup_enabled: true
   backup_keep: 7
+  # M-19：processed 去重记账的保留天数（每次维护窗口裁剪，0 = 不清理）
+  # 终态行（saved/duplicate/skipped）按 processed_keep_days，error 行留更久
+  # 因为它是重试与故障定位在库里唯一的线索；images 与 deleted_hashes 不受影响
+  processed_keep_days: 90
+  processed_error_keep_days: 180
 
 admin:
   enabled: true

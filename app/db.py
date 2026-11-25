@@ -6,7 +6,7 @@ from datetime import timedelta
 
 from pathlib import Path
 
-from .common import now_local, to_utc_db  # noqa: E402  M-32：时间表示的单一来源
+from .common import as_utc, now_local, to_utc_db  # noqa: E402  M-32：时间表示的单一来源
 
 log = logging.getLogger("tgcollector")
 
@@ -996,6 +996,70 @@ class Database:
         return self.conn.execute(
             "SELECT id,file_path FROM images WHERE status='cleanup_pending' ORDER BY id"
         ).fetchall()
+
+    # =====================================================
+    # M-19：processed 记账行的周期裁剪
+    #
+    # processed 每条 Telegram 消息一行，原先永不清理（cleanup 只动 images），
+    # 表随采集量无界增长，stats() 的 COUNT(*) 与 today_summary() 的范围扫描
+    # 成本线性上升。主键是 (channel_key, message_id)，同一消息只保留一行，
+    # 「保留最新状态」由 mark_processed 的 upsert 天然保证，这里只按时间裁剪。
+    #
+    # 删除是安全的：去重的权威依据是 images.sha256 UNIQUE 与 deleted_hashes，
+    # processed 只是「这条消息见过了」的记账；历史窗口由 channel_cursors 守住，
+    # 只有人工把游标回拨才会重新扫到旧消息，那时按内容去重仍然生效。
+    # error 行留更久——它是重试与故障定位在库里唯一的线索。
+    # =====================================================
+
+    PROCESSED_TERMINAL_STATUSES = ("saved", "duplicate", "skipped")
+    DEFAULT_PROCESSED_KEEP_DAYS = 90
+    DEFAULT_PROCESSED_ERROR_KEEP_DAYS = 180
+    # 分批删：一次性删掉几十万行会把 WAL 撑大、也让维护窗口长时间持锁
+    _PRUNE_BATCH = 2000
+
+    def prune_processed(self, keep_days=None, error_keep_days=None, now=None):
+        """删除过期的 processed 记账行，返回 {status 组: 删除数}。
+
+        keep_days / error_keep_days 传 0 = 该组不清理；传 None 用类默认值。
+        `now` 仅供测试注入基准时间。
+        """
+        keep_days = self.DEFAULT_PROCESSED_KEEP_DAYS if keep_days is None else int(keep_days)
+        error_keep_days = (
+            self.DEFAULT_PROCESSED_ERROR_KEEP_DAYS if error_keep_days is None else int(error_keep_days)
+        )
+        base = as_utc(now)
+        marks = ",".join("?" for _ in self.PROCESSED_TERMINAL_STATUSES)
+        plans = []
+        if keep_days > 0:
+            plans.append((
+                "terminal",
+                f"status IN ({marks}) AND created_at<?",
+                list(self.PROCESSED_TERMINAL_STATUSES) + [to_utc_db(base - timedelta(days=keep_days))],
+            ))
+        if error_keep_days > 0:
+            plans.append((
+                "error",
+                "status='error' AND created_at<?",
+                [to_utc_db(base - timedelta(days=error_keep_days))],
+            ))
+        deleted = {}
+        for status, where, args in plans:
+            removed = 0
+            while True:
+                with self._lock, self.conn:
+                    cursor = self.conn.execute(
+                        "DELETE FROM processed WHERE rowid IN ("
+                        f"SELECT rowid FROM processed WHERE {where} LIMIT ?)",
+                        args + [self._PRUNE_BATCH],
+                    )
+                if cursor.rowcount <= 0:
+                    break
+                removed += cursor.rowcount
+            deleted[status] = removed
+        if any(deleted.values()):
+            log.info("processed 记账清理：%s（终态保留 %s 天、error 保留 %s 天）",
+                     deleted, keep_days, error_keep_days)
+        return deleted
 
     def count_active_images(self):
         """统计状态为 active 的图片数量。"""

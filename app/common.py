@@ -64,6 +64,11 @@ def parse_utc(value) -> datetime:
     return _as_utc(datetime.fromisoformat(text))
 
 
+def as_utc(value=None) -> datetime:
+    """任意表示（datetime / 文本 / epoch）→ aware UTC；None 表示现在。"""
+    return _as_utc(value)
+
+
 def to_utc_db(value=None) -> str:
     """落库文本：UTC、无偏移，与 SQLite CURRENT_TIMESTAMP 同格式（混格式会让范围比较错位）。"""
     return _as_utc(value).strftime(UTC_DB_FORMAT)
@@ -211,6 +216,9 @@ def load_config() -> dict:
         ('index', 'interval', 60, 604800),
         ('maintenance', 'interval_seconds', 3600, 2592000),
         ('maintenance', 'backup_keep', 1, 100),
+        # M-19：processed 记账保留期，0 = 不清理（维护窗口据此决定是否调用 prune_processed）
+        ('maintenance', 'processed_keep_days', 0, 3650),
+        ('maintenance', 'processed_error_keep_days', 0, 3650),
         ('cleanup', 'interval_hours', 1, 720),
         ('cleanup', 'keep_days', 1, 3650),
         ('cleanup', 'min_size_mb', 0, 1048576),

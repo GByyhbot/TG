@@ -2887,6 +2887,11 @@ async def run_database_maintenance(force=False):
             "reason": "disabled",
         }
     keep = max(1, int(maintenance_cfg.get("backup_keep", 7)))
+    # M-19：processed 记账保留期（0 = 该组不清理），数值合法性由 load_config 把关
+    prune_keep = int(maintenance_cfg.get("processed_keep_days", DB.DEFAULT_PROCESSED_KEEP_DAYS))
+    prune_error_keep = int(
+        maintenance_cfg.get("processed_error_keep_days", DB.DEFAULT_PROCESSED_ERROR_KEEP_DAYS)
+    )
 
     async with MAINTENANCE_LOCK:
         repaired = 0
@@ -2917,6 +2922,9 @@ async def run_database_maintenance(force=False):
             log.info("图库孤儿文件：0 个（磁盘与 db 一致）")
 
 
+        # M-19：先裁剪记账再备份，维护产物（backup）也跟着变小
+        pruned = await asyncio.to_thread(DB.prune_processed, prune_keep, prune_error_keep)
+
         if maintenance_cfg.get("backup_enabled", True):
             stamp = now_local().strftime("%Y%m%d-%H%M%S-%f")
             backup_path = backup_dir / f"collector-{stamp}.db"
@@ -2939,6 +2947,7 @@ async def run_database_maintenance(force=False):
             "orphan_files": orphan_total,
             "orphan_duplicate": orphan_dup,
             "orphan_missing": orphan_missing,
+            "processed_pruned": pruned,
             "backup": str(backup_path) if backup_path else None,
         }
 
