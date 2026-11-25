@@ -1241,8 +1241,7 @@ class Database:
         return self._today_bounds()
 
     def today_summary(self):
-        """两趟聚合返回今日汇总，供日报与运行快照共用，
-        替代 today_saved_count/bytes/duplicate/failed/skipped 的五次往返。"""
+        """两趟聚合返回今日汇总，供日报与运行快照共用（今日各指标只此一个入口）。"""
         bounds = self._today_args()
         images = self.conn.execute(
             "SELECT COUNT(*) AS count, COALESCE(SUM(size_bytes), 0) AS bytes FROM images "
@@ -1266,52 +1265,11 @@ class Database:
             "skipped": int(processed["skipped"] or 0) if processed else 0,
         }
 
-    def today_saved_count(self):
-        row = self.conn.execute(
-            "SELECT COUNT(*) AS count FROM images "
-            f"WHERE status='active' AND {self._today_where()}",
-            self._today_args(),
-        ).fetchone()
-        return int(row["count"] or 0) if row else 0
-
-    def today_saved_bytes(self):
-        row = self.conn.execute(
-            "SELECT COALESCE(SUM(size_bytes), 0) AS bytes FROM images "
-            f"WHERE status='active' AND {self._today_where()}",
-            self._today_args(),
-        ).fetchone()
-        return int(row["bytes"] or 0) if row else 0
-
     def count_since(self, cutoff_utc):
         """指定时间点之后的新增数量（created_at 为 UTC，直接比较）。"""
         row = self.conn.execute(
             "SELECT COUNT(*) AS count FROM images WHERE created_at >= ?",
             (cutoff_utc,),
-        ).fetchone()
-        return int(row["count"] or 0) if row else 0
-
-    def today_duplicate_count(self):
-        row = self.conn.execute(
-            "SELECT COUNT(*) AS count FROM processed "
-            f"WHERE status='duplicate' AND {self._today_where()}",
-            self._today_args(),
-        ).fetchone()
-        return int(row["count"] or 0) if row else 0
-
-    def today_failed_count(self):
-        row = self.conn.execute(
-            "SELECT COUNT(*) AS count FROM processed "
-            "WHERE status='error' AND channel_key NOT LIKE 'orphan-%' "
-            f"AND {self._today_where()}",
-            self._today_args(),
-        ).fetchone()
-        return int(row["count"] or 0) if row else 0
-
-    def today_skipped_count(self):
-        row = self.conn.execute(
-            "SELECT COUNT(*) AS count FROM processed "
-            f"WHERE status='skipped' AND {self._today_where()}",
-            self._today_args(),
         ).fetchone()
         return int(row["count"] or 0) if row else 0
 

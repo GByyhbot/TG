@@ -134,11 +134,13 @@ _CONFIG_STATE = {
 def _backup_duplicated_session() -> None:
     """AuthKeyDuplicated 时备份失效的 session 文件，避免下次启动继续用已作废的 auth key。"""
     import glob
-    import time
+    # L-27：时间戳只取一次——改名和日志各取一次时，两者可能差一秒，排障对不上文件名。
+    stamp = int(time.time())
     for p in glob.glob(SESSION_PATH + ".session*"):
         try:
-            os.replace(p, f"{p}.duplicated_{int(time.time())}")
-            log.warning("已备份失效 session: %s -> %s", p, f"{p}.duplicated_{int(time.time())}")
+            target = f"{p}.duplicated_{stamp}"
+            os.replace(p, target)
+            log.warning("已备份失效 session: %s -> %s", p, target)
         except Exception:
             log.exception("备份失效 session 失败: %s", p)
 
@@ -2407,9 +2409,6 @@ AI_CLASSIFY_RESULT = {
     "pct": 0,
 }
 _AUTO_AI_FLAG = {"active": False}
-
-# 单轮全库分类的模型失败上限：达到即中止本轮（失败图保留未标记，下次可续跑重试）
-_MAX_AI_FAILURES = 30
 
 # AI 全库分类：手动暂停支持。取消标志控制运行中的任务尽快收批退出；
 # 持久化暂停标记防止容器重启后自动续跑（显式开始/重置时清除）。

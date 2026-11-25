@@ -593,15 +593,6 @@ def _evaluate(db, library_dir, cfg, data_dir):
     EVAL_STATE.update(running=False, metrics=final_metrics, time=local_stamp())
 
 
-def start_evaluation(db, library_dir, cfg, data_dir):
-    if EVAL_STATE.get("running"):
-        return False
-    def run():
-        evaluate(db, library_dir, cfg, data_dir)
-    threading.Thread(target=run, name="ai-validation", daemon=True).start()
-    return True
-
-
 def evaluate(db, library_dir, cfg, data_dir):
     """同步执行验证集评估，供统一后台重任务队列调用。"""
     try:

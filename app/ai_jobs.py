@@ -7,6 +7,9 @@ from pathlib import Path
 
 from . import ai_classify as ai
 
+# 单轮全库分类的模型连续失败上限：达到即中止本轮，失败图保留 pending 待续跑重试。
+MAX_CONSECUTIVE_MODEL_FAILURES = 5
+
 
 def version_for(cfg):
     payload = {'config': cfg, 'model': ai._model_signature(cfg), 'pipeline': 1}
@@ -146,8 +149,9 @@ async def classify_pending(db, library, cfg, heavy_lock, cancelled, progress=Non
             result['scanned'] += 1
             if progress:
                 progress(dict(result))
-            if consecutive >= 5:
-                return {**result, 'state': 'error', 'detail': '模型连续失败 5 次，稍后自动重试'}
+            if consecutive >= MAX_CONSECUTIVE_MODEL_FAILURES:
+                return {**result, 'state': 'error',
+                        'detail': f'模型连续失败 {MAX_CONSECUTIVE_MODEL_FAILURES} 次，稍后自动重试'}
             await asyncio.sleep(0)
     if result['failures']:
         result['state'] = 'partial'

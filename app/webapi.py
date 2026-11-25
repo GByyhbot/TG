@@ -287,7 +287,7 @@ def _login_proxy():
         pass
     return _parse_proxy(TG_LOGIN_PROXY)
 # --- 管理台会话 Cookie 校验：实现统一放在 common（与 admin_web 共用） ---
-SESSION_COOKIE = "tg_admin_session"
+from .common import SESSION_COOKIE  # noqa: E402  # L-06：Cookie 名单源，此处只引用
 
 def _admin_session_secret() -> bytes:
     from .common import admin_session_secret

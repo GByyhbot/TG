@@ -18,7 +18,6 @@ from __future__ import annotations
 import asyncio
 
 import base64
-import hashlib
 import hmac
 import html
 import logging
@@ -40,7 +39,8 @@ from . import redis_conn as _redis
 log = logging.getLogger("admin_web")
 
 # ── 会话 Cookie ──────────────────────────────────────
-SESSION_COOKIE = "tg_admin_session"
+# L-06：Cookie 名只在 common.SESSION_COOKIE 定义一份（webapi 同源）
+from .common import SESSION_COOKIE  # noqa: E402
 SESSION_TTL = 7 * 24 * 3600  # 7 天
 # M-09（批次 5 部分）：Secure 由环境变量开，默认关。NAS 上多数是纯 HTTP 直连，
 # 写死 secure=True 会让所有人立刻登不上；有 TLS/反代时置 TG_COOKIE_SECURE=1。
@@ -72,11 +72,6 @@ def _secured(response):
     except Exception:
         pass  # 安全头是增强项，失败不影响功能
     return response
-
-
-def _session_secret(server):
-    # 密钥派生与令牌校验统一在 common 中实现（webapi 共用同一套会话 Cookie）
-    return hashlib.sha256(("tgadmin-session:" + server.password).encode("utf-8")).digest()
 
 
 def _make_session_token(server):

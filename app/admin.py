@@ -13,21 +13,11 @@ import threading
 import time
 from pathlib import Path
 
-from .common import now_local  # M-32：文件名时间戳取 TZ 本地
+from .common import ADMIN_ACTIONS, DOWNLOAD_FIELD_RANGES, now_local  # M-32：文件名时间戳取 TZ 本地
 log = logging.getLogger("admin")
 MAX_BODY_BYTES = 128 * 1024
 MAX_GROUPS = 100
 MAX_SOURCES_PER_GROUP = 100
-DOWNLOAD_NUMBER_FIELDS = {
-    "min_width": (int, 0, 100000),
-    "min_height": (int, 0, 100000),
-    "min_size_kb": (int, 0, 1048576),
-    "max_size_mb": (float, 0, 10240),
-    "max_pixels": (int, 0, 1000000000),
-    "phash_distance": (int, 0, 64),
-    "dhash_distance": (int, 0, 64),
-    "history_limit": (int, 0, 1000000),
-}
 
 
 def parse_channel_form(form):
@@ -85,7 +75,8 @@ def parse_channel_form(form):
                     )
                 enabled_sources[source_key] = index + 1
         download = {}
-        for key, (converter, minimum, maximum) in DOWNLOAD_NUMBER_FIELDS.items():
+        # L-10：范围表与 common.load_config 的启动校验共用同一份定义
+        for key, (converter, minimum, maximum) in DOWNLOAD_FIELD_RANGES.items():
             raw_value = form.get(f"rule_{key}_{index}", [""])[0].strip()
             if not raw_value:
                 continue
@@ -2220,33 +2211,8 @@ class AdminServer:
 
 
     def _action(self, action, label=""):
-        allowed = {
-            "test_notify",
-            "daily_report",
-            "resolve_channels",
-            "retry_errors",
-            "run_maintenance",
-
-
-
-            "rebuild_orphan_index",
-            "generate_thumbs",
-            "repair_thumbs",
-            "apply_tag_rules",
-            "run_cleanup",
-            "rebuild_dhash",
-            "scan_similar",
-            "ai_classify",
-            "rebuild_embeddings",
-            "reset_ai_classify",
-            "ai_classify_stop",
-            "ai_validation_evaluate",
-            "ai_validation_generate",
-            "ai_validation_reset",
-            "junk_scan",
-            "junk_stop",
-            "junk_complete",
-        }
-        if action not in allowed:
+        # L-05：动作名单收口到 common.ADMIN_ACTIONS，与 main.handle_admin_action 的
+        # 分发分支由护栏测试对齐，新增动作漏改一处会红测试而不是运行期 400。
+        if action not in ADMIN_ACTIONS:
             raise ValueError("不支持的操作。")
         return self._run_async(self.action_callback, action, label)

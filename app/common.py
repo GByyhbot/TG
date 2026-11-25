@@ -142,6 +142,48 @@ def local_stamp(value=None) -> str:
 # ── 管理台会话 Cookie（admin_web 与 webapi 共用的唯一实现）──
 SESSION_COOKIE = "tg_admin_session"
 
+# download 数值字段的唯一范围表（L-10）：管理台表单（admin.parse_channel_form）与
+# 配置加载校验（load_config）各写一份时，改一处就会出现「表单允许、启动拒绝」的配置。
+# 元组含义：(转换类型, 最小值, 最大值)。
+DOWNLOAD_FIELD_RANGES = {
+    "min_width": (int, 0, 100000),
+    "min_height": (int, 0, 100000),
+    "min_size_kb": (int, 0, 1048576),
+    "max_size_mb": (float, 0, 10240),
+    "max_pixels": (int, 0, 1000000000),
+    "phash_distance": (int, 0, 64),
+    "dhash_distance": (int, 0, 64),
+    "history_limit": (int, 0, 1000000),
+}
+
+# 管理台「一动作一后台任务」的唯一动作名单（L-05）：`AdminServer._action` 用它做白名单，
+# main.handle_admin_action 是实际分发处。两处名单由 tests/test_single_source_and_dead_code.py
+# 钉住一致——新增动作只改一处会直接红测试，而不是运行期 400/500。
+ADMIN_ACTIONS = frozenset({
+    "test_notify",
+    "daily_report",
+    "resolve_channels",
+    "retry_errors",
+    "run_maintenance",
+    "rebuild_orphan_index",
+    "generate_thumbs",
+    "repair_thumbs",
+    "apply_tag_rules",
+    "run_cleanup",
+    "rebuild_dhash",
+    "scan_similar",
+    "junk_complete",
+    "junk_scan",
+    "junk_stop",
+    "ai_classify",
+    "ai_classify_stop",
+    "rebuild_embeddings",
+    "reset_ai_classify",
+    "ai_validation_evaluate",
+    "ai_validation_generate",
+    "ai_validation_reset",
+})
+
 
 def admin_session_secret() -> bytes:
     password = os.getenv("TG_ADMIN_PASSWORD", "")
@@ -251,14 +293,7 @@ def load_config() -> dict:
         if not isinstance(channel_download, dict):
             raise RuntimeError(f'channels 第 {index} 项的 download 必须是映射。')
         numeric_rules = {
-            'min_width': (0, 100000),
-            'min_height': (0, 100000),
-            'min_size_kb': (0, 1048576),
-            'max_size_mb': (0, 10240),
-            'max_pixels': (0, 1000000000),
-            'phash_distance': (0, 64),
-            'dhash_distance': (0, 64),
-            'history_limit': (0, 1000000),
+            key: (minimum, maximum) for key, (_type, minimum, maximum) in DOWNLOAD_FIELD_RANGES.items()
         }
         for key, (minimum, maximum) in numeric_rules.items():
             if key not in channel_download:

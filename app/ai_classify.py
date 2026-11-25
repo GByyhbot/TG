@@ -170,32 +170,6 @@ def release_idle_model(idle_seconds=300):
         _CLIP_LOCK.release()
 
 
-def _preprocess_image(path):
-    """打开图片 → draft 低分辨率解码 → 缩放 → 中心裁剪 224，返回 (1,3,224,224) 或 None。"""
-    try:
-        import numpy as np
-        img = Image.open(path)
-        try:
-            img.draft("RGB", (512, 512))  # JPEG/部分格式直接低分辨率解码，避免整张 4K 解码
-        except Exception:
-            pass
-        img = img.convert("RGB")
-        img.thumbnail((384, 384))
-        w, h = img.size
-        s = 224.0 / min(w, h)
-        nw, nh = max(1, round(w * s)), max(1, round(h * s))
-        img = img.resize((nw, nh), Image.LANCZOS)
-        l = (nw - 224) // 2
-        t = (nh - 224) // 2
-        img = img.crop((l, t, l + 224, t + 224))
-        arr = np.asarray(img, dtype=np.float32) / 255.0
-        arr = (arr - np.array([0.48145466, 0.4578275, 0.40821073], dtype=np.float32))
-        arr = arr / np.array([0.26862954, 0.26130258, 0.27577711], dtype=np.float32)
-        return arr.transpose(2, 0, 1)[None]
-    except Exception:
-        return None
-
-
 def _preprocess_crops(path, mode="single"):
     """返回 list[(3,224,224)] 或 None。
 
