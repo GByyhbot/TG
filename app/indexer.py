@@ -2,17 +2,9 @@ import logging
 import os
 from pathlib import Path
 
+from .common import IMAGE_EXTENSIONS
 
 log = logging.getLogger("indexer")
-
-IMAGE_EXTENSIONS = frozenset({
-    ".jpg",
-    ".jpeg",
-    ".png",
-    ".webp",
-    ".gif",
-    ".bmp",
-})
 
 
 class LibraryIndexer:

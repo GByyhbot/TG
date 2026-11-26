@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import logging
 import os
 import re
@@ -88,6 +89,52 @@ def _parse_proxy_parts(url):
         return None
 
 
+_CONFIG_CACHE = {"signature": None, "data": ()}
+_CONFIG_CACHE_LOCK = threading.Lock()
+
+
+def _config_candidates():
+    """配置文件优先级：新布局 `config/config.yaml`（或 TG_CONFIG）在前，旧单文件在后。"""
+    return (config_path(), Path("config.yaml"))
+
+
+def _cached_configs():
+    """按文件签名缓存解析结果（O-03：以前每个请求都要同步读盘解析 YAML 两遍）。
+
+    签名取 (路径, mtime_ns, size)，改完配置下一次请求立刻生效——固定 TTL 会让刚换的
+    代理密钥在一个窗口内不生效，那比多读一次盘更糟。返回的是按优先级排好的 dict 元组，
+    调用方自己挑需要的段，保持与逐个文件尝试相同的语义。
+    """
+    signature = []
+    for candidate in _config_candidates():
+        try:
+            stat = candidate.stat()
+            signature.append((candidate.as_posix(), stat.st_mtime_ns, stat.st_size))
+        except OSError:
+            signature.append((candidate.as_posix(), None, None))
+    key = tuple(signature)
+    with _CONFIG_CACHE_LOCK:
+        if _CONFIG_CACHE["signature"] == key:
+            return _CONFIG_CACHE["data"]
+    try:
+        import yaml
+    except ImportError:
+        return ()
+    parsed = []
+    for candidate in _config_candidates():
+        try:
+            loaded = yaml.safe_load(candidate.read_text(encoding="utf-8-sig")) or {}
+        except Exception:
+            continue
+        if isinstance(loaded, dict):
+            parsed.append(loaded)
+    result = tuple(parsed)
+    with _CONFIG_CACHE_LOCK:
+        _CONFIG_CACHE["signature"] = key
+        _CONFIG_CACHE["data"] = result
+    return result
+
+
 def _socks_proxy():
     """获取出站 SOCKS 代理：环境变量 TG_SOCKS_PROXY 优先，回退容器内 config.yaml 的 proxy 段。
 
@@ -98,60 +145,60 @@ def _socks_proxy():
         parts = _parse_proxy_parts(env)
         if parts:
             return parts
-    try:
-        import yaml
-    except ImportError:
-        return None
-    for path in (config_path(), Path("config.yaml")):
-        candidate = Path(path)
-        if not candidate.exists():
-            continue
-        try:
-            cfg = yaml.safe_load(candidate.read_text(encoding="utf-8-sig")) or {}
-            proxy = cfg.get("proxy") or {}
-            if proxy.get("enabled") and str(proxy.get("type", "")).lower() in ("socks5", "socks5h"):
-                return (
-                    ProxyType.SOCKS5,
-                    proxy["host"],
-                    int(proxy["port"]),
-                    proxy.get("username") or None,
-                    proxy.get("password") or None,
-                )
-        except Exception:
-            continue
+    for cfg in _cached_configs():
+        proxy = cfg.get("proxy") or {}
+        if proxy.get("enabled") and str(proxy.get("type", "")).lower() in ("socks5", "socks5h"):
+            return (
+                ProxyType.SOCKS5,
+                proxy["host"],
+                int(proxy["port"]),
+                proxy.get("username") or None,
+                proxy.get("password") or None,
+            )
     return None
 
 
-import hmac
-
 def _proxy_auth_config():
-    """读取 botproxy 鉴权配置，返回 (auth_enabled, auth_token)。
-    - auth_enabled：config.yaml botproxy.auth_enabled（默认 true，即配置了密钥就鉴权）
-    - auth_token：config.yaml botproxy.auth_token，回退环境变量 TG_BOTPROXY_AUTH
+    """botproxy 鉴权配置，返回 (auth_enabled, auth_token, auth_enabled_declared)。
+
+    - auth_token：config.yaml botproxy.auth_token，回退环境变量 TG_BOTPROXY_AUTH；
+    - 第三个值是 `auth_enabled` 这行**在配置里出现过没有**——O-03 要靠它区分
+      「忘了填密钥」和「就是不设防」，前者必须 fail-closed，后者是运维留的出口。
+    读盘与 `_socks_proxy` 共用 `_cached_configs()`，不再每请求 `yaml.safe_load`。
     """
-    enabled = True
-    token = ""
-    try:
-        import yaml
-        with open(config_path(), encoding="utf-8") as _f:
-            cfg = yaml.safe_load(_f) or {}
-        bp = cfg.get("botproxy", {}) or {}
-        enabled = bool(bp.get("auth_enabled", True))
-        token = bp.get("auth_token") or ""
-    except Exception:
-        pass
+    enabled, token, declared = True, "", False
+    for cfg in _cached_configs():
+        botproxy = cfg.get("botproxy")
+        if isinstance(botproxy, dict):
+            declared = "auth_enabled" in botproxy
+            enabled = bool(botproxy.get("auth_enabled", True))
+            token = str(botproxy.get("auth_token") or "")
+            break
     if not token:
         token = os.getenv("TG_BOTPROXY_AUTH", "")
-    return enabled, token
+    return enabled, token, declared
+
 
 def _check_proxy_auth(request: Request) -> None:
-    """鉴权开关：auth_enabled=false 或无密钥时放行；开启且有密钥时校验请求携带的密钥。"""
-    enabled, token = _proxy_auth_config()
-    if not enabled or not token:
+    """代理鉴权（O-03）：没配密钥不再等于不设防，而是直接不服务。
+
+    旧逻辑 `if not enabled or not token: return` 让「auth_token 忘了填」退化成局域网
+    公用的 Bot API 跳板；现在只有配置里显式写了 `auth_enabled: false` 才允许无鉴权运行。
+    密钥只认 `X-TG-Proxy-Key` 请求头——query 传 key 会进访问日志与浏览器历史。
+    """
+    enabled, token, declared = _proxy_auth_config()
+    if not token:
+        if declared and not enabled:
+            log.warning("botproxy.auth_token 为空且 auth_enabled=false：代理以无鉴权模式运行")
+            return
+        raise HTTPException(
+            status_code=503,
+            detail="未配置代理访问密钥：写入 botproxy.auth_token，"
+                   "或明确设置 botproxy.auth_enabled: false 才允许无鉴权运行",
+        )
+    if not enabled:
         return
     provided = request.headers.get("X-TG-Proxy-Key", "")
-    if not provided:
-        provided = request.query_params.get("proxy_key", "")
     if not provided or not hmac.compare_digest(provided.encode("utf-8", "replace"), token.encode("utf-8")):
         raise HTTPException(status_code=401, detail="未授权：缺少正确的代理访问密钥")
 

@@ -124,6 +124,10 @@ class _StubServer:
     password = "stub-password"
     csrf_token = "token"
 
+    def session_csrf(self, _credential):
+        return self.csrf_token
+
+
     def _auth_blocked(self, address):
         return False
 

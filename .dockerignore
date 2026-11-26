@@ -1,16 +1,40 @@
+# 凭据与运行数据：构建上下文只用来装代码，这些东西一旦离开工作目录就可能进镜像层或
+# 被 daemon 侧日志/缓存留住。两份清单（.gitignore / .dockerignore）的凭据段必须一致，
+# 由 tests/test_build_context_ignore.py 钉住。
 .env
+.env.*
 .env.admin
 .env.deploy
 config.yaml
-.git
-.gitignore
+config/
+.botproxy_auth_token.txt
+tgbot-token.txt
+data/
+clip_model/
+
+# 缓存与本地工具工作区
 __pycache__/
 *.py[cod]
+.pytest_cache/
 *.log
-data/
-tests/
-clip_model/
-docs/
-PROJECT_ANALYSIS.md
-.audit_client.py
+.venv/
+venv/
+.idea/
+.vscode/
+.sync_temp_dir/
 .workbuddy/
+.zcode/
+.zwork/
+.audit_client.py
+tools/_*.py
+PROJECT_ANALYSIS.md
+
+# 仓库自身与不参与构建的目录
+.git
+.gitignore
+.dockerignore
+tests/
+docs/
+
+# vendor/ 故意不排除：Dockerfile 要 `COPY vendor/gpu/*.deb`，整目录排除会让 GPU 驱动层
+# 在构建时报 no files matched pattern（deb 本身不入库，见 .gitignore 的 vendor/）。

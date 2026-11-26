@@ -67,7 +67,7 @@ def _public_api_key() -> str:
         return ''
 
 DEFAULT_PROXY_PORT = 8090
-IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp")
+# 图库扩展名白名单见 app/common.py 的 IMAGE_EXTENSIONS（M-28 单一口径）。
 # 图库目录（与采集器使用同一个 library）
 LIBRARY_DIR = Path(os.getenv("TG_LIBRARY_DIR", os.path.join(
     os.getenv("TG_DATA_DIR", "/data"),
@@ -76,7 +76,7 @@ LIBRARY_DIR = Path(os.getenv("TG_LIBRARY_DIR", os.path.join(
 
 # 缩略图目录（与原图相对路径一致，文件名追加 .webp）
 # M-26：唯一口径在 common，批量预热/清理/懒生成三方指向同一目录
-from .common import THUMBS_DIR, config_path  # noqa: E402
+from .common import THUMBS_DIR, config_path, is_image_name  # noqa: E402
 # 会话存储目录
 SESSIONS_DIR = Path(os.getenv("TG_DATA_DIR", "/data")) / "sessions"
 # TG API 凭据
@@ -262,7 +262,7 @@ def _image_files(directory: Path) -> list[str]:
         files = sorted(
             f for f in os.listdir(directory)
             if os.path.isfile(os.path.join(directory, f))
-            and f.lower().endswith(IMAGE_EXTENSIONS)
+            and is_image_name(f)
         )
     except OSError:
         files = []
@@ -1448,12 +1448,30 @@ async def tg_session_info():
 from .gallery_html import GALLERY_HTML
 from .login_html import LOGIN_HTML
 from .index_html import INDEX_HTML
+def _library_static_files():
+    """`/images` 的静态服务：非白名单扩展名一律 404（M-28）。
+
+    图库目录是 NAS 共享盘，任何人都可能往里落一个 `.html`；默认 StaticFiles 会按扩展名
+    推断 Content-Type 原样吐出去，图库域名就变成同源 XSS 面。404 而不是 200+文本，是
+    为了让这种文件对外完全不存在的形态出现。
+    """
+    from fastapi import HTTPException
+    from fastapi.staticfiles import StaticFiles
+
+    class LibraryStaticFiles(StaticFiles):
+        async def get_response(self, path, scope):
+            if not is_image_name(path):
+                raise HTTPException(status_code=404)
+            return await super().get_response(path, scope)
+
+    return LibraryStaticFiles(directory=str(LIBRARY_DIR), check_dir=False)
+
+
 if LIBRARY_DIR.is_dir():
     try:
-        from fastapi.staticfiles import StaticFiles
         web_app.mount(
             "/images",
-            StaticFiles(directory=str(LIBRARY_DIR), check_dir=False),
+            _library_static_files(),
             name="images",
         )
     except Exception:

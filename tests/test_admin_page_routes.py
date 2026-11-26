@@ -31,6 +31,10 @@ class _StubServer:
     username = 'admin'
     password = 'stub-password'
     csrf_token = 'stub-csrf-token'
+
+    def session_csrf(self, _credential):
+        return self.csrf_token
+
     data_dir = None  # setUp 注入
 
     def __init__(self, data_dir, db):

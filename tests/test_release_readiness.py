@@ -66,7 +66,17 @@ IMAGE_IMPORTS = {
 
 
 class TestSuiteDependencyTests(unittest.TestCase):
+    def mounted_root_modules(self):
+        """release.sh 明确挂进 /app 的仓库根 .py 是自家模块，不是第三方包。
+
+        写死名单会在「挂载被删掉」时仍然放行，所以直接从脚本里读挂载式。
+        """
+        script = _text(os.path.join(ROOT, "release.sh"))
+        return {match.group(1).rsplit(".", 1)[0]
+                for match in re.finditer(r'-v "\$STAGE/([\w.]+\.py):/app/\1:ro"', script)}
+
     def test_tests_import_only_image_dependencies(self):
+        local = {"app", "tests"} | self.mounted_root_modules()
         offenders = {}
         for name in sorted(os.listdir(TESTS_DIR)):
             if not name.endswith(".py"):
@@ -74,7 +84,7 @@ class TestSuiteDependencyTests(unittest.TestCase):
             with open(os.path.join(TESTS_DIR, name), encoding="utf-8") as fh:
                 roots = import_roots(fh.read())
             bad = [r for r in roots if r not in sys.stdlib_module_names
-                   and r not in IMAGE_IMPORTS and r not in ("app", "tests")]
+                   and r not in IMAGE_IMPORTS and r not in local]
             if bad:
                 offenders[name] = sorted(bad)
         self.assertEqual({}, offenders,
@@ -84,6 +94,9 @@ class TestSuiteDependencyTests(unittest.TestCase):
         # 反证：扫描器真的能认出 httpx，否则上面的等式可能是空跑
         self.assertIn("httpx", import_roots("import httpx\nfrom httpx import AsyncClient\n"))
         self.assertIn("orjson", import_roots("def f():\n    import orjson\n"))
+        # 反证：本地模块名单来自 release.sh 的挂载，不是随手写死的字符串
+        self.assertIn("release", self.mounted_root_modules())
+        self.assertNotIn("tools", self.mounted_root_modules())
 
 
 def gzip_wiring(source):

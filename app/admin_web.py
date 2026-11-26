@@ -218,14 +218,27 @@ def build_admin_router(server):
     def _login_response_with_error(message: str) -> HTMLResponse:
         return _secured(HTMLResponse(content=_login_page(message), status_code=200))
 
-    def _check_csrf(form: dict) -> None:
+    def _csrf(request: Request) -> str:
+        """当前会话的 CSRF 令牌（M-09）：cookie 优先，其次是显式 Basic 头。
+
+        两条路径都是"攻击者跨站发得出、但读不到"的材料，所以令牌既绑定会话又不需要
+        服务端存 session→token 表。没有凭据时返回空串，由 `_check_csrf` fail-closed。
+        """
+        cookie = request.cookies.get(SESSION_COOKIE, "")
+        if cookie and _verify_session_token(server, cookie):
+            return server.session_csrf(cookie)
+        auth = request.headers.get("Authorization", "")
+        return server.session_csrf(auth) if auth else ""
+
+    def _check_csrf(form: dict, request: Request) -> None:
+        expected = _csrf(request)
         token = form.get("csrf", [""])[0]
-        if not hmac.compare_digest(token, server.csrf_token):
+        if not expected or not hmac.compare_digest(token, expected):
             raise ValueError("页面已过期，请刷新后重试。")
 
     def _render_error(request: Request, error_msg: str) -> HTMLResponse:
         html_text = render_page(
-            server.csrf_token,
+            _csrf(request),
             error=error_msg,
             status=server._status(),
             backups=server._backup_names(),
@@ -243,10 +256,10 @@ def build_admin_router(server):
     def _wants_validation_fragment(request: Request) -> bool:
         return request.headers.get("X-TG-Fragment", "") == "ai-validation"
 
-    def _render_validation_fragment(label="", after=0, message="", error="", status_code=200):
+    def _render_validation_fragment(label="", after=0, message="", error="", status_code=200, request=None):
         data = _ai_validation.load(server.data_dir)
         content = render_ai_validation_section(
-            server.csrf_token,
+            _csrf(request) if request is not None else "",
             _ai_validation.summary(data),
             _ai_validation.next_item(data, label, after),
             label,
@@ -436,7 +449,7 @@ def build_admin_router(server):
     async def admin_logout(request: Request):
         try:
             form = await _handle_post(request)
-            _check_csrf(form)
+            _check_csrf(form, request)
         except Exception as error:
             # CSRF 校验失败：拒绝登出（防伪造请求强制登出他人），保留会话
             log.warning("登出请求 CSRF 校验失败")
@@ -475,7 +488,7 @@ def build_admin_router(server):
                 error = query.get("error")[0]
             html_text = render_categories_page(
                 channels,
-                server.csrf_token,
+                _csrf(request),
                 message=message,
                 error=error,
                 status=server._status(),
@@ -493,7 +506,7 @@ def build_admin_router(server):
             return login_resp
         try:
             html_text = render_stats_page(
-                server.csrf_token,
+                _csrf(request),
                 status=server._status(),
             )
             return _secured(HTMLResponse(content=html_text))
@@ -511,7 +524,7 @@ def build_admin_router(server):
             cats = db.categories() if db else []
             total = int(sum((c["count"] or 0) for c in cats))
             html_text = render_export_page(
-                server.csrf_token,
+                _csrf(request),
                 cats,
                 total,
             )
@@ -587,7 +600,7 @@ def build_admin_router(server):
         elif query.get("error"):
             error = query.get("error")[0]
         html_text = render_api_page(
-            server.csrf_token,
+            _csrf(request),
             message=message,
             error=error,
         )
@@ -623,7 +636,7 @@ def build_admin_router(server):
             if action in action_msgs:
                 message = action_msgs[action]
             html_text = render_page(
-                server.csrf_token,
+                _csrf(request),
                 message=message,
                 error=error,
                 status=server._status(),
@@ -650,7 +663,7 @@ def build_admin_router(server):
             return login_resp
         try:
             form = await _handle_post(request)
-            _check_csrf(form)
+            _check_csrf(form, request)
             channels = parse_channel_form(form)
             server._save_channels(channels)
             return _secured(RedirectResponse(url="/admin/categories?saved=1", status_code=303))
@@ -670,7 +683,7 @@ def build_admin_router(server):
             return login_resp
         try:
             form = await _handle_post(request)
-            _check_csrf(form)
+            _check_csrf(form, request)
             action = form.get("action", [""])[0]
             # from=aiclassify：操作完成后回到 AI 分类页而不是控制台首页
             base = "/admin/ai-classify" if form.get("from", [""])[0] == "aiclassify" else "/admin"
@@ -689,7 +702,7 @@ def build_admin_router(server):
             return login_resp
         try:
             form = await _handle_post(request)
-            _check_csrf(form)
+            _check_csrf(form, request)
             label = form.get("label", [""])[0]
             if label and server._request_cancel(label):
                 return _secured(RedirectResponse(url="/admin?cancel=1", status_code=303))
@@ -707,7 +720,7 @@ def build_admin_router(server):
             return login_resp
         try:
             form = await _handle_post(request)
-            _check_csrf(form)
+            _check_csrf(form, request)
             backup = form.get("backup", [""])[0]
             server._restore_backup(backup)
             return _secured(RedirectResponse(url="/admin?restored=1", status_code=303))
@@ -724,7 +737,7 @@ def build_admin_router(server):
             return login_resp
         try:
             form = await _handle_post(request)
-            _check_csrf(form)
+            _check_csrf(form, request)
             api_key = form.get("api_key", [""])[0]
             server._save_public_api_key(api_key)
             return _secured(RedirectResponse(url="/admin/api?saved=1", status_code=303))
@@ -753,7 +766,7 @@ def build_admin_router(server):
         elif query.get("error"):
             error = query.get("error")[0]
         html_text = render_tag_rules_page(
-            server.csrf_token,
+            _csrf(request),
             server._load_tag_rules(),
             message=message,
             error=error,
@@ -767,7 +780,7 @@ def build_admin_router(server):
             return login_resp
         try:
             form = await _handle_post(request)
-            _check_csrf(form)
+            _check_csrf(form, request)
             rules = server._load_tag_rules()
             rule = {k: (form.get(k, [""])[0]) for k in ("name", "category", "channel", "min_width", "max_width", "min_height", "max_height", "min_size_mb", "max_size_mb", "date_from", "date_to", "tags")}
             rule["enabled"] = form.get("enabled", ["1"])[0] == "1"
@@ -788,7 +801,7 @@ def build_admin_router(server):
             return login_resp
         try:
             form = await _handle_post(request)
-            _check_csrf(form)
+            _check_csrf(form, request)
             rules = server._load_tag_rules()
             try:
                 idx = int(form.get("index", [""])[0])
@@ -813,7 +826,7 @@ def build_admin_router(server):
             return login_resp
         try:
             form = await _handle_post(request)
-            _check_csrf(form)
+            _check_csrf(form, request)
             rules = server._load_tag_rules()
             try:
                 idx = int(form.get("index", [""])[0])
@@ -862,7 +875,7 @@ def build_admin_router(server):
         validation_data = _ai_validation.load(server.data_dir)
         ai_cfg = server._load_ai_classify()
         html_text = render_ai_classify_page(
-            server.csrf_token,
+            _csrf(request),
             ai_cfg,
             ai_result=(server._status() or {}).get("ai_classify") or {},
             validation=_ai_validation.summary(validation_data, ai_cfg),
@@ -884,7 +897,7 @@ def build_admin_router(server):
             return login_resp
         try:
             form = await _handle_post(request)
-            _check_csrf(form)
+            _check_csrf(form, request)
             image_id = int((form.get("image_id") or ["0"])[0])
             db = server.db_callback()
             row = db.get_image_full(image_id) if db else None
@@ -899,7 +912,7 @@ def build_admin_router(server):
             result["image_id"] = image_id
             data = _ai_validation.load(server.data_dir)
             return _secured(HTMLResponse(content=render_ai_classify_page(
-                server.csrf_token, cfg, ai_result=(server._status() or {}).get("ai_classify") or {},
+                _csrf(request), cfg, ai_result=(server._status() or {}).get("ai_classify") or {},
                 test_result=result, validation=_ai_validation.summary(data),
                 validation_item=_ai_validation.next_item(data), evaluation=dict(_ai_validation.EVAL_STATE),
                 metrics24=_ai_metrics.summary(server.data_dir),
@@ -919,10 +932,10 @@ def build_admin_router(server):
         try:
             label = request.query_params.get("label", "")
             after = int(request.query_params.get("after", "0") or 0)
-            return _render_validation_fragment(label, after)
+            return _render_validation_fragment(label, after, request=request)
         except Exception as error:
             log.exception("刷新 AI 人工验证区失败")
-            return _render_validation_fragment(error=str(error), status_code=400)
+            return _render_validation_fragment(error=str(error), status_code=400, request=request)
 
     @router.post("/admin/ai-classify/validation/generate")
     async def admin_ai_validation_generate(request: Request):
@@ -930,7 +943,7 @@ def build_admin_router(server):
         if login_resp is not None:
             return login_resp
         try:
-            form = await _handle_post(request); _check_csrf(form)
+            form = await _handle_post(request); _check_csrf(form, request)
             label = (form.get("label") or [""])[0]
             current = _ai_validation.summary(_ai_validation.load(server.data_dir))
             if int(current.get("pending") or 0):
@@ -940,12 +953,12 @@ def build_admin_router(server):
                 raise ValueError("分层候选正在生成，请稍候。")
             server._action("ai_validation_generate", label)
             if _wants_validation_fragment(request):
-                return _render_validation_fragment(label, message="已开始在后台生成分层候选。")
+                return _render_validation_fragment(label, message="已开始在后台生成分层候选。", request=request)
             return _secured(RedirectResponse(url="/admin/ai-classify?generating=1#ai-validation", status_code=303))
         except Exception as error:
             log.exception("生成 AI 验证候选失败")
             if _wants_validation_fragment(request):
-                return _render_validation_fragment(error=str(error), status_code=400)
+                return _render_validation_fragment(error=str(error), status_code=400, request=request)
             return _error_redirect("/admin/ai-classify", error, "ai-validation")
 
     @router.post("/admin/ai-classify/review")
@@ -954,20 +967,20 @@ def build_admin_router(server):
         if login_resp is not None:
             return login_resp
         try:
-            form = await _handle_post(request); _check_csrf(form)
+            form = await _handle_post(request); _check_csrf(form, request)
             label = (form.get("label") or [""])[0]
             filter_label = (form.get("filter_label") or [label])[0]
             image_id = int((form.get("image_id") or ["0"])[0])
             expected = (form.get("expected") or ["0"])[0] == "1"
             _ai_validation.review(server.data_dir, label, image_id, expected)
             if _wants_validation_fragment(request):
-                return _render_validation_fragment(filter_label, image_id, message="复核结果已保存。")
+                return _render_validation_fragment(filter_label, image_id, message="复核结果已保存。", request=request)
             from urllib.parse import quote
             return _secured(RedirectResponse(url="/admin/ai-classify?label=" + quote(filter_label) + "#ai-validation", status_code=303))
         except Exception as error:
             log.exception("保存 AI 人工复核失败")
             if _wants_validation_fragment(request):
-                return _render_validation_fragment(error=str(error), status_code=400)
+                return _render_validation_fragment(error=str(error), status_code=400, request=request)
             return _error_redirect("/admin/ai-classify", error, "ai-validation")
 
     @router.post("/admin/ai-classify/validation/reset")
@@ -976,15 +989,15 @@ def build_admin_router(server):
         if login_resp is not None:
             return login_resp
         try:
-            form = await _handle_post(request); _check_csrf(form)
+            form = await _handle_post(request); _check_csrf(form, request)
             server._action("ai_validation_reset")
             if _wants_validation_fragment(request):
-                return _render_validation_fragment(message="验证集已重置，已从第一轮重新生成候选。")
+                return _render_validation_fragment(message="验证集已重置，已从第一轮重新生成候选。", request=request)
             return _secured(RedirectResponse(url="/admin/ai-classify?reset=1#ai-validation", status_code=303))
         except Exception as error:
             log.exception("重置验证集失败")
             if _wants_validation_fragment(request):
-                return _render_validation_fragment(error=str(error), status_code=400)
+                return _render_validation_fragment(error=str(error), status_code=400, request=request)
             return _error_redirect("/admin/ai-classify", error, "ai-validation")
 
     @router.post("/admin/ai-classify/validation/evaluate")
@@ -993,7 +1006,7 @@ def build_admin_router(server):
         if login_resp is not None:
             return login_resp
         try:
-            form = await _handle_post(request); _check_csrf(form)
+            form = await _handle_post(request); _check_csrf(form, request)
             _ai_validation.EVAL_STATE["force_rescore"] = bool((form.get("force") or [""])[0] == "1")
             server._action("ai_validation_evaluate")
             return _secured(RedirectResponse(url="/admin/ai-classify", status_code=303))
@@ -1008,7 +1021,7 @@ def build_admin_router(server):
         if login_resp is not None:
             return login_resp
         try:
-            form = await _handle_post(request); _check_csrf(form)
+            form = await _handle_post(request); _check_csrf(form, request)
             validation = _ai_validation.summary(_ai_validation.load(server.data_dir), server._load_ai_classify())
             thresholds = {
                 str(row.get("label") or ""): float(row.get("suggested_threshold"))
@@ -1029,7 +1042,7 @@ def build_admin_router(server):
             return login_resp
         try:
             form = await _handle_post(request)
-            _check_csrf(form)
+            _check_csrf(form, request)
             warns = []
             server._save_ai_classify(form, warns)
             # L-26：非法阈值以前静默丢弃，页面只显示「已保存」。现在把被忽略的行
@@ -1050,7 +1063,7 @@ def build_admin_router(server):
             return login_resp
         try:
             form = await _handle_post(request)
-            _check_csrf(form)
+            _check_csrf(form, request)
             label = form.get("label", [""])[0]
             server._delete_ai_label(label)
             return _secured(RedirectResponse(url="/admin/ai-classify?deleted=1#labels", status_code=303))
@@ -1066,7 +1079,7 @@ def build_admin_router(server):
             return login_resp
         try:
             form = await _handle_post(request)
-            _check_csrf(form)
+            _check_csrf(form, request)
             server._action("apply_tag_rules")
             return _secured(RedirectResponse(url="/admin/tag-rules?applied=1", status_code=303))
         except Exception as error:
@@ -1081,7 +1094,7 @@ def build_admin_router(server):
             return login_resp
         try:
             form = await _handle_post(request)
-            _check_csrf(form)
+            _check_csrf(form, request)
             server._save_cleanup(form)
             return _secured(RedirectResponse(url="/admin/junk?cleanup_saved=1#disk-cleanup", status_code=303))
         except Exception as error:
@@ -1096,7 +1109,7 @@ def build_admin_router(server):
             return login_resp
         try:
             form = await _handle_post(request)
-            _check_csrf(form)
+            _check_csrf(form, request)
             server._action("run_cleanup")
             return _secured(RedirectResponse(url="/admin/junk?cleanup_started=1#disk-cleanup", status_code=303))
         except Exception as error:
@@ -1186,7 +1199,7 @@ def build_admin_router(server):
                 }
             _sync = await asyncio.to_thread(_collect)
             html_text = render_junk_page(
-                server.csrf_token,
+                _csrf(request),
                 cleanup=_sync["cleanup"],
                 status=_sync["status"],
                 scan_state=_junk.SCAN_STATE,
@@ -1217,7 +1230,7 @@ def build_admin_router(server):
             return auth
         try:
             form = await _handle_post(request)
-            _check_csrf(form)
+            _check_csrf(form, request)
             action = form.get('action', [''])[0]
             if action not in ('scan_similar', 'rebuild_dhash'):
                 raise ValueError('不支持的检测操作')
@@ -1234,7 +1247,7 @@ def build_admin_router(server):
         is_fetch = request.headers.get("x-requested-with") == "fetch"
         try:
             form = await _handle_post(request)
-            _check_csrf(form)
+            _check_csrf(form, request)
             server._action("junk_scan")
             if is_fetch:
                 return _secured(JSONResponse(content={"ok": True}))
@@ -1253,7 +1266,7 @@ def build_admin_router(server):
         is_fetch = request.headers.get("x-requested-with") == "fetch"
         try:
             form = await _handle_post(request)
-            _check_csrf(form)
+            _check_csrf(form, request)
             server._action("junk_stop")
             if is_fetch:
                 return _secured(JSONResponse(content={"ok": True}))
@@ -1272,7 +1285,7 @@ def build_admin_router(server):
         is_fetch = request.headers.get("x-requested-with") == "fetch"
         try:
             form = await _handle_post(request)
-            _check_csrf(form)
+            _check_csrf(form, request)
             raw_ids = form.get("ids", [])
             ids = []
             for v in raw_ids:
@@ -1311,7 +1324,7 @@ def build_admin_router(server):
         is_fetch = request.headers.get("x-requested-with") == "fetch"
         try:
             form = await _handle_post(request)
-            _check_csrf(form)
+            _check_csrf(form, request)
             server._action("junk_complete")
             if is_fetch:
                 return _secured(JSONResponse(content={"ok": True}))
@@ -1389,7 +1402,7 @@ def build_admin_router(server):
             return auth
         try:
             form = await _handle_post(request)
-            _check_csrf(form)
+            _check_csrf(form, request)
             from . import similar_review as review
             action = form.get('action', [''])[0]
             if action == 'purge-all':
@@ -1478,7 +1491,7 @@ def build_admin_router(server):
         login_resp = _auth_or_login(request)
         if login_resp is not None:
             return login_resp
-        return _secured(JSONResponse(content={"csrf": server.csrf_token}))
+        return _secured(JSONResponse(content={"csrf": _csrf(request)}))
 
     @router.get("/admin/junk/list")
     async def admin_junk_list(request: Request):

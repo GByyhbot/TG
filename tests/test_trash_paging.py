@@ -23,6 +23,10 @@ class _Server:
     password = "test-password"
     csrf_token = "valid-token"
 
+    def session_csrf(self, _credential):
+        return self.csrf_token
+
+
     def __init__(self, data_dir, db):
         self.data_dir = Path(data_dir)
         self._db = db

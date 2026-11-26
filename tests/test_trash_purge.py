@@ -20,6 +20,10 @@ class _Server:
     password = "test-password"
     csrf_token = "valid-token"
 
+    def session_csrf(self, _credential):
+        return self.csrf_token
+
+
     def _auth_blocked(self, _address):
         return False
 
@@ -68,7 +72,8 @@ def _request(path, method="GET", body=b""):
             "raw_path": path.encode(),
             "query_string": b"",
             "method": method,
-            "headers": [(b"host", b"test"), (b"content-type", b"application/x-www-form-urlencoded")],
+            # 认证方带凭据（M-09 后 CSRF 令牌由会话凭据派生，无凭据即 fail-closed）
+            "headers": [(b"host", b"test"), (b"authorization", b"Basic ignored"), (b"content-type", b"application/x-www-form-urlencoded")],
             "client": ("127.0.0.1", 1234),
             "server": ("test", 80),
         },

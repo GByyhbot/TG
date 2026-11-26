@@ -33,6 +33,16 @@ DB_PATH = DATA_DIR / "collector.db"
 # 环境变量——一旦 TG_DATA_DIR 改成相对路径或换默认值，批量预热与清理就会指向
 # 不同目录（生成在一处、判断"有没有缩略图"在另一处，表现为永远在重新生成）。
 THUMBS_DIR = DATA_DIR / "thumbs"
+# M-28：这份白名单同时是"能索引/能生成缩略图/能对外提供"的唯一口径。以前 indexer.py、
+# webapi.py、thumbs.py 各写一遍同一组扩展名，扩一个格式就会只改到一处，出现"索引里有、
+# 请求却 404"（或反过来把不该公开的文件端出去）。`.svg` 刻意不在名单内：SVG 能带脚本，
+# 一旦图库目录（NAS 共享盘）落进一个 .svg，静态服务就变成同源 XSS 面。
+IMAGE_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp"})
+
+
+def is_image_name(name) -> bool:
+    """按扩展名判定图库媒体；大小写不敏感，非白名单（含无扩展名）一律不算。"""
+    return Path(str(name)).suffix.lower() in IMAGE_EXTENSIONS
 SESSION_PATH = os.getenv(
     "TG_SESSION",
     str(DATA_DIR / "sessions" / "tgcollector"),

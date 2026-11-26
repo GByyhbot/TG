@@ -162,6 +162,10 @@ class RequireAuthCountingTests(unittest.IsolatedAsyncioTestCase):
         password = "stub-password"
         csrf_token = "token"
 
+        def session_csrf(self, _credential):
+            return self.csrf_token
+
+
         def __init__(self):
             self.recorded = []
 

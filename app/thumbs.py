@@ -16,6 +16,8 @@ import weakref
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from .common import is_image_name  # M-28：可索引/可缩略/可对外提供共用同一份扩展名口径
+
 log = logging.getLogger("thumbs")
 
 # 缩略图长边像素（画廊卡片约 250px 显示，2x 屏取 480 更清晰）
@@ -233,7 +235,7 @@ def scan_for_thumbnails(library_root, thumb_root, max_edge=THUMB_MAX_EDGE, progr
     thumbs = Path(thumb_root)
     files = [
         f for f in lib.rglob("*")
-        if f.is_file() and f.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif")
+        if f.is_file() and is_image_name(f)
     ]
     if known is not None:
         files = [f for f in files if f.relative_to(lib).as_posix() in known]

@@ -83,6 +83,11 @@ webapi:
 botproxy:
   enabled: true
   port: 8091
+  # 访问密钥（fail-closed）：auth_token 留空或整段缺失时代理直接回 503，不再"没配就等于不设防"。
+  # 客户端用请求头 X-TG-Proxy-Key 携带密钥；查询串 ?proxy_key= 已弃用（会进访问日志与浏览器历史）。
+  # 确实要在可信网段无鉴权跑，就显式写 auth_enabled: false——缺省是 true。
+  auth_enabled: true
+  auth_token: ""
 
 # 登录代理兜底：优先用上面的 proxy 段；只有 config.yaml 没配 proxy 时这一项才生效，两处都不配则直连 Telegram
 # TG_LOGIN_PROXY: socks5://127.0.0.1:7890

@@ -49,8 +49,9 @@ validate_phase() {
   OLD_IMAGE=$(docker inspect -f '{{.Image}}' tgcollector)
   MEMORY=$(compose config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["tgcollector"].get("mem_limit") or 536870912)')
   # 验证容器内存放宽到 768m：隔离测试与 model_check 的 Python 进程 RSS ~500-520MB，
-  # 贴着 512M 限额会被 cgroup OOM 杀掉（docker run 退出 137，曾连续三次让发布中断）。
-  # 运行时的 512M 约束仍由 Compose 强制，此处放宽只影响验证环境。
+  # 贴着限额会被 cgroup OOM 杀掉（docker run 退出 137，曾连续三次让发布中断）。
+  # 这里的 768m 与不给 swap 只影响验证环境；运行时是 mem_limit 1g + memswap_limit 2g，
+  # 两个数字的实测依据见 docs/OPERATIONS.md「资源限制与模型」，不要在这儿跟着改。
   VALIDATE_MEM=805306368
   # H-04 之后配置随目录挂载走 $PROJECT_DIR/config/config.yaml；旧单文件布局仍兼容。
   # 必须先确认文件真实存在：Docker 会把缺失的挂载源建成空目录，校验只会留下
@@ -77,6 +78,12 @@ validate_phase() {
       requirements.txt|release.sh|release.py) continue ;;
     esac
     ROOT_MOUNTS+=(-v "$artifact:/app/$(basename "$artifact"):ro")
+  done
+  # `"$STAGE"/*` 不匹配点文件：两份 ignore 清单要单独挂（tests/test_build_context_ignore.py 读它们）。
+  # 上传的 .dockerignore 同时会成为构建上下文的一部分，排除表只涉及凭据/数据/缓存，
+  # app、requirements.txt、vendor/ 都不在其中——Dockerfile 的 COPY 源由那条护栏钉住。
+  for artifact in "$STAGE"/.gitignore "$STAGE"/.dockerignore; do
+    [ -f "$artifact" ] && ROOT_MOUNTS+=(-v "$artifact:/app/$(basename "$artifact"):ro")
   done
   for artifact in "$STAGE"/docs/*.md; do
     [ -f "$artifact" ] && ROOT_MOUNTS+=(-v "$artifact:/app/docs/$(basename "$artifact"):ro")

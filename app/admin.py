@@ -1745,13 +1745,26 @@ class AdminServer:
         self.client_callback = client_callback
         self.username = os.getenv("TG_ADMIN_USER", "admin")
         self.password = os.getenv("TG_ADMIN_PASSWORD", "")
-        self.csrf_token = secrets.token_urlsafe(32)
+        self.csrf_seed = secrets.token_urlsafe(32)
         self.save_lock = threading.Lock()
         self.auth_lock = threading.Lock()
         # L-04：快照缓存穿透锁——H-07 之后页面处理器在线程池并发执行，
         # 缓存过期瞬间多个线程同时穿透会把主循环打出一串全图库扫描
         self.status_lock = threading.Lock()
         self.auth_failures = {}
+    def session_csrf(self, credential):
+        """CSRF 令牌由会话凭据派生（M-09），不再是进程里唯一的静态字符串。
+
+        改前 `self.csrf_token` 全进程一份、所有会话同值、重新登录不轮换：一旦从日志、
+        缓存页或任意页签泄露出去，在整个进程生命周期内都能用来发写请求。派生之后
+        令牌随会话变化（cookie 里带过期时间戳，登录一次换一个），并且只在持有该凭据的
+        浏览器里可用——跨站请求既读不到凭据也算不出令牌。服务端仍然无状态。
+        """
+        text = str(credential or "")
+        if not text:
+            return ""
+        return hmac.new(self.csrf_seed.encode("utf-8"),
+                        b"csrf|" + text.encode("utf-8", "replace"), "sha256").hexdigest()
     def _authorized(self, header):
         if not header or not header.startswith("Basic "):
             return False
