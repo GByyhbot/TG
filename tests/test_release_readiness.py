@@ -352,13 +352,14 @@ class RequirementPinTests(unittest.TestCase):
 
 
 class ReleaseShellHygieneTests(unittest.TestCase):
-    """release.sh 的口径：变量得真被用到，模型门禁得摸到核显。
+    """release.sh 的口径：变量得真被用到，GPU 信号要来自探针而不是模型门禁。
 
     本地全量测不出这类问题——`tests/test_release_flow.py` 只在 posix 跑（镜像里才真跑脚本），
     Windows 上永远跳过（§20 那次发布中断就是这么漏的），所以判定放成纯文本扫描。
     - `MEMORY` 从写进脚本那天起没被引用过，真正生效的是 `VALIDATE_MEM`。
-    - `model_check` 以前不带 `--device /dev/dri`，验证容器里永远只能以 CPU 通过，
-      「模型门禁绿」被当成「核显可用」。
+    - `model_check` **刻意不带** `/dev/dri`：2026-11-26 实测 GPU 无缓存 JIT 编译峰值 1953 MiB，
+      门禁容器只有 768 MiB，直通设备让两次发布都在同一步 exit 137。「模型门禁绿」不等于
+      「核显可用」，这条改由紧跟其后的设备探针留痕。
     """
 
     SCRIPT = None
@@ -372,6 +373,18 @@ class ReleaseShellHygieneTests(unittest.TestCase):
         end = self.SCRIPT.index('  # Online backups are durable')
         return self.SCRIPT[start:end]
 
+    def command_lines(self, marker, block=None):
+        """取包含 marker 的那条反斜杠续行命令的全部行（注释与相邻命令不算进来）。"""
+        lines = (self.model_check_block() if block is None else block).splitlines()
+        hit = next(i for i, line in enumerate(lines) if marker in line)
+        start = hit
+        while start > 0 and lines[start - 1].rstrip().endswith('\\'):
+            start -= 1
+        end = hit
+        while lines[end].rstrip().endswith('\\'):
+            end += 1
+        return '\n'.join(lines[start:end + 1])
+
     def dead_assignments(self, script):
         """大写下划线赋值里，之后从未被 `$X`/`${X}` 引用的那些（注释提一句不算引用）。"""
         body = '\n'.join(line.split('#', 1)[0] for line in script.splitlines())
@@ -384,19 +397,30 @@ class ReleaseShellHygieneTests(unittest.TestCase):
         self.assertIn('VALIDATE_MEM', self.SCRIPT,
                       '删死变量时别把真正生效的校验限额一起删了')
 
-    def test_model_check_reaches_the_gpu_and_leaves_a_trace(self):
-        block = self.model_check_block()
-        self.assertIn('if [ -e /dev/dri/renderD128 ]; then', block,
+    def test_model_gate_stays_cpu_and_the_probe_carries_the_gpu(self):
+        gate = self.command_lines('python -m app.model_check')
+        self.assertNotIn('--device', gate,
+                         'model_check 直通 /dev/dri = 门禁容器 768 MiB 撞上 1953 MiB 的 GPU 无缓存'
+                         '编译峰值，实测两次 exit 137；GPU 信号归下面的探针')
+        self.assertNotIn('GPU_FLAGS', gate, '同上：flags 只能给探针用')
+        self.assertIn('--memory "$VALIDATE_MEM"', gate,
+                      '数值验证要受门禁限额约束，放开限额等于把「装不下」这个问题一起藏掉')
+        self.assertIn('exit 137', self.model_check_block(),
+                      '这条注释是「为什么不在门禁里跑 GPU」的唯一现场依据，别删')
+
+        self.assertIn('if [ -e /dev/dri/renderD128 ]; then', self.SCRIPT,
                       '直通设备必须先探宿主有没有 /dev/dri，否则 docker run 直接报错中断发布')
-        self.assertIn('--device /dev/dri/renderD128 --device /dev/dri/card0', block)
-        self.assertIn('--group-add 44 --group-add 105', block,
+        self.assertIn('--device /dev/dri/renderD128 --device /dev/dri/card0', self.SCRIPT)
+        self.assertIn('--group-add 44 --group-add 105', self.SCRIPT,
                       '镜像已是非 root（O-01），少了 video/render 组就摸不到核显')
-        self.assertIn('-e HOME=/tmp', block, 'OpenVINO 要写 $HOME/intel telemetry，只读根下必须指到 tmpfs')
-        self.assertIn('${GPU_FLAGS[@]+"${GPU_FLAGS[@]}"}', block,
+        self.assertIn('-e HOME=/tmp', self.SCRIPT,
+                      'OpenVINO 要写 $HOME/intel telemetry，只读根下必须指到 tmpfs')
+        probe = self.command_lines('available_devices')
+        self.assertIn('${GPU_FLAGS[@]+"${GPU_FLAGS[@]}"}', probe,
                       'set -u 下空数组直接展开会炸，必须用 ${A[@]+"${A[@]}"} 写法')
-        self.assertIn('echo "model_check devices:', block,
+        self.assertIn('echo "model_check devices:', self.SCRIPT,
                       '设备清单要进发布日志，否则又回到「CPU 通过 = 一切正常」')
-        self.assertIn('|| GPU_PROBE=', block,
+        self.assertIn('|| GPU_PROBE=', self.SCRIPT,
                       '探针故障不该卡住一次代码发布，但要留下原因')
 
     def test_scanner_is_not_vacuous(self):
@@ -405,6 +429,21 @@ class ReleaseShellHygieneTests(unittest.TestCase):
         self.assertEqual(['GONE', 'MEMORY'], self.dead_assignments(sample))
         self.assertIn('model_check', self.model_check_block(),
                       '取块逻辑失效的话上面几条断言全是空转')
+        # 命令切片要真的只框住一条命令：门禁里不含探针的行，探针里不含门禁的行。
+        self.assertNotIn('available_devices', self.command_lines('python -m app.model_check'))
+        self.assertNotIn('app.model_check', self.command_lines('available_devices'))
+        # 命令切片必须真能框住续行命令本体：否则 `assertNotIn('--device', gate)` 会因为
+        # 切片为空而恒真，整条判定退化成空转。
+        fake = ('  # Real models, read-only\n'
+                '  GPU_FLAGS=(--device /dev/dri/renderD128)\n'
+                '  docker run --rm \\\n'
+                '    ${GPU_FLAGS[@]+"${GPU_FLAGS[@]}"} "$CANDIDATE" python -m app.model_check\n'
+                '  # Online backups are durable\n')
+        with_fake = self.command_lines('python -m app.model_check', fake)
+        self.assertIn('${GPU_FLAGS[@]', with_fake,
+                      '切片没框住续行 = 上面那条 assertNotIn("GPU_FLAGS") 是空转（这才是真正的判点：'
+                      '命令里写的是数组展开，字面 `--device` 只出现在定义行）')
+        self.assertNotIn('GPU_FLAGS=(--device', with_fake, '数组定义行不属于命令本体')
 
 
 if __name__ == "__main__":

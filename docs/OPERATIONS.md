@@ -101,7 +101,7 @@ docker compose config -q && docker compose up -d --force-recreate tgcollector
 
 代码注释里的容器内存额度以本节为准（L-13）：写当前值就跟着 `mem_limit` 改，写历史实测必须标成历史，否则容量评估（例如 M-18 的 OOM 推算）会按早已作废的 512/640 MiB 计算。常驻模型的实测峰值：视觉会话约 345 MiB、文本编码器约 408 MiB（两者同时常驻有 OOM 风险，分类空闲 300 秒后整体卸载），OCR 子进程用 onnxruntime 时峰值约 362 MiB；这些数字来自特定测试条件，改额度时按上面的口径重新实测，不要直接抄用。`PRAGMA mmap_size` 保持默认关闭——库文件在 SMB 挂载上，mmap 遇网络中断以 SIGBUS 直接打死进程。
 
-发布校验容器的内存（`release.sh` 的 `VALIDATE_MEM`）是独立参数，与线上 `mem_limit` 不同口径：门禁测试与 `model_check` 的 Python 进程 RSS 实测约 500–520 MiB，贴着限额会被 cgroup OOM 杀掉（表现为退出码 137 中断发布），所以校验侧单独放宽到 768 MiB 且不给 swap；这条只影响验证环境，运行时的 1g + 2g 仍由 Compose 强制。
+发布校验容器的内存（`release.sh` 的 `VALIDATE_MEM`）是独立参数，与线上 `mem_limit` 不同口径：门禁测试与 `model_check` 的 Python 进程 RSS 实测约 500–520 MiB，贴着限额会被 cgroup OOM 杀掉（表现为退出码 137 中断发布），所以校验侧单独放宽到 768 MiB 且不给 swap；这条只影响验证环境，运行时的 1g + 2g 仍由 Compose 强制。同一个 768 MiB 也是 `model_check` 不直通核显的原因（GPU 无缓存 JIT 编译峰值 1,953 MiB，见「发布与回滚」节的 model_check 口径）。
 
 读取密钥的传递方式（L-14）：`X-API-Key` 请求头优先，查询串 `?key=` 只为 `<img src>` 这类带不上请求头的场景与既有外链保留；查询串会进 uvicorn/反向代理访问日志和浏览器历史，新接口不要再把密钥做成 Query 参数（`tests/test_comments_and_api_key.py` 钉住现有清单）。对外分享优先用已实现的短期签名媒体链接（`sig` + `expires`，15 分钟内有效），而不是公开 `api_key` 本身。写操作只认管理会话 Cookie，并额外要求同源与 `X-Requested-With`。
 
@@ -178,7 +178,7 @@ python release.py --rollback tg-tgcollector:prev-实际时间戳
 
 镜像门禁与本地不一致时按两类排查：一是「仓库根工件没挂进镜像」（见上节），二是**本地被条件跳过的模块**——`tests/test_release_flow.py` 整类要求 `os.name == 'posix'`，Windows 上永远是跳过，改了 `release.sh` 只有镜像会真跑它（`release-20261126T020934` 就是因此红过一次）。单独核对那几行 shell 时可以直接跑片段，别指望本地全量。
 
-`model_check` 步骤自 2026-11-26 起直通核显（T-04 附带修掉 §20 记的 GPU 盲区）：宿主存在 `/dev/dri/renderD128` 时带上 `--device /dev/dri/renderD128 --device /dev/dri/card0 --group-add 44 --group-add 105 -e HOME=/tmp`，紧跟着再用同一组 flags 跑一次 `openvino.Core().available_devices` 并把结果打进日志（`model_check devices: CPU,GPU`）。**这行日志是判断「这次验收到底摸到 GPU 没有」的唯一依据**——宿主没有 `/dev/dri` 时 flags 是空数组，步骤照旧以 CPU 通过，静默回到旧行为。它仍然不等于生产 GPU 门禁：验证容器 `--read-only`、没挂 `/data/ov_cache`，OpenVINO 拿不到可写缓存目录会降级成无缓存 JIT 编译（`model_runtime._ov_cache_props` 的既定行为），且整步受 `--memory 768m --cpus 2` 约束，与线上进程的资源形状不同。运行中容器的核对口径不变：`docker exec tgcollector python -c "from openvino import Core; print(Core().available_devices)"`。单独修改文档不需要重建生产镜像。
+`model_check` 步骤**刻意只跑 CPU 口径**（2026-11-26 实测后定的边界，别再往这条命令上加 `--device`）：给门禁容器直通 `/dev/dri` 会让发布必挂——OpenVINO 拿不到可写缓存目录时走无缓存 JIT 编译，GPU 峰值 RSS 实测 1,953 MiB（即使挂上热缓存卷仍需 ≥1536 MiB，并往缓存卷新写约 200 MiB），而 `VALIDATE_MEM` 只有 768 MiB 且不给 swap，容器直接 exit 137。宿主总共 7.5 GiB、发布时可用约 3.6 GiB，不值得为一次数值验证给推理进程让位。CPU 口径自己是自适应的：同一模型集在 `--memory 1536m` 下峰值仅 643 MiB，768 MiB 也能过。GPU 的信号改由紧跟其后的**设备探针**给出：宿主存在 `/dev/dri/renderD128` 时带 `--device /dev/dri/renderD128 --device /dev/dri/card0 --group-add 44 --group-add 105 -e HOME=/tmp` 跑一次 `openvino.Core().available_devices`，结果打进日志（`model_check devices: CPU,GPU`）。探针不吃内存限额、失败也不中断发布（驱动故障应单独排障，而不是卡死一次代码发布），但**必须留痕**——没有这行日志就退回「CPU 通过 = 一切正常」的误读；宿主没有 `/dev/dri` 时 flags 是空数组，探针照常用 CPU 结束（日志写 `model_check devices: CPU`），`probe failed: …` 只在 `docker run` 非零退出时出现。`tests/test_release_readiness.ReleaseShellHygieneTests` 把「model_check 那条命令里不许出现 GPU_FLAGS、探针必须带展开与留痕、探针失败不得阻断」钉成护栏（改坏 shell 会让它红，已做变异核对）。探针不等于生产 GPU 门禁：GPU 数值的权威场所仍是运行中的容器，核对口径不变：`docker exec tgcollector python -c "from openvino import Core; print(Core().available_devices)"`。单独修改文档不需要重建生产镜像。
 
 ## 持续集成
 

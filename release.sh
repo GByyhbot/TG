@@ -96,19 +96,21 @@ validate_phase() {
     -v "$CONFIG_FILE:/tmp/config.yaml:ro" "$CANDIDATE" \
     python -c 'import yaml; c=yaml.safe_load(open("/tmp/config.yaml")); assert isinstance(c,dict) and c'
   # Real models, read-only config/model mounts, no sessions or application database.
-  # T-04 附带修 §20 记的 GPU 盲区：这一步以前不带 /dev/dri，model_check 在验证容器里永远
-  # 只能以 CPU 通过，「模型门禁绿」被当成「核显可用」。宿主有设备就直通（组 44/105 与
-  # compose 一致，HOME 指到可写 tmpfs，否则 OpenVINO 写 telemetry 失败）；没有就退回 CPU，
-  # 但下一行的设备清单会进发布日志，不再出现「过了 = GPU 没问题」的误读。
+  # §20 记的 GPU 盲区由下面的设备探针补，不由这一步补——2026-11-26 实测把结论钉在这儿：
+  # 给 model_check 直通 /dev/dri 会让发布门禁必挂（exit 137）。GPU 无缓存 JIT 编译峰值
+  # 1953 MiB（挂热缓存仍需 >=1536 MiB，并往缓存卷新写约 200 MiB），而门禁容器只有
+  # VALIDATE_MEM=768 MiB；宿主 7.5 GiB、发布时可用约 3.6 GiB，不值得为一次数值验证让位。
+  # CPU 口径自己是自适应的：同一模型集在 1536 MiB 下峰值仅 613 MiB，768 MiB 也能过。
+  # GPU 数值验证的权威场所是运行中的容器（compose 已直通设备并挂 /data/ov_cache）。
   GPU_FLAGS=()
   if [ -e /dev/dri/renderD128 ]; then
     GPU_FLAGS=(--device /dev/dri/renderD128 --device /dev/dri/card0 --group-add 44 --group-add 105 -e HOME=/tmp)
   fi
   docker run --rm --network none --read-only --memory "$VALIDATE_MEM" --memory-swap "$VALIDATE_MEM" --cpus 2 --tmpfs /tmp:size=64m \
     -v "$CONFIG_FILE:/tmp/config.yaml:ro" -v "$PROJECT_DIR/data/model:/data/model:ro" \
-    ${GPU_FLAGS[@]+"${GPU_FLAGS[@]}"} "$CANDIDATE" python -m app.model_check
-  # 探针不当发布阻塞项：核显故障（驱动、冷却）该单独排障，而不是把一次代码发布卡死；
-  # 但结果必须出现在日志里，否则又回到「CPU 通过 = 一切正常」。
+    "$CANDIDATE" python -m app.model_check
+  # 探针只问「核显在不在」：不吃内存限额，也不当发布阻塞项（驱动故障该单独排障而不是
+  # 卡死一次代码发布）；但结果必须进日志，否则又回到「CPU 通过 = 一切正常」的误读。
   GPU_PROBE=$(docker run --rm --network none --read-only --tmpfs /tmp:size=64m \
     ${GPU_FLAGS[@]+"${GPU_FLAGS[@]}"} --entrypoint python "$CANDIDATE" \
     -c 'from openvino import Core; print(",".join(Core().available_devices))' 2>&1) \

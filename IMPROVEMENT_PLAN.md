@@ -1004,9 +1004,9 @@ main.py **3,828 → 3,740 行**（−88），函数定义 99 个。协作者一�
 - `MainExecRatchetTests`（`tests/test_single_source_and_dead_code.py`，4 项）：`CEILING = 11` 把 AST+exec 站点数往下钉死（**真实欠债 14 → 11**；扫描排除棘轮模块自身那条反证夹具，否则计数虚高且它自己会先红）。另两条断言被迁对象的 `__module__` 归属，以及「tests/ 里不许再用 exec 抽这四个对象」。
 - `ReleaseShellHygieneTests`（`tests/test_release_readiness.py`，3 项）：见下节 shell 改动；`dead_assignments()` 先剥行内注释再匹配 `[{$]NAME\b`，`test_scanner_is_not_vacuous` 要求样例脚本如实报出 `['GONE','MEMORY']`。
 
-**顺带清掉的两处 `release.sh`**：删掉 `MEMORY=$(compose config --format json)` 这条死赋值（`set -u` 下从未被读，纯噪音）；`model_check` 补上 GPU 直通与留痕——宿主有 `/dev/dri/renderD128` 时带 `--device /dev/dri/renderD128 --device /dev/dri/card0 --group-add 44 --group-add 105 -e HOME=/tmp`（OpenVINO 非 root 需要 video/render 组与可写 `$HOME`），并用同一组 flags 再跑一次 `Core().available_devices` 打进 `model_check devices:` 日志，探针失败只降级留痕（`|| GPU_PROBE="probe failed: ..."`）不中断发布。`set -Eeuo pipefail` 下空数组必须写 `${GPU_FLAGS[@]+"${GPU_FLAGS[@]}"}`——直接展开在 bash 4.4 以下会炸，这条本地实测过（空 → `empty: [|]`，非空 → `filled: [--device|x|--group-add|44|]`，探针失败 → `probe failed`）。`bash -n release.sh` 通过。
+**顺带清掉的两处 `release.sh`**：删掉 `MEMORY=$(compose config --format json)` 这条死赋值（`set -u` 下从未被读，纯噪音）；给核显留痕加了一次设备探针。**这里有一处本轮结论被实测推翻，见 §29**：这一轮我最初把 GPU 直通加进了 `model_check` 本身，实测证明那条命令在门禁容器的 768 MiB 里跑不完，最终形态是「`model_check` 只跑 CPU + 一个不吃内存的设备探针」。`set -Eeuo pipefail` 下空数组必须写 `${GPU_FLAGS[@]+"${GPU_FLAGS[@]}"}`——直接展开在 bash 4.4 以下会炸，这条本地实测过（空 → `empty: [|]`，非空 → `filled: [--device|x|--group-add|44|]`，探针失败 → `probe failed`）。`bash -n release.sh` 通过。
 
-**变异核对 16/17 CAUGHT**（`.zwork/mutate_t04.py`：逐条施加 → 只跑相关测试类 → 按原始字节还原并比对，收尾 `restore: ALL BYTE-IDENTICAL`）：M1-M3 闸与副本、M4-M7 下载语义、M8-M9 闸门顺序与落账、M10-M12 main 接线、M13 exec 复活、M14-M17 shell。唯一 MISSED 是 **M5（删掉 `except asyncio.CancelledError: raise`），属同义反复变异**：Python 3.8+ 起该异常继承 `BaseException`，下面的 `except Exception` 本来就接不住它，所以删与不删行为一致——施加 M5 后那 18 项照旧 `OK` 正是这一点的实证。这一行按「写明意图」保留，不当成护栏失效，也不为它编一条假断言。
+**变异核对：首轮 16/17 CAUGHT，shell 那几条按 §29 的最终形态重瞄并补 M18-M20 后复跑为 19/20 CAUGHT**（`.zwork/mutate_t04.py`：逐条施加 → 只跑相关测试类 → 按原始字节还原并比对，收尾 `restore: ALL BYTE-IDENTICAL`）：M1-M3 闸与副本、M4-M7 下载语义、M8-M9 闸门顺序与落账、M10-M12 main 接线、M13 exec 复活、M14-M20 shell（M15 又吃 GPU / M16 探针不留痕 / M17 探针失败阻断发布 / M18 门禁内存被放开 / M19 注释丢掉 exit 137 依据 / M20 空数组裸展开，另加 M14 死变量回归）。唯一 MISSED 是 **M5（删掉 `except asyncio.CancelledError: raise`），属同义反复变异**：Python 3.8+ 起该异常继承 `BaseException`，下面的 `except Exception` 本来就接不住它，所以删与不删行为一致——施加 M5 后那 18 项照旧 `OK` 正是这一点的实证。这一行按「写明意图」保留，不当成护栏失效，也不为它编一条假断言。
 
 harness 本身被这轮改坏两次、都已修：一是 M9 的原始变异让 `test_ingestion_blocks_and_records_the_reason` 死循环，我把整轮门禁拖到只能杀子进程，而**被杀不算「抓住」**（首轮那个 CAUGHT 是假阳性）——改成用例自带轮数上限（`cancelled()` 第 5 轮返回 True）+ harness `timeout=150` 报 `HUNG`；二是杀掉子进程后 `app/main.py` 残留 M10 的 `inflight=set(),`（第二轮 originals 读的是脏文件），由 `MainWiringTests` 立刻判红暴露出来，恢复后再核对锚点确认无残留。M7 首轮 MISSED 也是真缺口，补了上面那条 `retry_attempts=0` 用例后本轮 CAUGHT。
 
@@ -1015,12 +1015,40 @@ harness 本身被这轮改坏两次、都已修：一是 M9 的原始变异让 `
 **明确未做 / 边界**：
 1. **`app.main` 依旧不可导入**，接线类断言只能是 AST 结构护栏（钉「调用点存在 + 关键字参数正确」，不钉运行时真发生）；真实行为由被迁模块自己的用例覆盖。彻底解开要等批次 9 把 import 期副作用挪进显式 `main()`。
 2. **剩余 11 处 exec 站点未清**，明细：`test_logic_audit.py` 2、`test_maintenance_schedule.py` 2、`test_admin_cookie_flags.py`、`test_background_control.py`、`test_concurrency_and_sql.py`、`test_silent_failures.py`、`test_similar_review.py`、`test_similar_scan_scope.py`、`test_tag_rule_apply.py` 各 1。棘轮只保证不再增长，削减要和批次 9 的拆分一起走。
-3. **NAS 上 `model_check` 的 GPU 首跑没有证据**：本机无 `docker`，上面只有 shell 层实测与 `bash -n`。真结果要看下一次发布的 `model_check devices:` 那行——包括「768 MiB 上限内、无 `/data/ov_cache` 挂载的 GPU 无缓存 JIT 编译到底吃多少内存」这个只有实测才知道的问题。发布需单独授权。
+3. **NAS 上 `model_check` 的 GPU 首跑没有证据**（本机无 `docker`，当时只有 shell 层实测与 `bash -n`）——这一条已在 §29 用真实测量收口：结论是**不该在门禁里跑 GPU**，GPU 信号改由设备探针提供。发布需单独授权。
 4. `release.sh` 那 5 行 shell 在本机 posix 分支之外没有自动化覆盖（`test_release_flow.py` 要求 `os.name == 'posix'`，Windows 恒跳过），CI 的 Linux runner 才是它第一次真跑的地方。
 
-**批次 7 下一项**：#72 测试质量余项（T-05/T-06/T-07：全局路由表与缓存状态改 patch、29 个钉文本用例标注「结构护栏」属性），以及 M-09 的 CSP 去 `unsafe-inline`。批次 7 还欠的镜像内/线上复验（L14 压缩、SIGTERM 停机、本轮 GPU `model_check` 首跑）都随下一次发布授权一起做。
+**批次 7 下一项**：#72 测试质量余项（T-05/T-06/T-07：全局路由表与缓存状态改 patch、29 个钉文本用例标注「结构护栏」属性），以及 M-09 的 CSP 去 `unsafe-inline`。批次 7 还欠的镜像内/线上复验（L14 压缩、SIGTERM 停机）都随下一次发布授权一起做；本轮 GPU `model_check` 的口径问题已在 §29 收口。
 
 
 ---
 
-*证据报告：[backend.md](docs/review/2026-11-24/backend.md) · [frontend.md](docs/review/2026-11-24/frontend.md) · [ops.md](docs/review/2026-11-24/ops.md)（H1 已标注证伪）。本方案自 2026-11-24 起按批次实施，进度见 §11-§28。*
+## 29. 2026-11-26 第十七轮实施记录（发布 exit 137 定位：门禁不该跑 GPU）
+
+**现象**：机主授权「提交发布」后，`python release.py` 的 validate 阶段**连两次**以 exit 137 收在 `docker run … python -m app.model_check` 那一步，switch 从未执行，**线上容器一点没动**（`SWITCHED` 只在 `switch_phase` 置 1，validate 失败时 `recover` 不做任何容器操作）。镜像门禁本身是好的：`Ran 1037 / OK (skipped=1)`。`release.py` 退出码仍是 0——老毛病，判定只看日志正文。
+
+**根因是 §28 我自己加的那步 GPU 直通**，不是代码回归。四组真实测量（`.zwork/probe_*.py`，全部在 NAS 上对候选镜像跑）：
+
+| 探针 | 命令形状 | 结果 |
+| --- | --- | --- |
+| D | `--memory 768m` + 两块设备跑 `model_check` | **rc=137**（cgroup OOM） |
+| E | 同一条命令去掉设备 | rc=0 |
+| F | 只跑 `Core().available_devices`（探针） | rc=0，输出 `CPU,GPU` |
+| 峰值 | GPU 冷缓存 `--memory 2560m` | `memory.peak` = **2,048,192,512 B ≈ 1,953 MiB** |
+| 峰值 | GPU 挂热缓存 `ov_cache` @1536m | 仍顶到 1536 MiB 上限，并往缓存卷新写约 200 MiB |
+| 峰值 | 同模型集 CPU @1536m | `memory.peak` = **643,022,848 B ≈ 613 MiB** |
+
+门禁容器只有 `VALIDATE_MEM=805306368`（768 MiB）且不给 swap，而宿主总共 7,655 MiB、发布时可用约 3,628 MiB、swap 已用 2,309 MiB。也就是说：要让 `model_check` 摸到 GPU，就得把验证容器抬到 ≥2 GiB 并让宿主内存给一次**纯数值验证**让位——而 CPU 口径自己是自适应的（613 MiB），根本不需要这笔开销。
+
+**决策（已落代码）**：`release.sh` 的 `model_check` 回到 CPU 口径、继续受 `VALIDATE_MEM` 约束；GPU 的信号改由紧随其后的**独立设备探针**提供——它 `--entrypoint python`、不挂内存限额、失败只降级成 `probe failed: …` 并照样 `echo "model_check devices: …"` 留痕（驱动故障应单独排障，不该卡死一次代码发布）。`release.sh` 里那段注释把「为什么不在门禁里跑 GPU」的实测数字钉在原地，`docs/OPERATIONS.md` 的 model_check 段落同步改写（上一轮写的「直通核显 + 这行日志是唯一依据」已按新形态更正，并交叉引用 768 MiB 的出处）。
+
+**验证**：`tests/test_release_readiness.ReleaseShellHygieneTests` 改写成新口径并做变异核对——M15 重瞄成「往 `model_check` 那条命令加回 `${GPU_FLAGS[@]+…}`」，新增 M18（放开内存上限）、M19（注释丢掉 exit 137 依据）、M20（空数组裸展开）→ **shell 7/7 CAUGHT、整轮 19/20 CAUGHT**（唯一 MISSED 是 §28 已标注的同义反复变异 M5），`restore: ALL BYTE-IDENTICAL`。`bash -n release.sh` 通过。本机全量 `python -m unittest discover -s tests -q` → `Ran 1037 tests in 66.489s / OK (skipped=5)`，即**共收集 1037 / 通过 1032 / 跳过 5 / 失败 0**；`uvx ruff check .` → `All checks passed!`。
+
+**教训（已回写记忆）**：给发布门禁加负载之前必须先量它的资源形状。这一步我当时只验了「命令能跑通、参数拼得对」，没验「768 MiB 装不装得下 GPU JIT」，代价是两次失败发布 + 一对多余的 `release-*/prev-*` 标签。
+
+**遗留（各需单独授权）**：① NAS 失败暂存目录 `/vol1/1000/TG/releases/20261126T071541969398Z` 与这两次失败留下的 `tg-tgcollector:release-*` / `prev-*` 标签待清理；② CI 首跑的 `pip-audit` 作业红：`aiohttp 3.13.2`（PYSEC-2026-4367…4400，修复版 3.14.4）、`starlette 0.46.2`（PYSEC-2026-161/248/249/1941/1942/2280/2281，修复版 0.47.2 / 0.49.1 / 1.x），需要一轮带镜像内复验的 pin 升级，不能只按本地绿就合。
+
+
+---
+
+*证据报告：[backend.md](docs/review/2026-11-24/backend.md) · [frontend.md](docs/review/2026-11-24/frontend.md) · [ops.md](docs/review/2026-11-24/ops.md)（H1 已标注证伪）。本方案自 2026-11-24 起按批次实施，进度见 §11-§29。*
