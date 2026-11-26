@@ -224,7 +224,7 @@
 | ~~O-01/O-02 的镜像侧前提与线上落地~~ **已实测并完成（2026-11-26，NAS）**：镜像内 `/app/app/*.py` 原本是 `000`（COPY 保留模式位、丢弃 ACL），root 靠 `CAP_DAC_OVERRIDE` 掩盖；补 `chmod a+rX` 后，候选镜像以「uid 1000 + cap_drop ALL + pids 256 + mem 1g/swap 2g + 真实挂载」跑完整权限矩阵：14 个目录创建+fsync+删除、既有文件 `O_RDWR`、5 个根级 JSON tmp+replace 回读一致、`/app/config` 原子替换、`available_devices=['CPU','GPU']`、一次真实 `clip_analyze` → **failures=0**。线上 recreate 后 `health=healthy`、`RestartCount=0`、`OOMKilled=false`、四路 200 | `tests/test_container_hardening.py`（15 项，含 4 组变异核对）+ OPERATIONS「资源限制与模型」 | 零能力与非 root 都不需要 cap_add / 批量 chown |
 | ~~O-02 三个数字~~ **已实测（2026-11-26，NAS cgroup v2 高水位）**：`pids.peak=52`（GPU 推理 + 32 路解码；空闲 20），400 并发 fork 时 256 拦下 164 个（`BlockingIOError`）；推理把 `memory.max` 顶满并溢出 `~398MB` 进 swap，`--memory 1g --memory-swap 1g` 直接 exit 137；`stop_grace_period` 配 30s vs 不配的实测 `docker stop` 30s/10s（同一忽略 SIGTERM 的进程），但真实应用停机只用 **0.643s、退出码 143**（无 SIGTERM 处理器） | 上述实测记录 + `docker inspect` 回读（`capdrop=[ALL] pids=256 mem=1073741824 memswap=2147483648`） | 三项数值进 compose；「优雅停机处理器」已补进批次 7 清单 |
 | 依赖 CVE 状态 | **已联网核对（2026-11-26，CI 首跑的 `pip-audit` 作业红，run 45773995631）**：`aiohttp 3.13.2`（PYSEC-2026-4367…4400，修复版 3.14.4）、`starlette 0.46.2`（PYSEC-2026-161/248/249/1941/1942/2280/2281，修复版 0.47.2 / 0.49.1 / 1.x）；命令即 CI 里那句 `pip-audit -r requirements.txt` | 需要一轮 pin 升级 + 候选镜像内复验（starlette 与 FastAPI 版本耦合，不能只看本地全绿） |
-| **发布门禁内存余量（§29 重发时新量到）** | 一次性容器按 896 / 1024 MiB 各跑一次 `python -m app.model_check`，读 `memory.peak`、`memory_events`，再决定是抬 `VALIDATE_MEM` 还是在 stage 之间释放模型 | `model_check` 在 768 MiB 下 `memory.peak` **正好等于限额**、`memory_events.max=3957`、`oom_kill=0`＝贴顶通过；宿主内存紧张的那次发布，这一步就是下一个 exit 137 的来源。只影响验证环境 |
+| ~~发布门禁内存余量~~ **已实测并结案（2026-11-26，NAS 一次性容器，见 §30）**：anon 高水位 CPU 453–507 MiB、GPU 783 MiB；`memory.peak` 随限额走（768/1024 档顶满并刷 `memory_events.max` 2,000+ 次，1536 档不撞顶），`oom=oom_kill=0`，768/1024/1536 三档复跑全 rc=0 → **`VALIDATE_MEM=768 MiB 不改**，撤 GPU 的理由是 anon 本身就超限额 | `.zwork/probe_gate_mem.py`（限额扫描）+ `.zwork/probe_gate_mem_anon.py`（进程存活期内每秒采 anon/current/peak）；基线 `/bin/true` 证明 `memory.events` 是容器级、不继承宿主 | 判 OOM 风险看 anon 与 `oom_kill`，不看 `memory.peak`；`app/model_check` 自报的 `peak_bytes` 是含缓存口径 |
 | ~~release.sh 真实 Docker 行为~~ **已实测（2026-11-26）**：一次真实发布走完（`release-20261126T012459`，门禁 `Ran 830 tests / OK (skipped=1)`，切换后 `health=healthy`），并因此暴露+修掉了「仓库根工件没挂进镜像」的缺陷（见 §18） | NAS 上按 OPERATIONS 流程做一次发布演练 | 发布链路最终验证已通过 |
 
 ## 6. 需机主拍板的 6 个决策（决策 1-4 已定，2026-11-26）
@@ -1047,11 +1047,39 @@ harness 本身被这轮改坏两次、都已修：一是 M9 的原始变异让 `
 
 **教训（已回写记忆）**：给发布门禁加负载之前必须先量它的资源形状。这一步我当时只验了「命令能跑通、参数拼得对」，没验「768 MiB 装不装得下 GPU JIT」，代价是两次失败发布 + 一对多余的 `release-*/prev-*` 标签。
 
-**重发结果（同一轮，成功）**：`tg-tgcollector:release-20261126T073922` 过门禁 `Ran 1037 tests in 41.656s / OK (skipped=1)`（共收集 1037、容器内跳过 1、通过 1036），`model_check devices: CPU,GPU`，DB 预检 `restore_drill: passed`（`images=15413`、`processed=25890`），切换后线上容器镜像 ID 与该 tag 一致、`health=healthy`、`user=1000:1000`、`RestartCount=0`、`OOMKilled=false`，容器内 `available_devices=['CPU','GPU']`，四个页面全 200；`release_images.py --apply` 清掉 6 个旧标签。**顺量出一个新问题**：门禁日志里 `model_check` 自报四 stage 全 `ok`、`oom_kill=0`，但 `memory.peak` = 805,306,368 B —— 正好等于 `VALIDATE_MEM`，`memory_events.max` 累计撞顶 3,957 次，最后两个 stage 的 `memory_bytes` 已到 756 MiB（含它自留的 64 MiB reserve）。也就是说 CPU 口径在 768 MiB 里是**贴顶通过**，不是先前写的「RSS 500–520 MiB，所以很宽裕」。已按实测改写 `docs/OPERATIONS.md` 的两处口径（含把「643 MiB」——那是把字节数当 MiB 的错——更正为 613 MiB = 643,022,848 B）；抬 `VALIDATE_MEM` 或在 stage 之间释放模型属于待办，要单独一轮测量再定。
+**重发结果（同一轮，成功）**：`tg-tgcollector:release-20261126T073922` 过门禁 `Ran 1037 tests in 41.656s / OK (skipped=1)`（共收集 1037、容器内跳过 1、通过 1036），`model_check devices: CPU,GPU`，DB 预检 `restore_drill: passed`（`images=15413`、`processed=25890`），切换后线上容器镜像 ID 与该 tag 一致、`health=healthy`、`user=1000:1000`、`RestartCount=0`、`OOMKilled=false`，容器内 `available_devices=['CPU','GPU']`，四个页面全 200；`release_images.py --apply` 清掉 6 个旧标签。**顺量出一个疑点（同轮 §30 已判掉，别照抄本段结论）**：门禁日志里 `model_check` 自报 `memory.peak` = 805,306,368 B —— 正好等于 `VALIDATE_MEM`、`memory_events.max` 数千次，我当时据此写成「贴顶通过、没有余量」。**那是误读**：`memory.peak` 大半是读模型文件产生的可回收页缓存，真实匿名需求要采 `memory.stat` 的 anon。同段还把 643,022,848 B 写成「643 MiB」（真实是 613 MiB）。两处口径都在 §30 用复测更正。
 
-**遗留（各需单独授权）**：① NAS 失败暂存目录 `/vol1/1000/TG/releases/20261126T071541969398Z`（113M；成功那次的 stage 已由 `release.py` 自己清掉）与两次失败留下的多余标签 `release-20261126T071550`、`release-20261126T071707`、`prev-20261126T071707` 待清理——`prev-20261126T073922` 是本次回滚点，要留。② CI 首跑的 `pip-audit` 作业红：`aiohttp 3.13.2`（PYSEC-2026-4367…4400，修复版 3.14.4）、`starlette 0.46.2`（PYSEC-2026-161/248/249/1941/1942/2280/2281，修复版 0.47.2 / 0.49.1 / 1.x），需要一轮带镜像内复验的 pin 升级，不能只按本地绿就合。
+**遗留**：① 失败发布残留**已按授权清理**（见 §30）；② CI 首跑的 `pip-audit` 作业红② CI 首跑的 `pip-audit` 作业红：`aiohttp 3.13.2`（PYSEC-2026-4367…4400，修复版 3.14.4）、`starlette 0.46.2`（PYSEC-2026-161/248/249/1941/1942/2280/2281，修复版 0.47.2 / 0.49.1 / 1.x），需要一轮带镜像内复验的 pin 升级，不能只按本地绿就合。
 
 
 ---
 
-*证据报告：[backend.md](docs/review/2026-11-24/backend.md) · [frontend.md](docs/review/2026-11-24/frontend.md) · [ops.md](docs/review/2026-11-24/ops.md)（H1 已标注证伪）。本方案自 2026-11-24 起按批次实施，进度见 §11-§29。*
+## 30. 2026-11-26 第十八轮实施记录（清残留 + 门禁内存余量复测：anon 才是判据）
+
+**先收尾 §29 的清理授权**。删之前先列现场：`/vol1/1000/TG/releases/20261126T071541969398Z`（113M）里只有标准上传集（`app/`、`tests/`、`docs/`、`Dockerfile`、`release.sh` 等），没有独有证据；`release-20261126T071550`（`7ae80f7632f6`）与 `release-20261126T071707`（`41c17e084002`）不被任何容器引用。**关键一条**：`prev-20261126T071707` 和回滚点 `prev-20261126T073922` 是同一个镜像 ID `608b50765c1f`——所以删它是纯 untag，不动层，回滚能力不受影响（删完 `docker image inspect` 仍解析到同一 ID 才算过）。执行后 `releases/` 空、标签只剩 `latest` / `release-20261126T073922`（= 线上 `79d9a9c29573`）/ `prev-20261126T073922`（回滚点），线上容器 `health=healthy`。
+
+**再判 §29 那个「贴顶」疑点。** 两个一次性探针（命令形状与 `release.sh` 的 model_check 完全一致：`--read-only`、`--tmpfs /tmp:size=64m`、不给 swap、`--cpus 2`、只挂 config 与模型）：
+
+| 档位 | `memory.peak` | `anon` 高水位（进程存活期内每秒采样） | `memory_events` | rc |
+| --- | --- | --- | --- | --- |
+| 基线 `/bin/true` @256m | 4,251,648 | — | 全 0（**证明计数器是容器级、不继承宿主**） | 0 |
+| CPU @768m | 805,306,368 ＝ 限额 | **531,288,064 ≈ 507 MiB** | `max` 2,107、`oom_kill` 0 | 0 |
+| CPU @1024m | 1,073,741,824 ＝ 限额 | — | `max` 2,090、`oom_kill` 0 | 0 |
+| CPU @1536m | 1,268,113,408 **未撞顶** | **475,373,568 ≈ 453 MiB** | `max` 0 | 0 |
+| GPU @2600m（带两块设备） | 2,666,217,472 | **821,166,080 ≈ 783 MiB** | `max` 0、`oom_kill` 0 | 0 |
+
+结论三条：
+1. **§29 的「768 MiB 贴顶、没有余量」是我误读 `memory.peak`。** peak 里大半是读模型文件产生的可回收页缓存，它随限额走（768/1024 档都顶满并刷 `max` 计数，1536 档才不撞顶），而匿名内存只有 453–507 MiB。`oom=0`、`oom_kill=0`、三档复跑全 rc=0 才是「没危险」的证据。
+2. **撤 GPU 的理由因此更硬，不是更软**：GPU 口径光 anon 就 783 MiB，已经越过 768 MiB 限额——不靠缓存也必然被 OOM 杀，这与真实发布里两次 exit 137 一致。原先引用的「1,953 MiB」是 peak 含缓存的粗读数，已在 `release.sh` 注释与 OPERATIONS 换成 anon。
+3. **`VALIDATE_MEM=768 MiB 不改**：CPU 口径有约 250 MiB 匿名余量，抬它只会让页缓存多占宿主。要往这一步加负载，先跑 `.zwork/probe_gate_mem_anon.py` 量 anon。
+
+**顺带暴露一个可复现性缺口**：`app/model_check` 自己打印的 `peak_bytes` 取自 `/sys/fs/cgroup/memory.peak`（app/model_check.py:67），也就是把「含缓存的高水位」当成这一步的内存画像——读日志的人（上一轮的我）自然会误判。当前只在文档里钉了口径，没有改程序；若要改，方向是让它同时打印 `memory.stat` 的 anon。
+
+**套件与 lint**：shell 注释与文档改动后 `bash -n release.sh` 通过；`tests.test_release_readiness` → `Ran 15 tests / OK`；全量 `python -m unittest discover -s tests -q` → `Ran 1037 tests in 50.994s / OK (skipped=5)`（**共收集 1037 / 通过 1032 / 跳过 5 / 失败 0**）；shell 变异复跑 **7/7 CAUGHT**、整轮 **19/20**（M5 同义反复）；`uvx ruff check .` → All checks passed。CI（run 45776920415）ruff / node / unittest 全绿，Linux 上 `Ran 1037 tests in 34.834s / OK`＝跳过 0，posix-only 的 `test_release_flow` 第一次真跑并通过；仅 `pip-audit` 仍红（任务 #75）。
+
+**批次 7 下一项**：#75 依赖 pin 升级（需镜像内复验 + 发布授权），或 #72 测试质量余项 / M-09 CSP 去 `unsafe-inline`。
+
+
+---
+
+*证据报告：[backend.md](docs/review/2026-11-24/backend.md) · [frontend.md](docs/review/2026-11-24/frontend.md) · [ops.md](docs/review/2026-11-24/ops.md)（H1 已标注证伪）。本方案自 2026-11-24 起按批次实施，进度见 §11-§30。*
