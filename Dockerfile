@@ -43,4 +43,24 @@ RUN apt-get update -qq && apt-get install -y --no-install-recommends -qq \
 # 放在 COPY app 之后，避免使前面的 pip 依赖层缓存失效。
 RUN mkdir -p /root/intel && printf '0' > /root/intel/openvino_telemetry
 
+# O-01/O-02 的前置条件：stage 目录里的源码经 SFTP+ZFS 落盘后 mode 位是 000，COPY 只带模式位
+# 不带 ACL，所以镜像里 /app/app/*.py 全是 `----------`。今天能跑全靠 root 默认持有
+# CAP_DAC_OVERRIDE；一旦 cap_drop: ALL（实测连 root 自己都读不了源文件）或换成非 root，
+# 应用会在 import 阶段直接 PermissionError。这里把代码树补成"所有用户可读、目录可遍历"。
+# 放在 deb 层之后：不破坏 GPU 驱动层缓存（实测 chmod 前置会让 112MB 的 deb 层重跑）。
+RUN chmod -R a+rX,u+w /app/app /app/requirements.txt
+
+# O-01 非 root：uid/gid 1000 与 NAS 上数据目录的所有者一致。判定依据是实测而不是 mode 位——
+# uid 1000 + CapEff=0 对 /data 全部写点（tmp/thumbs/sessions/ov_cache/recycle-bin/config-backups/
+# db-backups/static/library）、collector.db、tgcollector.session、/app/config 原子替换、
+# OpenVINO GPU 枚举与真实推理全部通过（ZFS ACL 授予 1000，000 的 mode 位是假信号）。
+# HOME 用 /home/tgapp：根文件系统只读，所以 opt-out 文件必须在构建期放好，
+# 运行期不写 HOME（OpenVINO 的 JIT 缓存在 /data/ov_cache，由 TG_DATA_DIR 推出）。
+RUN groupadd --gid 1000 tgapp \
+    && useradd --uid 1000 --gid 1000 --home-dir /home/tgapp --no-create-home --shell /usr/sbin/nologin tgapp \
+    && mkdir -p /home/tgapp/intel && printf '0' > /home/tgapp/intel/openvino_telemetry \
+    && chown -R 1000:1000 /home/tgapp
+
+USER 1000:1000
+
 CMD ["python", "-m", "app.main"]

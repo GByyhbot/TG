@@ -1,6 +1,7 @@
 """Validate migrations against online backups, never the live database."""
 import argparse
 from contextlib import closing
+import os
 from pathlib import Path
 import shutil
 import sqlite3
@@ -15,6 +16,21 @@ def snapshot(source, target):
             src.backup(dest)
 
 
+def stage_copy(source, target_dir):
+    """把在线备份复制成一次性副本：只搬字节，副本权限按 0600 重建。
+
+    这里不能用 `shutil.copy2`：它连模式位一起搬，而 NAS 上 ZFS 数据集里的文件模式位是
+    000（真实权限靠 ACL，uid 1000 照样可读写）。搬到没有 ACL 的 tmpfs 之后 000 就是真的
+    不可读，非 root 的发布校验容器会在 sqlite 打开时报 `unable to open database file`
+    （O-01 实测：root 靠 CAP_DAC_OVERRIDE 掩盖，uid 1000 直接失败）。
+    """
+    dest = Path(target_dir) / Path(source).name
+    with open(source, 'rb') as src, open(dest, 'wb') as dst:
+        shutil.copyfileobj(src, dst)
+    os.chmod(dest, 0o600)
+    return dest
+
+
 def validate(data_dir, backup_dir):
     source = Path(data_dir)
     backup = Path(backup_dir)
@@ -27,7 +43,7 @@ def validate(data_dir, backup_dir):
     with tempfile.TemporaryDirectory(prefix='tg-migration-check-') as temporary:
         temp = Path(temporary)
         for file in backup.glob('*.db'):
-            shutil.copy2(file, temp / file.name)
+            stage_copy(file, temp)
         # Restore drill uses only an online snapshot in a disposable directory.
         with closing(sqlite3.connect(backup / 'collector.db')) as original:
             baseline = {name: original.execute(f'SELECT COUNT(*) FROM {name}').fetchone()[0]

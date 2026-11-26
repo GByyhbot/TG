@@ -6,14 +6,32 @@
     env_file:
       - .env.admin
     mem_limit: 1g
+    # O-02 实测值（NAS 上 cgroup v2 高水位，非估算）：CLIP 推理会把 1GiB 顶满并溢出
+    # ~398MB 进 swap，所以 memswap 收成等于 mem 会在模型加载阶段直接 OOM（容器内探针
+    # 实测退出码 137）；这里显式钉住 2g，不再依赖 Docker「swap=2×mem」的隐式默认。
+    memswap_limit: 2g
+    # 线程峰值实测 pids.peak=52（单进程 GPU 推理 + 32 并发解码），256 既能拦住失控
+    # fork 突发（实测 400 并发被卡在 236，其余抛 BlockingIOError）又留足余量。
+    pids_limit: 256
     # CPU 配额 1 核 = 宿主 4 核的 25%（2026-11-21 机主压制；NAS 线上 compose 同步修改
     # 并以 docker update 热生效，备份 docker-compose.yml.bak-cpu25）。
     # 验证环境的 --cpus 2 是发布隔离测试的独立参数，与本配额无关。
     cpus: 1
     init: true
     read_only: true
+    # O-02：停机留 30s 给「收尾中的推理 + DB 备份」。本机 compose 5.1.3 + Docker 28.5.2
+    # 实测该键行为上生效（同一忽略 SIGTERM 的进程：配 30s 时 docker stop 耗时 ~30s，
+    # 不配时 ~10s，都在超时点被 SIGKILL 收走），但 inspect 不再导出该字段，无法回读校验。
+    stop_grace_period: 30s
+    # O-01：非 root 运行（uid/gid 1000，与宿主数据目录属主一致；镜像里已建同名账号并
+    # 把 /app/app 补成 a+rX）。写点可行性由 NAS 实测确认，见 docs/OPERATIONS.md。
+    user: "1000:1000"
     security_opt:
       - no-new-privileges:true
+    # O-02：零能力。依赖镜像内 chmod 补好的代码可读位（root 时代的 CAP_DAC_OVERRIDE
+    # 已不存在，缺那层 chmod 会在 import 阶段 PermissionError）。
+    cap_drop:
+      - ALL
     # 核显推理（OpenVINO GPU）：render 节点即可，card0 供驱动查询；
     # group 44=video 105=render，与宿主机 /dev/dri 属组一致。
     devices:
