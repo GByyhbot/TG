@@ -16,7 +16,7 @@
 
 配置以**目录**挂载：`./config:/app/config:rw` + `TG_CONFIG=/app/config/config.yaml`。这不是风格选择——容器 rootfs 只读，旧的单文件挂载 `./config.yaml:/app/config.yaml` 让 `app/admin.py:1817` 的 `_write_config` 连兄弟临时文件都建不出来（2026-11-26 NAS 实测 `errno=30 Read-only file system`，见 IMPROVEMENT_PLAN.md §19），管理台「保存并应用」与失效频道自动写回全部失效。挂目录之后临时文件与目标在同一个可写文件系统里，`os.replace` 才是原子的。三处口径（挂载目录、`TG_CONFIG`、`app/common.py` 的 `DEFAULT_CONFIG_PATH`）由 `tests/test_config_mount.py` 钉住。
 
-存量安装迁移一次即可（需要重建容器）：
+存量安装迁移一次即可（需要重建容器；**2026-11-26 已在 NAS 执行完毕**，验收见下）：
 
 ```bash
 mkdir -p config
@@ -26,7 +26,9 @@ mv config.yaml config/config.yaml   # 迁移后根目录的 config.yaml 不再�
 docker compose config -q && docker compose up -d --force-recreate tgcollector
 ```
 
-迁移后请在管理台改一处再起作用的设置并确认保存成功。`release.sh` 的发布校验对两种布局都兼容：先找 `config/config.yaml`，没有再回退根目录 `config.yaml`，两者都不存在就直接失败——否则 Docker 会把缺失的挂载源建成**空目录**，剩下的报错只会是 `IsADirectoryError`，看不出真问题是配置搬了家。
+迁移后必须实测一次真实落盘（补上 §19 的「端到端未验证」留白）。2026-11-26 迁移当天在 NAS 上跑的是生产同一段 `_update_config`（读 → 恒等修改 → `yaml.safe_dump` → 备份 → `tmp + os.replace`）：**没有 EROFS**，`config/*.tmp` 无残留，`/data/config-backups` 轮转到 10 份，随后按原始字节还原，sha256 与迁移前一致（`569b6806…`，6779 字节）。运行进程的闭环由 `app/main.py:1483` 的 `config_watch_task` 证明——写完约 10 秒后日志出现 `运行配置已热更新`。同一容器 `health=healthy restarts=0`，`/`、`/admin/login`、`/gallery`、`/healthz` 全 200，近 25 分钟日志 `traceback=0`、`read-only file system=0`、`配置热更新失败=0`，且 `/app/config.yaml` 已不存在（旧挂载点随 recreate 消失）。
+
+管理台「保存」会用 `yaml.safe_dump` 重写整份文件，键序与注释不保证保留（实测线上这份含 1 行注释，落盘字节与读入不同）。要保留注释就改文件让 watcher 生效；走管理台则先确认 `/data/config-backups` 里有回退副本。`release.sh` 的发布校验对两种布局都兼容：先找 `config/config.yaml`，没有再回退根目录 `config.yaml`，两者都不存在就直接失败——否则 Docker 会把缺失的挂载源建成**空目录**，剩下的报错只会是 `IsADirectoryError`，看不出真问题是配置搬了家。
 
 发布不会覆盖 `.env`、`.env.admin`、`config.yaml` 或 Compose。仓库根的 `config.example.yaml`、`docker-compose.yml`、`Dockerfile` 与 `docs/*.md` 会上传到发布暂存目录，并以只读方式挂进候选镜像供测试核对口径——它们既不会写回服务器源码目录，也不会替换线上 Compose。部署配置或文档变更仍需单独同步并核对，不能仅运行发布命令就认为已生效。
 

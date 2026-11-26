@@ -212,7 +212,7 @@
 
 | 项 | 验证方法 | 影响 |
 | --- | --- | --- |
-| ~~H-04 config.yaml 单文件 bind mount 的 EBUSY~~ **已实测并修复（2026-11-26，NAS；改动未上线）**：失败点不是 EBUSY/EXDEV 而是 **EROFS**——live 容器 `touch /app/config.yaml.tmp` 直接 `Read-only file system`，而 `_write_config`（app/admin.py:1819）正是先把临时文件写在 `/app` 再 `os.replace`；一次性容器同形态复现：`ATOMIC_RESULT fail errno=30 Read-only file system` / `INPLACE_RESULT ok`（原地写 bind 目标可行，读回一致） | `docker exec tgcollector sh -c 'touch /app/probe.tmp'`；`docker logs tgcollector \| grep -ciE 'read-only file system\|Errno 16'` = 0（保存失败沿异常上抛给 HTTP 处理，不留这条日志，未做后台端到端演练） | **决策 1 已定＝改目录挂载**：compose 换 `./config:/app/config:rw`，`_write_config` 的 tmp + `os.replace` 由此回到同一个可写文件系统；实施与迁移见 §20、docs/OPERATIONS.md |
+| ~~H-04 config.yaml 单文件 bind mount 的 EBUSY~~ **已实测并修复上线（2026-11-26，NAS）**：失败点不是 EBUSY/EXDEV 而是 **EROFS**——live 容器 `touch /app/config.yaml.tmp` 直接 `Read-only file system`，而 `_write_config`（app/admin.py:1819）正是先把临时文件写在 `/app` 再 `os.replace`；一次性容器同形态复现：`ATOMIC_RESULT fail errno=30 Read-only file system` / `INPLACE_RESULT ok`（原地写 bind 目标可行，读回一致） | 迁移后台同上跑生产 `_update_config`：`SAVE ran` 无异常、`tmp_leftover=[]`、`config_backups=10`，随后 sha256 还原一致；`/proc/mounts` 为 `/app/config` 目录挂载，`/app/config.yaml` 已不存在，约 10 秒后日志 `运行配置已热更新`（见 §21） | **决策 1 已落地＝目录挂载**：compose 换 `./config:/app/config:rw`，`_write_config` 的 tmp + `os.replace` 回到同一个可写文件系统；实施见 §20、线上迁移与端到端验证见 §21、docs/OPERATIONS.md |
 | M-10 band 召回率 ≈64% | 真实库 `EXPLAIN QUERY PLAN` + 1000 张探针统计候选行数 | 若属实优先级升高（每张新图 64% 行做 Python 汉明距离） |
 | ~~M-18 懒缩略图内存峰值~~ **已实测（2026-11-26，NAS）**：30 路并发 → `{'503': 20, '200': 10}`、2.97s（2 worker + 8 队列的闸按设计生效，超出即 503+Retry-After）；内存 baseline `current=411.8MiB` → 压测中采样峰值 `449.1MiB`（+37.3 MiB），cgroup `memory.peak` 607.1MiB 不变，离 `memory.max=1073741824` 很远。注：`memory.peak` 在容器内只读，无法清零，故以采样值口径报告 | 容器内 `python /tmp/m18_probe.py`（30 路 urllib + 0.2s 采样线程），本次生成的 10 个 webp 已删除 | OOM 边界确认：这条路径不是 OOM 主因 |
 | 前端 H4/M3/M5/M7 几何推导 | 1280×800 与 390×844 两档浏览器实测截图 | 层叠推导置信高但未实测 |
@@ -635,10 +635,59 @@ requirements.txt tests vendor`、不含任何 `config.yaml`/`.env*`，且 `prev-
 删除后 `releases/` 为 0，镜像表剩 `latest`+`release-20261126T021425`（`ff51a4790faf`，运行中）
 与 `prev-20261126T021425`，容器 `health=healthy`、`/healthz` 与 `/gallery` 均 200。
 
-**仍未做**：NAS 侧迁移与端到端保存验证（需机主同意后才动线上 compose 与文件）；
+**仍未做**：~~NAS 侧迁移与端到端保存验证~~（2026-11-26 已闭合，见 §21）；
 批次 6 的其余项（O-01/O-02/O-03、M-09 CSRF、M-28 `/images` 白名单、M-07 host key）。
 
 ---
+
+## 21. 2026-11-26 第十一轮实施记录（NAS 配置目录迁移 + 端到端落盘验证）
+
+§20 末尾那条「仍未做」已闭合：线上 `config.yaml` 迁进 `config/`、compose 同步、容器重建，
+并在真实挂载上跑了一次生产同段的保存。全程只有 recreate 那几秒中断。
+
+**动手前的口径**：迁移前 sha256 记为 `config.yaml` = `569b6806da3abafd…39116d1`、
+`docker-compose.yml` = `9f8bdadb31864599…b855ba33`，compose 备份为 `docker-compose.yml.bak-h04`。
+线上一共只改两行（`TG_CONFIG` 与 volumes），先 `docker compose config -q` 出 `COMPOSE_VALID` 再重建。
+
+**重建后的实测**（`docker compose up -d --no-build --force-recreate tgcollector`）：
+
+```
+health=healthy restarts=0
+/dev/mapper/…-0 /app/config btrfs rw,relatime,…   ← 目录挂载，不再是单文件 bind
+TG_CONFIG=/app/config/config.yaml
+---------- 1 1000 1001 6779 Nov 23 12:34 /app/config/config.yaml
+/app/config.yaml: No such file or directory       ← 旧挂载点随 recreate 消失
+sha256sum → 569b6806da3abafd…39116d1              ← 与迁移前同一份内容
+```
+
+`ReadonlyRootfs=true` 仍在，`ls -l` 那串 `----------` 是 NAS 上 ZFS/btrfs ACL 与 POSIX mode 位
+不一致的老现象（§19 记过），不能当权限结论——所以直接跑真实写入。
+
+**端到端落盘**（这次是真正的验证，不是 `touch` 探针）：在容器内用生产同一个
+`AdminServer._update_config`（读 → 恒等 mutator → `yaml.safe_dump` → 校验 → 备份 → `tmp + os.replace`）
+跑一遍，`loop=None` 让 reload 回调短路，其余整条写路径原样执行：
+
+```
+SAVE ran: same_bytes=False before=569b6806da3a after=95a9ae557094
+FINAL sha=569b6806da3a match_original=True size=6779 tmp_leftover=[] config_backups=10
+```
+
+即 §19 的 `errno=30 Read-only file system` 已不再出现，临时文件写完即被 `os.replace` 收走、无残留，
+`/data/config-backups` 轮转到 10 份。`same_bytes=False` 是 `yaml.safe_dump` 重写带来的排版差异
+（线上这份只有 1 行注释：`comments 1 keys 13 len_in 5123 len_dump 5068 equal False`），
+不是数据丢失；脚本随后按原始字节原子写回，所以线上配置仍是 `569b6806…`。
+
+**运行进程侧**：约 10 秒后日志出现 `运行配置已热更新`（app/main.py:1483 的 `config_watch_task`
+比较 `CONFIG_PATH.stat().st_mtime_ns`），证明正在跑的采集器读的就是新路径；启动日志里频道解析、
+历史补采全部正常。近 25 分钟日志 `traceback=0`、`read-only file system=0`、`配置热更新失败=0`、
+`[ERROR=0`，四条路由 `/`、`/admin/login`、`/gallery`、`/healthz` 全 200。
+
+**顺手修**：`scripts/gpu_config_bench.py:181` 的 `--config` 默认值原来写死 `/app/config.yaml`，
+迁移后会在容器里指向不存在的文件；改成解析 `app.common.config_path()`，口径归一。
+
+**没做的**：浏览器里点「保存并应用」的真人工路径未跑（上面用的是同一段落盘代码 + watcher 实证，
+覆盖的是失败模式本身）；`release.sh` 的 `model_check` 仍缺 `--device /dev/dri`（§20 记的 GPU 盲区）。
+
 ---
 
-*证据报告：[backend.md](docs/review/2026-11-24/backend.md) · [frontend.md](docs/review/2026-11-24/frontend.md) · [ops.md](docs/review/2026-11-24/ops.md)（H1 已标注证伪）。本方案自 2026-11-24 起按批次实施，进度见 §11-§20。*
+*证据报告：[backend.md](docs/review/2026-11-24/backend.md) · [frontend.md](docs/review/2026-11-24/frontend.md) · [ops.md](docs/review/2026-11-24/ops.md)（H1 已标注证伪）。本方案自 2026-11-24 起按批次实施，进度见 §11-§21。*

@@ -10,7 +10,7 @@
 修复形态：`./config:/app/config:rw` + `TG_CONFIG=/app/config/config.yaml`。
 本模块断三件事，缺一都会让修复悄悄退化：
 1. 挂载口径自洽——目录、`TG_CONFIG`、代码默认值三者指向同一个文件；
-2. `app/` 里不再残留第二个写死的旧路径（历史上同一件事有 5 处重复字面量）；
+2. `app/` 与 `scripts/` 里不再残留第二个写死的旧路径（历史上同一件事有 5 处重复字面量）；
 3. 写配置真的是「同目录 tmp + os.replace」，而不是原地写。
 
 只读 stdlib + 仓库内模块，候选镜像门禁可直接跑。
@@ -25,6 +25,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 APP_DIR = ROOT / "app"
+SCRIPTS_DIR = ROOT / "scripts"
 COMPOSE = ROOT / "docker-compose.yml"
 RELEASE_SH = ROOT / "release.sh"
 
@@ -90,11 +91,13 @@ class SingleSourceTests(unittest.TestCase):
                 if isinstance(node, ast.Constant) and isinstance(node.value, str)}
 
     def test_no_legacy_config_path_literal_left(self):
-        offenders = ["%s:%d" % (p.name, lineno) for p in sorted(APP_DIR.glob("*.py"))
+        offenders = ["%s/%s:%d" % (directory.name, p.name, lineno)
+                     for directory in (APP_DIR, SCRIPTS_DIR) for p in sorted(directory.glob("*.py"))
                      for lineno, line in enumerate(p.read_bytes().decode("utf-8").splitlines(), 1)
                      if self.LEGACY in line]
         self.assertEqual([], offenders,
-                         "app/ 里还写着旧的单文件挂载路径，容器按目录挂载后这些读取全部落空")
+                         "还写着旧的单文件挂载路径，容器按目录挂载后这些读取全部落空"
+                         "（scripts/gpu_config_bench.py 就是这样漂到不存在的文件上的）")
 
     def test_scanner_catches_a_legacy_literal(self):
         # 反证：常量扫描真能认出旧路径，否则上一条等于没断。

@@ -178,12 +178,17 @@ def main():
     ap.add_argument('--compare', action='store_true')
     ap.add_argument('--model', default='/data/model/cn_clip_visual.onnx')
     ap.add_argument('--labels', default='/data/model/labels_emb.npy')
-    ap.add_argument('--config', default='/app/config.yaml')
+    ap.add_argument('--config', default=None)
     ap.add_argument('--library', default='/data/library')
     ap.add_argument('--samples', type=int, default=100)
     ap.add_argument('--warmup', type=int, default=3)
     ap.add_argument('--seed', type=int, default=42)
     args = ap.parse_args()
+    if args.config is None:
+        # 不在这里重复默认路径：配置位置的单一口径在 app.common（H-04 起是目录挂载）。
+        from app.common import config_path
+
+        args.config = str(config_path())
     if args.compare:
         compare(args)
     elif args.tag:
