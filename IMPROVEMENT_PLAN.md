@@ -485,7 +485,17 @@ L-13/L-14 读 `docs/OPERATIONS.md`）按仓库根读文件。7 个 error =
   `Ran 830 tests in 37.095s / OK (skipped=3)`（共收集 830，跳过 3，通过 827）。
 - `python -m compileall app -q` 通过。
 
-**遗留**：候选镜像侧仍需以实际 `python release.py` 输出为准；失败暂存目录待清理。
+**发布结果**（2026-11-26，`python release.py`）：候选镜像
+`tg-tgcollector:release-20261126T012459` 的门禁 `Ran 830 tests in 25.464s` /
+`OK (skipped=1)`——共收集 830、容器内通过 829、跳过 1（本地同一份代码是跳过 3，多出的
+2 项为 Windows 环境性跳过），7 个 `FileNotFoundError` 全部消失，切换阶段
+`Release complete`，容器 `health=healthy`、`OOMKilled=false`、`RestartCount=0`，
+线上 `docker-compose.yml` 未被覆盖（切换阶段只回写 `app/`、`Dockerfile`、
+`requirements.txt`）。**本机无 docker 的镜像内仿真与真实门禁结果一致**，说明
+「复刻 /app 挂载集再跑全量」这条对拍路子可用。
+
+**遗留**：上一次失败的暂存目录 `/vol1/1000/TG/releases/20261126T010123386144Z`
+仍在服务器上（发布成功只清理本次暂存目录），等确认后手动删除。
 
 ---
 
