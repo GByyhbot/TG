@@ -173,7 +173,7 @@
 
 
 1. ~~**T-01（当天可做）**：`test_count_consistency.py` 6 个 pytest 风格顶层函数改包 `unittest.TestCase`~~ **已完成（随 `29ea14a`，2026-11-26 复核）**：该模块现在是 `CountConsistencyTests`，`python -m unittest tests.test_count_consistency` → `Ran 6 tests / OK`，已计入发布门禁的 830 项收集数。
-2. **路由级测试**：走完整 ASGI 栈（未登录 303/401、缺 CSRF 拒绝、Basic 与 Cookie 双路径——当前 admin_web 测试直调 endpoint 绕过全部中间件）；botproxy 3 组（见 O-03）；webapi 27 条未测路由中的公开面（/api/categories、/api/random、/api/wallpaper、/api/tags）。**注意（§16）**：不要用 `httpx.ASGITransport`——镜像只 pin `fastapi==0.115.12`，httpx 在未安装的 `standard` extra 里，`tests/` 引用它会让候选镜像门禁直接 `ModuleNotFoundError`；口径改用 `test_gallery_http.py` 的「uvicorn 线程 + urllib」，或先把 httpx 写进 requirements。
+2. **路由级测试**：走完整 ASGI 栈（未登录 303/401、缺 CSRF 拒绝、Basic 与 Cookie 双路径——当前 admin_web 测试直调 endpoint 绕过全部中间件）；botproxy 3 组（见 O-03）；webapi 27 条未测路由中的公开面（/api/categories、/api/random、/api/wallpaper、/api/tags）。**注意（§16）**：不要用 `httpx.ASGITransport`——镜像只 pin `fastapi==0.115.12`，httpx 在未安装的 `standard` extra 里，`tests/` 引用它会让候选镜像门禁直接 `ModuleNotFoundError`；口径改用 `test_gallery_http.py` 的「uvicorn 线程 + urllib」，或先把 httpx 写进 requirements。→ ✅ 2026-11-26 完成（实施记录见 §25；botproxy 三组已随批次 6 的 `tests/test_botproxy_auth.py` 覆盖，本项补的是管理台与公开面）。
 3. **T-04**：AST 抽取+exec 的 3 个 main 函数迁到可导入模块（与批次 9 拆分解耦，先迁纯函数）。
 4. **CI（T-09）**：最小流水线 = `unittest discover`（断言收集数 ≥280，防再出现收集为 0）+ `ruff check` + `pip-audit -r requirements.txt` + `node tests/gallery_race.cjs`（真竞态测试已写好却不在任何自动化里）+ UI 护栏测试（批次 2 建立对比度/字号/断点/z-index/主题/品牌 6 项，批次 3 增文案一致性/灯箱与登录语义/当前页语义/焦点陷阱/innerHTML 拼接/fetch 接入 6 项，共 12 模块）。
 5. **测试质量**：T-06/T-07 全局路由表与缓存状态改 patch；29 个钉文本用例在文档标注「结构护栏」属性（T-05）。
@@ -851,4 +851,38 @@ compose 层用 `docker-compose.yml.bak-o01o02` 还原后 `docker compose up -d -
 
 ---
 
-*证据报告：[backend.md](docs/review/2026-11-24/backend.md) · [frontend.md](docs/review/2026-11-24/frontend.md) · [ops.md](docs/review/2026-11-24/ops.md)（H1 已标注证伪）。本方案自 2026-11-24 起按批次实施，进度见 §11-§24。*
+## 25. 2026-11-26 第十五轮实施记录（批次 7 · 第 2 项 路由级全栈测试，抓出一个长期 500）
+
+**做了什么**：按批次 7 第 2 项补「真实 HTTP 打到完整 ASGI 栈」这一层。两个新模块，口径全部沿用 `tests/test_gallery_http.py` 的 uvicorn 线程 + urllib（没有引入 `httpx`，`tests/test_release_readiness.py` 的导入白名单仍然通过）。
+
+- `tests/test_admin_asgi_stack.py`（共收集 19 / 通过 19 / 跳过 0）：管理台没有独立的 app，`build_admin_router()` 产出的 router 由 `webapi.mount_admin_router()` 挂进唯一的 `web_app`，所以测试自己构造真 `AdminServer`（配置与数据全在临时目录）+ 跑一个 side loop 线程（`_run_async` 需要），再挂载路由、启 uvicorn、`urllib` 打进去，`tearDown` 按快照还原 `routes[:]`。覆盖：未登录的页面/API 两种不同语义（页面 200 回登录卡片、`/api/status` 401 JSON）、`/api/tg/*` 只认会话 Cookie 不认 Basic、`protect_media` 对 `/admin` 的 `Cache-Control` 覆写、真登录的 `Set-Cookie` 属性（HttpOnly/SameSite/Path/Max-Age=604800）、登出撤销 Cookie、Basic 双路径、失败锁定 5 次/300s 与「无凭证浏览不计失败」、CSRF 三态（缺字段 / 换凭据 / 带对字段）、`X-CSRF-Token` 头**不被**服务端读取、成功保存真的改 `config.yaml` 并留下备份与 reload 回调、空 body 与缺 token 的提示必须可区分，以及一条 H-07 的行为验证：桩 `status_callback` 里 `time.sleep(0.45)`，管理页在线程池里慢，事件循环必须在 0.25s 内答完 `/api/health`。
+- `tests/test_webapi_public_http.py`（共收集 13 / 通过 13 / 跳过 0）：`/api/tags`、`/api/categories`、`/api/random`、`/api/wallpaper`、`/api/image` 从 socket 打。覆盖标签计数的「按图去重」口径（种子里刻意给同一张图写 `ai` + `rule` 两个来源，`COUNT(*)` 的变异体会露出来）、头优先于查询串的密钥传递口径、`RequestValidationError` → 400（不是 FastAPI 默认的 422）、302 指向的签名 URL 真能取回 JPEG 字节、签名被绕过四种尝试（裸路径 / 换 sig / 越过 900s 上限 / 改大小写）全部拿不到字节、两个按 IP 的限流窗口（120/min 与壁纸 30/min）在真实 HTTP 上生效。
+
+**抓到的真实缺陷（已修，`app/webapi.py:699`）**：`/api/random?type=<分类>` 一律 500。
+
+```
+UnboundLocalError: cannot access local variable 'pool' where it is not associated with a value
+```
+
+根因是提交 `6e7e862`（阶段6-5：异步与性能优化）：那次把「无分类」分支改成直接用 `_media_pool` 构造 `pool`，同时删掉了原先共享的 `pool = []` + `for folder in folders` 循环，却给「有分类」分支只留下了 `folders = [folder]`——于是带 `type` 参数的每一次调用都撞 `UnboundLocalError`。影响面不小：`/api/categories` 为每个目录分类生成的 url 正是 `/api/random?type=<分类>&count=1&format=json`，等于对外承诺的分类随机图一直是坏的。修复按原语义补回该分支的池子构造（`_image_files` 走 `to_thread`，与另外两条分支同一口径），`folders` 这个中间变量随之删掉。
+
+为什么它活了这么久：`/api/random` 的既有测试只有 AST 级契约（`test_comments_and_api_key.py` 钉「哪些接口收查询串密钥」）和 `test_hotfix_regressions.py` 直接调 `webapi._rate_limit`，没有任何一条真的执行过这个 handler 的分类分支。
+
+**变异核对**（两份脚本在 gitignore 的 `.zwork/` 下，跑完按字节还原源文件）：
+- `.zwork/mutate_admin_stack.py`：10/10 CAUGHT（中间件不再覆写 `/admin`、CSRF 改读头、`_csrf` 改 Basic 优先、无凭证也算失败、锁定阈值放宽到 50、Cookie 不再 HttpOnly、令牌退回进程内静态值、保存不校验 CSRF、页面 handler 改回 `async def`、`/api/tg` 接受 Basic）。
+- `.zwork/mutate_public_http.py`：11/11 CAUGHT（含 P1「把分类分支退回只设 folders」——正是上面那个真实 500 的复现）。
+- 两个脚本都带「靶子必须恰好出现一次」的前置断言，避免 §24 记录的那种 `replace(...,1)` 命中错误调用点、护栏对着未变异代码放行的静默失效。
+
+**全量**：`python -u -m unittest discover -s tests -q` → **共收集 996，通过 991，跳过 5，失败 0**（`Ran 996 tests in 45.651s / OK (skipped=5)`；上一基线 964，新增 19+13）。新模块单独跑：`tests.test_admin_asgi_stack` 共收集 19 / 通过 19 / 跳过 0；`tests.test_webapi_public_http` 共收集 13 / 通过 13 / 跳过 0。
+
+**顺带钉住的两条契约（不是 bug，是实际语义）**：
+1. `app/static/ui-http.js` 支持把令牌放进 `X-CSRF-Token` 头，但 `_check_csrf` 只读表单字段 `csrf`。目前没有任何页面用 `csrfToken` 选项提交管理台 mutation，所以两端还没接错；`test_csrf_header_alone_is_not_accepted` 把现状钉住，将来要让头生效必须显式改这条用例。
+2. 图库网关的前缀匹配区分大小写：`/IMAGES/x.jpg` 不会进 `protect_media` 的门禁分支，但也匹配不到 `StaticFiles` 挂载点，实测返回 404——两种结果都拿不到字节，属 fail-closed，无需改动。
+
+**明确未做（诚实记录）**：`webapi` 仍有大量路由未走真实 HTTP（`/api/gallery*` 的分页与筛选、`/api/stats/analytics`、`/api/tg/*` 的登录流、`/admin/junk/*` 与 `/admin/similar/*` 的写路径、`/admin/ai-classify/test` 这类需要推理设备的重接口）——本轮只按批次 7 第 2 项点名的公开面 + 管理台鉴权面收口。`/api/random?type=` 的修复只在本地验证，**尚未发布到 NAS**，线上仍是 500，需要单独授权走一次发布。
+
+**批次 7 下一项**：#69 CI 最小流水线（T-09），阈值按本轮真实数字定（共收集 996），并且 `ruff` 本机未安装——`F821`/`F841` 恰好就是本轮这个 500 的类别，值得进流水线。
+
+---
+
+*证据报告：[backend.md](docs/review/2026-11-24/backend.md) · [frontend.md](docs/review/2026-11-24/frontend.md) · [ops.md](docs/review/2026-11-24/ops.md)（H1 已标注证伪）。本方案自 2026-11-24 起按批次实施，进度见 §11-§25。*

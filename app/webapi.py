@@ -697,12 +697,12 @@ async def api_random(
 
 
     category = _safe_category(type) if type else ""
-    folders = []
     if category:
         folder = LIBRARY_DIR / category
         if not folder.is_dir():
             raise HTTPException(status_code=404, detail="分类不存在")
-        folders = [folder]
+        names = await asyncio.to_thread(_image_files, folder)
+        pool = [(category, fn) for fn in names]
     else:
         pool = await asyncio.to_thread(_media_pool)
         if exclude_set:
