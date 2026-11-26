@@ -1,6 +1,6 @@
 import sys
 import unittest
-from unittest.mock import patch, Mock
+from unittest.mock import patch
 
 from app.ocr_runtime import OCRClient, EngineUnavailable
 

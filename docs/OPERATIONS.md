@@ -178,6 +178,18 @@ python release.py --rollback tg-tgcollector:prev-实际时间戳
 
 镜像门禁与本地不一致时按两类排查：一是「仓库根工件没挂进镜像」（见上节），二是**本地被条件跳过的模块**——`tests/test_release_flow.py` 整类要求 `os.name == 'posix'`，Windows 上永远是跳过，改了 `release.sh` 只有镜像会真跑它（`release-20261126T020934` 就是因此红过一次）。单独核对那几行 shell 时可以直接跑片段，别指望本地全量。另外 `release.sh` 的 `model_check` 步骤没有 `--device /dev/dri`，它在验证容器里只会以 CPU 通过——**模型门禁不等于 GPU 门禁**，GPU 可用性要在运行中的容器里 `docker exec tgcollector python -c "from openvino import Core; print(Core().available_devices)"` 看。单独修改文档不需要重建生产镜像。
 
+## 持续集成
+
+`.github/workflows/ci.yml`（2026-11-26 新增，批次 7 · T-09）跑四个独立作业：`lint`（ruff）、`tests`（全量 unittest）、`ui`（`node tests/gallery_race.cjs`）、`audit`（`pip-audit -r requirements.txt`）。作业彼此独立，所以 CVE 红不会把用例红盖掉，反之亦然。触发条件是 push/PR 到 `main`、手动触发，以及每周一 18:30 UTC 的定时——依赖全是 pin 版本，不提交就永远不会重跑，而 CVE 是新增的。`permissions: contents: read`：CI 不部署、不持有任何凭据，发布仍然是 `release.py` + `.env.deploy` 那条一次性授权链路。
+
+CI **不构建生产镜像**，也构建不出来：`vendor/gpu/*.deb` 不入库（见 `.gitignore`），构建上下文缺 GPU 驱动层。它的定位是补发布门禁覆盖不到的三段——① `release.sh` 的镜像门禁要在 NAS 上真跑一次构建才有结果，CI 在 push 时跑同一句 `python -m unittest discover -s tests`；② Windows 本地永远跳过 `tests/test_release_flow.py`（整类要求 `os.name == 'posix'`），Linux runner 会让它真跑；③ lint 与 CVE 核对此前从未在任何自动化里出现过。`tests` 作业的 Python 由一条断言钉住与 `Dockerfile` 的 `FROM python:3.12-slim` 同口径，apt 装的是镜像同一批运行时库（opencv 缺 `libgl`/`libxcb` 时 import 就炸，这类失败在 Windows 上根本不会出现）。
+
+收集数下限有**两处落点、一份常量**：`tests/test_ci_collection_floor.py` 的 `MIN_COLLECTED = 950`，既作为套件里的用例跑（覆盖本地全量与候选镜像门禁），也作为独立进程跑（CI 的 `python tests/test_ci_collection_floor.py`，退出码非 0 即红）。理由是 `unittest discover` 在一个用例都没收集到时输出 `Ran 0 tests` 并返回 0——只看套件自身的断言会在 discover 坏掉的那一刻连同用例一起消失，只有套件之外的检查能报「收集为 0」。2026-11-26 实测：本地 `discover -s tests` 共收集 998 项、跳过 5、通过 993。
+
+lint 用仓库根的 `ruff.toml`，只门禁 `F`（pyflakes）+ `E9`（语法）。画像（ruff 0.17.6，2026-11-26）：全规则 2073 项，其中 `E501` 1959 项（按 `line-length = 120` 仍剩 443 项）、`F401` 16、`F841` 3、`F811` 1、`F821` 0。那 20 项 F 已在本轮清零，所以这条门禁**从第一天就是绿的**，它拦的是新引入的，不是早就在的；行长与风格类规则留待单独一轮，否则会把几个批次的安全改动混进同一个 diff。
+
+`audit` 作业**本机跑不了**，依据是实测而不是猜测：Windows + Python 3.14 下 `pip-audit -r requirements.txt` 先撞 `RuntimeError: uvloop does not support Windows at the moment`，把 uvloop 剔出清单后又撞 `onnxruntime==1.20.1` 对 3.14 无解（可选版本从 1.24.1 起）。Linux + 3.12 与生产镜像同口径，能解析（镜像本身就是同一份 pin 装出来的），因此这条核对从建立起就是「只在 CI 里成立」。首轮真实运行的结果（有没有 CVE）尚未回写——工作流自 2026-11-26 提交后还没在 GitHub 上跑过一次，四个作业的通过/失败都要等首次运行。
+
 ## 常见排障
 
 | 现象 | 优先检查 |
@@ -189,6 +201,7 @@ python release.py --rollback tg-tgcollector:prev-实际时间戳
 | 内存接近上限/重启 | `docker stats`、OOM 标记、模型组合、大图尺寸和 swap |
 | 删除后图片再次出现 | 删除哈希记录、还原行为、是否恢复过旧数据库 |
 | 发布后配置没变化 | 发布刻意保留服务器 Compose 和业务配置，需单独同步 |
+| CI 红但本地全绿 | 先分辨是哪个作业：`tests` 红优先看 Linux-only 真跑的 `test_release_flow`（本地永远跳过）与缺系统运行库的 import；`lint` 红看 ruff 版本是否被改动（作业里 pin 死）；`audit` 红是新增 CVE，不是代码回归 |
 | Bot 代理回 503 | `botproxy.auth_token` 是否为空（缺失即 fail-closed）；要无鉴权运行需显式 `auth_enabled: false` |
 | Bot 代理回 401 | 请求是否带 `X-TG-Proxy-Key` 头——`?proxy_key=` 查询串已不再接受 |
 

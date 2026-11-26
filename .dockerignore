@@ -33,6 +33,9 @@ PROJECT_ANALYSIS.md
 .git
 .gitignore
 .dockerignore
+# CI 自己的配置：门禁跑在 checkout 出来的工作目录里，镜像从不需要它们
+.github/
+ruff.toml
 tests/
 docs/
 

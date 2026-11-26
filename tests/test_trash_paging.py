@@ -6,7 +6,6 @@
 现在：接口按 `limit/offset` 翻页，但**顶部统计始终是全表**（否则翻两页「当前 N 张」就变了）；
 前端滚动续页 + 保留已加载窗口。
 """
-import asyncio
 import json
 import tempfile
 import unittest

@@ -139,7 +139,6 @@ class AdminPageRoutesSmokeTests(unittest.IsolatedAsyncioTestCase):
     """桩数据下逐条 GET 全部管理页面路由，断言 200（整页渲染冒烟）。"""
 
     def setUp(self):
-        import tempfile
         from app import junk_detect
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)

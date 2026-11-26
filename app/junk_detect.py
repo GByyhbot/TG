@@ -11,7 +11,6 @@ OV 峰值 ~510MB 必触发 memcg OOM，ORT 峰值 362MB 且检出框数一致；
 docker-compose.yml 的 mem_limit 为准（1g），仍沿用 ORT。
 超时终止进程，下次调用重新加载。
 """
-import logging
 import os
 import time
 import threading

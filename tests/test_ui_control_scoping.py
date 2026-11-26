@@ -243,7 +243,6 @@ class ButtonBaselineTests(unittest.TestCase):
             self.assertNotIn(gone, code, f"重复基线仍在位：{gone}")
 
     def test_states_share_the_same_scope(self):
-        code = strip_comments(CSS["admin"])
         for state in (":where(button,.btn):not(:disabled):hover",
                       ":where(button,.btn):active", ":where(button,.btn):disabled"):
             self.assertEqual(len(body_of(state)), 1, f"{state} 应当只定义一次")

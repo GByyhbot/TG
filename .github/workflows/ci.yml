@@ -1,0 +1,108 @@
+# 批次 7 · T-09：最小 CI 流水线。
+#
+# 定位——CI 不替代发布门禁，它补的是发布门禁覆盖不到的三段：
+# 1. `release.sh` 的镜像门禁要在 NAS 上跑一次真实构建才有结果，改完代码到那时才知道红不红；
+#    CI 在 push 时就跑同一句 `python -m unittest discover -s tests`。
+# 2. Windows 本地永远跳过 posix-only 的 `tests/test_release_flow.py`（改了 release.sh 的
+#    shell 只能靠镜像兜底，`release-20261126T020934` 就是因此红过一次）。Linux runner 会让它真跑。
+# 3. 依赖 CVE 与 lint 此前从未在任何自动化里跑过（见 IMPROVEMENT_PLAN.md §5）。
+#
+# 不做的事：不构建生产镜像（GPU 驱动 deb 不入库，见 .gitignore 的 vendor/，构建上下文不完整）、
+# 不部署、不持有任何凭据——`permissions: contents: read` 是刻意的最小授权，发布仍走
+# `release.py` + `.env.deploy` 那条一次性授权链路。
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch: {}
+  # 依赖全是 pin 版本，不提交就永远不会重跑；CVE 是新增的，所以需要周期核对而不是只在改动时核对。
+  schedule:
+    - cron: '30 18 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.12"  # 必须与 Dockerfile 的 FROM python:3.12-slim 一致，下面有断言
+
+jobs:
+  lint:
+    name: ruff（F + E9）
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      # 版本必须 pin：ruff 的判定集随代际变化，「本地绿、CI 红」会把人引去改代码而不是查版本。
+      - run: python -m pip install --disable-pip-version-check "ruff==0.17.6"
+      - run: ruff check --output-format=github .
+
+  tests:
+    name: 全量 unittest（996+ 项，含 posix-only 的发布流脚本）
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: CI 的 Python 与镜像同口径
+        run: |
+          grep -q "^FROM python:${PYTHON_VERSION}-slim" Dockerfile || {
+            echo "Dockerfile 已换 Python 版本，CI 的 env.PYTHON_VERSION 要同步改"; exit 1; }
+      # 与 Dockerfile 同一批运行时库：opencv（rapidocr 带入）缺 libgl/libxcb 时 import 就炸，
+      # 而这类失败在 Windows 本地根本不会出现。
+      - name: 安装镜像同款系统运行库
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            libgl1 libglib2.0-0 libxcb1 libxcb-shm0 libxcb-render0 libxcb-render-util0 \
+            libxcb-xkb1 libxkbcommon0 libxkbcommon-x11-0 libxext6 libsm6 libice6 \
+            libxrender1 libgomp1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: 安装 requirements.txt（与镜像同一份 pin）
+        run: python -m pip install --disable-pip-version-check -r requirements.txt
+      # 独立进程收集：套件内的同名断言会随 discover 一起消失，这一步不会。
+      - name: 断言用例收集数（防 Ran 0 tests 静默通过）
+        run: python tests/test_ci_collection_floor.py
+      - name: 全量 unittest
+        run: python -m unittest discover -s tests -q
+
+  ui:
+    name: 画廊前端脚本（node）
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      # tests/gallery_race.cjs 直接从 app/gallery_html.py 里抠出那段 JS 在 vm 里跑，
+      # 不需要起服务；它守的是「切分类后旧请求的响应把列表覆盖回去」。
+      - name: 陈旧响应竞态
+        run: node tests/gallery_race.cjs
+
+  audit:
+    name: 依赖 CVE（pip-audit）
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: python -m pip install --disable-pip-version-check "pip-audit==2.10.1"
+      # 只读 pin 清单、解析出传递依赖后查 OSV，不安装任何东西。
+      # 本机跑不了这条（Windows + Python 3.14 下 uvloop 无轮、onnxruntime==1.20.1 无解），
+      # 所以这条从第一天起就是「只在 CI 里成立」的核对——见 docs/OPERATIONS.md。
+      - run: pip-audit -r requirements.txt --progress-spinner off

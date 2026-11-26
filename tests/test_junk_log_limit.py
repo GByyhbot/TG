@@ -70,7 +70,7 @@ class TruncationIsVisibleTests(unittest.TestCase):
         self.assertIn('id="junk-log-note"></p>', page)
 
     def test_polling_updates_the_same_note(self):
-        page = render_junk_page("csrf")
+        render_junk_page("csrf")
         self.assertIn("var logNote = document.getElementById('junk-log-note');", ADMIN_JUNK_JS)
         self.assertIn("logNote.textContent = total > shown.length", ADMIN_JUNK_JS)
         self.assertIn('"log_limit": _junk.LOG_LIMIT', ADMIN_WEB_PY)

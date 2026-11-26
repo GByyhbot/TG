@@ -14,7 +14,7 @@ except ImportError:
     uvloop = None
 
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone, timedelta
+from datetime import timedelta
 from pathlib import Path
 
 from PIL import Image, UnidentifiedImageError
@@ -2698,7 +2698,6 @@ def thumb_workers():
 
 async def generate_thumbnails(repair=False):
     """扫描图库目录，为所有图片生成缩略图（懒生成缓存预热）。repair=True 时校验并修复损坏缩略图。"""
-    from pathlib import Path
     from .thumbs import THUMB_MAX_EDGE, scan_for_thumbnails
     THUMB_WORKERS = thumb_workers()
 

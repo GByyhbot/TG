@@ -12,7 +12,6 @@ import logging
 import os
 import re
 import tempfile
-import threading
 import time
 from functools import wraps
 

@@ -15,7 +15,6 @@ admin.css 曾积累 27 处 `!important`，其中 14 处留在「MP v3 统一控�
 
 import re
 import unittest
-from collections import defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent

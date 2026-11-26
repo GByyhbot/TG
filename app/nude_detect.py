@@ -8,7 +8,6 @@
 
 性能：N100 CPU 单张约 30-65ms；模型懒加载、会话复用。
 """
-import threading
 
 import numpy as np
 from PIL import Image

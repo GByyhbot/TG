@@ -30,7 +30,7 @@
 
 - **分工接缝（已闭合，无遗漏）**：admin.py 的渲染半区（约 L125-2016）后端路只抽查了转义与数据流，该区域的完整 UI/布局/转义审查由前端路承担（M33/M34 等即出自前端路）；botproxy.py 归运维路（O-03、T-02），gallery_html.py 归前端路。两路拼合后无未派发模块。
 - **浏览器级视觉实测未做**（前端路自报）：布局结论来自 CSS 层叠/定位推导，H4/M3/M5/M7 等几何类条目已在 §5 列为待三档实测项。
-- **依赖 CVE 联网核对未做**（运维路自报，无漏洞库可用）：仅盘点版本，不断言存在已知漏洞，已转为批次 7 的 pip-audit CI 建议（见 §5 新增行）。
+- **依赖 CVE 联网核对未做**（运维路自报，无漏洞库可用）：仅盘点版本，不断言存在已知漏洞，已转为批次 7 的 pip-audit CI 建议（见 §5 新增行）。→ 2026-11-26 随批次 7 · T-09 落成 CI 的 `audit` 作业（见 §26）；本机不可验证、首轮结果未回写。
 - **release.sh 在真实 Docker 环境的行为未验证**（运维路自报：现有测试用假 docker 且 Windows 跳过）：发布链路的最终验证只能在 NAS 上做发布演练（见 §5 新增行）。
 - **auth.py（60 行）无逐行深度审查**：其鉴权主体逻辑（common.py 会话派生、admin_web.py CSRF/锁定/限速）已由后端 M-09/L-07 与运维路覆盖，残余风险低。
 - **主审复核边界**：全部「高」级发现逐条实锤/证伪；「中/低」级仅抽查，未逐条复算行号。
@@ -175,7 +175,7 @@
 1. ~~**T-01（当天可做）**：`test_count_consistency.py` 6 个 pytest 风格顶层函数改包 `unittest.TestCase`~~ **已完成（随 `29ea14a`，2026-11-26 复核）**：该模块现在是 `CountConsistencyTests`，`python -m unittest tests.test_count_consistency` → `Ran 6 tests / OK`，已计入发布门禁的 830 项收集数。
 2. **路由级测试**：走完整 ASGI 栈（未登录 303/401、缺 CSRF 拒绝、Basic 与 Cookie 双路径——当前 admin_web 测试直调 endpoint 绕过全部中间件）；botproxy 3 组（见 O-03）；webapi 27 条未测路由中的公开面（/api/categories、/api/random、/api/wallpaper、/api/tags）。**注意（§16）**：不要用 `httpx.ASGITransport`——镜像只 pin `fastapi==0.115.12`，httpx 在未安装的 `standard` extra 里，`tests/` 引用它会让候选镜像门禁直接 `ModuleNotFoundError`；口径改用 `test_gallery_http.py` 的「uvicorn 线程 + urllib」，或先把 httpx 写进 requirements。→ ✅ 2026-11-26 完成（实施记录见 §25；botproxy 三组已随批次 6 的 `tests/test_botproxy_auth.py` 覆盖，本项补的是管理台与公开面）。
 3. **T-04**：AST 抽取+exec 的 3 个 main 函数迁到可导入模块（与批次 9 拆分解耦，先迁纯函数）。
-4. **CI（T-09）**：最小流水线 = `unittest discover`（断言收集数 ≥280，防再出现收集为 0）+ `ruff check` + `pip-audit -r requirements.txt` + `node tests/gallery_race.cjs`（真竞态测试已写好却不在任何自动化里）+ UI 护栏测试（批次 2 建立对比度/字号/断点/z-index/主题/品牌 6 项，批次 3 增文案一致性/灯箱与登录语义/当前页语义/焦点陷阱/innerHTML 拼接/fetch 接入 6 项，共 12 模块）。
+4. **CI（T-09）**：最小流水线 = `unittest discover`（断言收集数 ≥280，防再出现收集为 0）+ `ruff check` + `pip-audit -r requirements.txt` + `node tests/gallery_race.cjs`（真竞态测试已写好却不在任何自动化里）+ UI 护栏测试（批次 2 建立对比度/字号/断点/z-index/主题/品牌 6 项，批次 3 增文案一致性/灯箱与登录语义/当前页语义/焦点陷阱/innerHTML 拼接/fetch 接入 6 项，共 12 模块）。→ ✅ 2026-11-26 完成（实施记录见 §26；阈值按当轮真实数字定为 950，不是原文写的 280）。
 5. **测试质量**：T-06/T-07 全局路由表与缓存状态改 patch；29 个钉文本用例在文档标注「结构护栏」属性（T-05）。
 6. **L14 传输压缩重做（批次 4 撤回，见 §16）**：两条可选路径——(a) 升 `fastapi`/`starlette` pin 到排除表含 image/video/audio/font 的版本；(b) 自写 content-type 白名单中间件（`text/*`、`application/javascript`、`application/json`、`image/svg+xml`），不依赖 Starlette 内部表。无论哪条，都必须**在候选镜像内**测 `image/jpeg` 响应无 `content-encoding`，而不是拿本机 site-packages 当依据。
 
@@ -885,4 +885,44 @@ UnboundLocalError: cannot access local variable 'pool' where it is not associate
 
 ---
 
-*证据报告：[backend.md](docs/review/2026-11-24/backend.md) · [frontend.md](docs/review/2026-11-24/frontend.md) · [ops.md](docs/review/2026-11-24/ops.md)（H1 已标注证伪）。本方案自 2026-11-24 起按批次实施，进度见 §11-§25。*
+## 26. 2026-11-26 第十六轮实施记录（批次 7 · 第 4 项 CI 最小流水线 T-09）
+
+**做了什么**：新增 3 个文件、清掉 16 个文件的死导入，把「改完代码要等 NAS 构建才知道红不红」这段空窗补成 push 即验。运维侧口径见 [OPERATIONS.md · 持续集成](docs/OPERATIONS.md)。
+
+- `.github/workflows/ci.yml`：四个互相独立的作业——`lint`（`ruff==0.17.6`，版本 pin 死：判定集会随代际变化，「本地绿 CI 红」会把人引去改代码而不是查版本）、`tests`（Python 3.12 + 镜像同款 apt 运行库 + `pip install -r requirements.txt` + 收集数断言 + `python -m unittest discover -s tests -q`）、`ui`（`node tests/gallery_race.cjs`）、`audit`（`pip-audit -r requirements.txt`）。触发 = push/PR 到 `main`、手动、每周一 `18:30 UTC` 定时；`permissions: contents: read`，无 secrets、不部署、不构建生产镜像（`vendor/gpu/*.deb` 不入库，上下文本来就不完整）。
+- `ruff.toml`（新）：`select = ["E9", "F"]`、`line-length = 120`、`target-version = "py312"`，排除 `data/`、`vendor/`、`clip_model/`、`.zwork/` 等非源码目录。
+- `tests/test_ci_collection_floor.py`（新，共收集 2 / 通过 2 / 跳过 0）：`MIN_COLLECTED = 950` 与判定函数的**唯一来源**，既当用例跑（本地全量 + 候选镜像门禁），也可当独立进程跑（CI 用它，退出码非 0 即红）。
+- `.dockerignore`：补 `.github/` 与 `ruff.toml` 两条「不参与构建」；`tests/test_build_context_ignore.py` + `test_release_readiness.py` + `test_config_mount.py` 三个模块共收集 34 项、通过 34、跳过 0。
+
+**为什么阈值不是原文的 280**：本轮实测本地 `discover -s tests` **共收集 998、跳过 5、通过 993**（`Ran 998 tests in 46.4s / OK (skipped=5)`，其中 998 已含本模块自身 2 项）。280 是批次 2 时代的数字，早已作废；取 950 留 48 项余量，允许「合并前删几个冗余用例」，拦的是塌方式减少而不是质量线。
+
+**两处落点而不是一处**：`unittest discover` 在**一个用例都没收集到**时打印 `Ran 0 tests` 并返回 0，门禁会把它读成全绿。把下限写成套件内的用例只能覆盖「用例被批量删除」，覆盖不了「discover 本身坏掉」——那种情况下这条断言会随所有用例一起消失。所以 CI 额外用独立进程跑同一份判定。
+
+**lint 的取舍（不是「风格不重要」）**：全规则画像 2073 项 = `E501` 1959（按 120 列仍剩 443）+ `F401` 16 + `F841` 3 + `F811` 1 + `E402` 27 + `E702` 21 + `B904` 18 + 其余；`F821` 为 0。F 组是本轮唯一真实造成过线上缺陷的类别（`6e7e862` 让 `/api/random?type=` 的 `pool` 在分支里未绑定 → 公开接口长期 500，见 §25）。清零后 `ruff check .` = `All checks passed!`，门禁**从第一天就是绿的**，拦新引入的而不是早就在的；行长与风格类另起一轮，否则会把几个批次的安全改动混进同一个 diff。
+
+**清掉的 20 项 F**：`app/` 6 处（`admin.py` 两个函数里的 `import yaml`——`_update_config` 才是真正写配置的地方、`ai_classify.py` 与 `nude_detect.py` 的 `threading`、`channel_guard.py` 的 `time`、`junk_detect.py` 的 `logging`、`main.py` 的 `datetime`/`timezone`（`timedelta` 仍在用，只删前两个）与 `generate_thumbnails()` 里冗余的 `from pathlib import Path`）；`tests/` 14 处（F401 9 + F811 1 + F841 3，其中 `test_admin_page_routes.py` 是模块级与 `setUp()` 各 import 一次 `tempfile`，删函数内那条）。删之前逐个用 AST 确认目标函数体内没有别的引用点，`test_ui_control_scoping.py:246` 与 `test_junk_log_limit.py:73` 两条 F841 分别按「纯函数调用整行删掉」和「保留调用、去掉绑定（它仍是"渲染不抛异常"的冒烟）」处理。行尾未被改动（16 个文件仍全是 CRLF，`grep -c $'\r'` 与 `wc -l` 相等）。
+
+**变异核对 6/6 CAUGHT**：
+
+| 变异 | 期望 | 实测 |
+| --- | --- | --- |
+| `MIN_COLLECTED` 抬到 5000 | 独立进程 rc=1 | `FAIL: 共收集 998 项，低于下限 5000…` |
+| pattern 匹配不到任何文件（discover 空跑的原始形状） | 判红且 `loader.errors` 为空 | 套件内 `test_floor_rejects_a_silent_empty_discovery` 通过 |
+| 临时写入 `return pool_not_bound_anywhere` | ruff rc=1 且报 `F821` | `Found 1 error.`（还原后回到 `All checks passed!`） |
+| `PYTHON_VERSION` 改 3.11 | 口径断言 rc=1 | `Dockerfile 已换 Python 版本，CI 的 env.PYTHON_VERSION 要同步改` |
+| 把 `imageRequestId` 整体改名 | node rc≠0 | rc=1（抠段失败 → `ctx.loadImages is not a function`） |
+| 只删 `if(requestId!==imageRequestId||…)` 里的序号守卫 | node rc≠0 | rc=1 `AssertionError [ERR_ASSERTION]`——这条才是**语义级**证据：陈旧响应真的会写回列表 |
+
+工作流本身的可执行部分逐条核过：YAML `yaml.safe_load` 通过（4 作业齐全），10 个 `run:` 块全部 `bash -n` rc=0，parity grep 对当前 `Dockerfile` rc=0，`node tests/gallery_race.cjs` rc=0，`python tests/test_ci_collection_floor.py` rc=0。
+
+**明确未做（诚实记录）**：
+1. **工作流从未真实运行过**——四个作业的首次通过/失败要等一次 push 授权。`tests` 作业在 Linux 上会真跑 `test_release_flow`（5 项 `requires bash`，本地那 5 个跳过全部来自它），结果未知；同理 apt 装齐后是否还有 import 缺口，也只能由首次运行回答。
+2. **`pip-audit` 本机不可验证**，依据是两条实测而不是「没试」：Windows + Python 3.14 下解析 `requirements.txt` 先撞 `RuntimeError: uvloop does not support Windows at the moment`，把 uvloop 剔掉后又撞 `onnxruntime==1.20.1` 对 3.14 无解（候选从 1.24.1 起）。Linux + 3.12 与生产镜像同口径，能解析（镜像本身就是这份 pin 装出来的），所以这条核对从建立起就只在 CI 里成立；有没有 CVE 要等首轮。
+3. **一次 `errors=1` 未能复现**：本轮某次 `discover -s tests -v` 经 `| grep | head -12` 的输出末尾是 `FAILED (errors=1, skipped=5)`。之后 4 次完整重跑（`-v` 落盘、无管道截断）都是 `Ran 998 / OK (skipped=5)`，5 个时序敏感模块（`test_admin_asgi_stack`/`test_webapi_public_http`/`test_graceful_shutdown`/`test_gallery_http`/`test_lazy_thumb_lane`，共 64 项）连跑 6 轮全绿。最可能的解释是 `head` 提前关管道导致写 stdout 失败被计入 error，但**没有取到那一轮的用例名，不能当结论**；CI 的 `-q` 输出完整落盘，真复发时会直接给出名字。
+4. `.ruff_cache/` **不需要**再往 `.gitignore` 里加：ruff 会在缓存目录自建 `.ruff_cache/.gitignore`（内容 `*`），`git check-ignore` 与 `git status` 都证实它已被挡住。
+
+**批次 7 下一项**：#70 L14 传输压缩重做——无论走升 pin 还是自写 content-type 白名单中间件，都必须在**候选镜像内**实测 `image/jpeg` 无 `content-encoding`（§16 的撤回依据就是本机 site-packages 与镜像 pin 不一致）。
+
+---
+
+*证据报告：[backend.md](docs/review/2026-11-24/backend.md) · [frontend.md](docs/review/2026-11-24/frontend.md) · [ops.md](docs/review/2026-11-24/ops.md)（H1 已标注证伪）。本方案自 2026-11-24 起按批次实施，进度见 §11-§26。*

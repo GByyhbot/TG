@@ -1,6 +1,5 @@
 import ast
 import asyncio
-import errno
 import logging
 from pathlib import Path
 import sqlite3

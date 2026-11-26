@@ -1,0 +1,29 @@
+# 批次 7 · T-09：CI 的 lint 配置（ruff）。
+#
+# 只门禁 F（pyflakes：未定义名、未使用导入、无效赋值）与 E9（语法/缩进错误）。
+# 理由不是「风格不重要」，而是可核对的性价比：
+# - F 组是本轮唯一真实造成过线上缺陷的规则类。`6e7e862` 让 `/api/random?type=` 的 `pool`
+#   在分支里未绑定，公开接口长期 500（见 IMPROVEMENT_PLAN.md §25），F821 就是那一类。
+# - E501（行长）在现存代码里有 1959 处（按 ruff 默认 88 列；按本文件的 120 列仍有 443 处），
+#   一次性改完会把 6 个批次的安全改动混进同一个 diff，让「这次发布改了什么」无法核对；
+#   将来要收也应当单独一轮、按目录推进。
+# - 其余规则（E4xx/E7xx/B9xx）现状 80+ 处，同样属于先记账不先还。
+#
+# 全量画像（2026-11-26，ruff 0.17.6）：2073 项，其中 F401 16 / F841 3 / F811 1 / F821 0。
+# 本文件写下时那 20 项 F 已清零（`ruff check .` = All checks passed），门禁从第一天就是绿的，
+# 它拦的是「新引入的」而不是「早就在的」。
+line-length = 120
+target-version = "py312"  # 与 Dockerfile 的 python:3.12-slim 同口径
+src = ["app", "tests"]
+extend-exclude = [
+  "data",       # 运行数据、模型与备份，不是源码
+  "vendor",     # GPU 驱动 deb 的下载目录
+  "clip_model",
+  ".zwork",     # 本地一次性脚本与虚拟环境
+  ".zcode",
+  ".venv",
+  "venv",
+]
+
+[lint]
+select = ["E9", "F"]

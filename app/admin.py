@@ -1946,7 +1946,6 @@ class AdminServer:
         self._update_config(mutator)
         return self._load_cleanup()
     def _save_tag_rules(self, rules):
-        import yaml
         normalized = []
         for r in rules or []:
             if not isinstance(r, dict):
@@ -2092,7 +2091,6 @@ class AdminServer:
         return new_cfg
     def _apply_ai_thresholds(self, thresholds):
         """备份配置后应用验证集筛选出的可靠逐标签阈值。"""
-        import yaml
         normalized = {}
         for label, value in dict(thresholds or {}).items():
             label = str(label or "").strip()

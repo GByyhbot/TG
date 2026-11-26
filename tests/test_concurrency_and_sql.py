@@ -377,7 +377,6 @@ class ImagePagingTests(unittest.TestCase):
                             f'L-25：{name} 未使用窄列游标')
 
     def test_curve_cache_reused_until_scores_change(self):
-        data_dir = Path(self.temp.name)
         metric = {'label': '黑丝', 'threshold': 0.42}
         items = [{'label': '黑丝', 'image_id': i, 'reviewed': True,
                   'expected': i % 2 == 0, 'score': 0.3 + i / 100} for i in range(1, 21)]
