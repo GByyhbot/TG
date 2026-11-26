@@ -17,6 +17,7 @@ import asyncio
 import base64
 import http.cookiejar
 import os
+import re
 import socket
 import tempfile
 import threading
@@ -143,7 +144,13 @@ class _StackMixin(unittest.TestCase):
             None,
         )
 
-        cls.routes_snapshot = list(webapi.web_app.router.routes)
+        route_patch = patch.object(webapi.web_app.router, 'routes',
+                                   list(webapi.web_app.router.routes))
+        cache_patch = patch.object(webapi, '_PUBLIC_KEY_CACHE', {})
+        route_patch.start()
+        cache_patch.start()
+        cls.addClassCleanup(route_patch.stop)
+        cls.addClassCleanup(cache_patch.stop)
         webapi.mount_admin_router(cls.server)
         cls.sock = socket.socket()
         cls.sock.bind((CLIENT_ADDRESS, 0))
@@ -172,9 +179,6 @@ class _StackMixin(unittest.TestCase):
         cls.uvicorn.force_exit = True
         cls.thread.join(timeout=10)
         cls.sock.close()
-        # 中间件与路由是进程级状态，必须原样还回去，否则同进程后续测试会被多挂一份 /admin。
-        webapi.web_app.router.routes[:] = cls.routes_snapshot
-        webapi._PUBLIC_KEY_CACHE.clear()
         webapi.close_all_read_conns()
 
     def setUp(self):
@@ -248,6 +252,44 @@ def _csrf_from_html(html_text):
         html_text.split('name="csrf" value="', 1)[1].split('"', 1)[0]
     ) if 'name="csrf" value="' in html_text else ''
     return found
+
+
+class AdminStackCspTests(_StackMixin):
+    PAGE_ROUTES = (
+        '/admin', '/admin/categories', '/admin/tag-rules', '/admin/ai-classify',
+        '/admin/api', '/admin/stats', '/admin/export', '/admin/junk',
+        '/admin/similar', '/admin/trash',
+    )
+
+    def test_every_admin_response_uses_external_scripts_only(self):
+        login = self.fetch('/admin')
+        self.assertEqual(200, login.status)
+        self.assertIn("script-src 'self';", login.headers.get('Content-Security-Policy', ''))
+        self.assertNotIn("script-src 'self' 'unsafe-inline'", login.headers.get('Content-Security-Policy', ''))
+        self.assertEqual([], re.findall(r'<script\b(?![^>]*\bsrc=)[^>]*>', login.body))
+        self.assertEqual([], re.findall(r'\bon(?:click|submit|error|keydown)\s*=', login.body))
+        self.assertEqual(303, self.login().status)
+
+        for path in self.PAGE_ROUTES:
+            with self.subTest(path=path):
+                result = self.fetch(path)
+                self.assertEqual(200, result.status)
+                csp = result.headers.get('Content-Security-Policy', '')
+                self.assertIn("script-src 'self';", csp)
+                self.assertNotIn('unsafe-inline', csp.split('script-src', 1)[1].split(';', 1)[0])
+                self.assertEqual([], re.findall(r'<script\b(?![^>]*\bsrc=)[^>]*>', result.body))
+                self.assertEqual([], re.findall(r'\bon(?:click|submit|error|keydown)\s*=', result.body))
+
+    def test_trash_script_is_external_versioned_and_served(self):
+        self.assertEqual(303, self.login().status)
+        page = self.fetch('/admin/trash')
+        match = re.search(r'<script src="(/trash\.js\?v=[0-9a-f]{8})"></script>', page.body)
+        self.assertIsNotNone(match, page.body[-500:])
+        script = self.fetch(match.group(1))
+        self.assertEqual(200, script.status)
+        self.assertIn('application/javascript', script.headers.get('Content-Type', ''))
+        self.assertIn('function loadMore', script.body)
+        self.assertIn('immutable', script.headers.get('Cache-Control', ''))
 
 
 class AdminStackAuthTests(_StackMixin):

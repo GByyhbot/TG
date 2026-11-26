@@ -19,6 +19,7 @@ STATIC_DIR = ROOT / "app" / "static"
 
 SIMILAR_HTML = (STATIC_DIR / "similar.html").read_text(encoding="utf-8")
 TRASH_HTML = (STATIC_DIR / "trash.html").read_text(encoding="utf-8")
+TRASH_JS = (STATIC_DIR / "trash.js").read_text(encoding="utf-8")
 SIMILAR_JS = (STATIC_DIR / "similar.js").read_text(encoding="utf-8")
 LOGIN_HTML = (ROOT / "app" / "login_html.py").read_text(encoding="utf-8")
 UI_CSS = (STATIC_DIR / "ui.css").read_text(encoding="utf-8")
@@ -91,9 +92,9 @@ class TrashSkeletonTests(unittest.TestCase):
         self.assertIn(".trash-skel .sk-img { display:block; width:100%; height:190px", TRASH_HTML)
 
     def test_load_always_drops_the_skeleton(self):
-        self.assertIn("finally { dropSkeletons();", TRASH_HTML)
-        self.assertIn("grid.querySelectorAll('.trash-skel')", TRASH_HTML)
-        self.assertIn("grid.removeAttribute('aria-busy')", TRASH_HTML)
+        self.assertIn("finally { dropSkeletons();", TRASH_JS)
+        self.assertIn("grid.querySelectorAll('.trash-skel')", TRASH_JS)
+        self.assertIn("grid.removeAttribute('aria-busy')", TRASH_JS)
 
 
 class LoginQrSkeletonTests(unittest.TestCase):

@@ -93,9 +93,11 @@ class PublicAPIHTTPTests(unittest.TestCase):
                                 (cls.image_ids['dog/c.jpg'], '蓝狗', 'ai'))
 
         routes = list(webapi.web_app.router.routes)
-        cls.routes_snapshot = routes
-        cls.addClassCleanup(lambda: webapi.web_app.router.routes.__setitem__(slice(None), routes))
-        webapi.web_app.router.routes[:] = [r for r in routes if getattr(r, 'path', None) != '/images']
+        route_patch = patch.object(
+            webapi.web_app.router, 'routes',
+            [r for r in routes if getattr(r, 'path', None) != '/images'])
+        route_patch.start()
+        cls.addClassCleanup(route_patch.stop)
         from fastapi.staticfiles import StaticFiles
         webapi.web_app.mount('/images', StaticFiles(directory=cls.library))
 
@@ -134,13 +136,10 @@ class PublicAPIHTTPTests(unittest.TestCase):
         webapi.close_all_read_conns()
 
     def setUp(self):
-        # 全是进程级缓存：不逐个清，用例之间会互相看到对方的图库池、标签计数、密钥与限流窗口。
-        webapi._MEDIA_POOL_CACHE['ts'] = 0
-        webapi._MEDIA_POOL_CACHE['pool'] = []
-        webapi._TAG_COUNTS_CACHE['ts'] = 0
-        webapi._TAG_COUNTS_CACHE['items'] = []
-        webapi._PUBLIC_KEY_CACHE.clear()
-        webapi._RATE_BUCKETS.clear()
+        self.enterContext(patch.object(webapi, '_MEDIA_POOL_CACHE', {'ts': 0, 'pool': []}))
+        self.enterContext(patch.object(webapi, '_TAG_COUNTS_CACHE', {'ts': 0, 'items': []}))
+        self.enterContext(patch.object(webapi, '_PUBLIC_KEY_CACHE', {}))
+        self.enterContext(patch.object(webapi, '_RATE_BUCKETS', {}))
 
     def fetch(self, path, headers=None, follow=False, timeout=10):
         # Location 给的是绝对地址，不能再拼一次 base（拼了会请求

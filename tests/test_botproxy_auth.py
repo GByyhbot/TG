@@ -59,9 +59,9 @@ class BotProxyCase(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         os.environ.pop("TG_BOTPROXY_AUTH", None)
-        with botproxy._CONFIG_CACHE_LOCK:
-            botproxy._CONFIG_CACHE["signature"] = None
-            botproxy._CONFIG_CACHE["data"] = ()
+        cache_patch = patch.object(botproxy, "_CONFIG_CACHE", {"signature": None, "data": ()})
+        cache_patch.start()
+        self.addCleanup(cache_patch.stop)
         self.write('botproxy:\n  enabled: true\n  auth_enabled: true\n  auth_token: "%s"\n' % TOKEN)
 
     def write(self, text):

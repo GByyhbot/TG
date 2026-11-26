@@ -1,6 +1,6 @@
 // M11：整包 IIFE——以前 17 个函数与 `form`/`dirty`/`PICKER_DATA` 直接落在 window 上，
 // 任何后加载的脚本都能撞名（`form`、`running`、`api` 都是常见名），也开不了 CSP。
-// 页内 onclick 只允许走 window.TGAdmin 这一个出口，其余全是闭包私有。
+// 分类按钮通过事件委派接线，避免依赖 CSP 会拦截的内联 onclick。
 (function () {
 'use strict';
 
@@ -350,6 +350,20 @@ if (refreshButton) {
 // 主题切换由全局 ui-theme.js 统一处理（避免双绑定）。
 filterRows();
 
+// 分类按钮通过事件委派接线，避免依赖 CSP 会拦截的内联 onclick。
+document.addEventListener('click', function(e){
+  var btn = e.target && e.target.closest ? e.target.closest('[data-tg-admin-action]') : null;
+  if (!btn) return;
+  switch (btn.getAttribute('data-tg-admin-action')) {
+    case 'remove-row': removeRow(btn); break;
+    case 'open-channel-picker': openChannelPicker(btn); break;
+    case 'batch-enable': batchToggle(true); break;
+    case 'batch-disable': batchToggle(false); break;
+    case 'toggle-disabled': toggleShowDisabled(); break;
+    case 'add-row': addRow(); break;
+  }
+});
+
 document.addEventListener('click', function(e){
   var t = e.target;
   var btn = t && t.closest ? t.closest('.copy-btn') : null;
@@ -553,5 +567,4 @@ document.addEventListener('keydown', function (e) {
   input.addEventListener('input', () => set(''));
 })();
 
-window.TGAdmin = {removeRow, addRow, batchToggle, toggleShowDisabled, openChannelPicker};
 })();

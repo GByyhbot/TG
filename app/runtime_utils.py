@@ -64,6 +64,18 @@ def working_memory_bytes():
     return used
 
 
+def anon_memory_bytes():
+    """Anonymous memory excludes reclaimable file cache; unavailable stays unknown."""
+    for path in (Path('/sys/fs/cgroup/memory.stat'),
+                 Path('/sys/fs/cgroup/memory/memory.stat')):
+        try:
+            stats = dict(line.split() for line in path.read_text().splitlines())
+            return int(stats['anon'])
+        except (OSError, ValueError, KeyError):
+            pass
+    return None
+
+
 def memory_limit_bytes():
     for path in (Path("/sys/fs/cgroup/memory.max"),
                  Path("/sys/fs/cgroup/memory/memory.limit_in_bytes")):

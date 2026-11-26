@@ -2,7 +2,7 @@
 """L14 重做（批次 7 第 6 项）：自写 content-type 白名单的 gzip 中间件。
 
 为什么不用 `starlette.middleware.gzip.GZipMiddleware`（批次 4 撤回 L14 的原因，见 §16）：
-镜像 pin 是 `fastapi==0.115.12` → starlette 0.46.x，那个版本的
+批次 4 当时的镜像 pin 是 `fastapi==0.115.12` → starlette 0.46.x，那个版本的
 `DEFAULT_EXCLUDED_CONTENT_TYPES` 只有 `("text/event-stream",)`，构造参数也不接受排除表，
 判定是 `content_type.startswith(排除表)`。挂上去等于给 1 核容器安排给 JPEG/WebP/缩略图/视频
 逐张压缩的活。本机装的 starlette 1.6 有长排除表，所以本地测不出这个问题——这条差异本身就是

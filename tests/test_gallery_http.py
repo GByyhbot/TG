@@ -35,10 +35,13 @@ class GalleryHTTPTests(unittest.TestCase):
                 dhash=None, width=32, height=32, size_bytes=100)
             db.close()
             routes = list(webapi.web_app.router.routes)
+            self.enterContext(patch.object(
+                webapi.web_app.router, 'routes',
+                [r for r in routes if getattr(r, 'path', None) != '/images']))
+            self.enterContext(patch.object(webapi, '_PUBLIC_KEY_CACHE', {}))
             server = None
             thread = None
             try:
-                webapi.web_app.router.routes[:] = [r for r in routes if getattr(r, 'path', None) != '/images']
                 webapi.web_app.mount('/images', StaticFiles(directory=library))
                 with patch.dict(os.environ, TG_DATA_DIR=str(root), TG_CONFIG=str(config),
                                 TG_ADMIN_PASSWORD='integration-password'), \
@@ -111,5 +114,3 @@ class GalleryHTTPTests(unittest.TestCase):
                     server.should_exit = True
                 if thread:
                     thread.join(5)
-                webapi.web_app.router.routes[:] = routes
-                webapi._PUBLIC_KEY_CACHE.clear()

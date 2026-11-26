@@ -4,9 +4,9 @@
      uiAlert(msg)                     → 关闭即 resolve
      uiConfirm(msg, {danger, okText}) → bool（确定 true / 取消·Esc·遮罩 false）
      uiPrompt(msg, def)               → string | null
-   表单辅助（服务端渲染表单的内联处理器用）：
-     uiConfirmSubmit(event, msg, {danger})  — form onsubmit；确认后放行提交
-     uiConfirmClick(event, msg, {danger})   — 按钮 onclick；确认后 requestSubmit(submitter)
+   表单辅助（服务端 data-* 属性，经事件委派调用，兼容严格 CSP）：
+     uiConfirmSubmit(event, msg, {danger})  — form 提交确认
+     uiConfirmClick(event, msg, {danger})   — 按钮提交确认
    弹层辅助（供灯箱/选择器等自绘弹层复用）：
      uiTrapFocus(container, {restore}) → release() — Tab 循环 + 背景 main 设 inert
    样式在 ui.css（.ui-dialog-*），令牌靛夜系；Esc/点遮罩 = 取消；
@@ -107,6 +107,19 @@
     setTimeout(() => { try { focusEl.focus(); if (opts.input !== undefined) inputEl.select(); } catch (_) { /* 元素可能已移除 */ } }, 0);
     return new Promise(resolve => { activeResolve = resolve; });
   }
+
+  document.addEventListener('submit', function (event) {
+    const form = event.target.closest('[data-ui-confirm-submit]');
+    if (!form) return;
+    window.uiConfirmSubmit(event, form.getAttribute('data-ui-confirm-submit'),
+      {danger: form.hasAttribute('data-ui-danger')});
+  });
+  document.addEventListener('click', function (event) {
+    const button = event.target.closest('[data-ui-confirm]');
+    if (!button) return;
+    window.uiConfirmClick(event, button.getAttribute('data-ui-confirm'),
+      {danger: button.hasAttribute('data-ui-danger')});
+  });
 
   window.uiAlert = function (msg, opts) {
     opts = opts || {};

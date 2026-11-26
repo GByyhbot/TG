@@ -180,6 +180,8 @@ class TrashPageContractTests(unittest.TestCase):
     def setUp(self):
         html = (Path(review.__file__).resolve().parent / "static" / "trash.html").read_text(encoding="utf-8")
         self.html = html
+        static = Path(review.__file__).resolve().parent / "static"
+        self.js = (static / "trash.js").read_text(encoding="utf-8")
 
     def test_sentinel_and_button_exist(self):
         self.assertIn('id="trash-sentinel"', self.html)
@@ -188,15 +190,17 @@ class TrashPageContractTests(unittest.TestCase):
         self.assertIn('id="trash-more-meta"', self.html)
 
     def test_observer_with_button_fallback(self):
-        self.assertIn("'IntersectionObserver' in window", self.html)
-        self.assertIn("observer.observe(el('trash-sentinel'))", self.html)
-        self.assertIn("el('trash-more').onclick = loadMore", self.html)
+        self.assertIn("'IntersectionObserver' in window", self.js)
+        self.assertIn("observer.observe(el('trash-sentinel'))", self.js)
+        self.assertIn("el('trash-more').onclick = loadMore", self.js)
+        self.assertIn('<script src="/trash.js', self.html)
+        self.assertNotIn('<script>', self.html)
 
     def test_pages_append_instead_of_rebuilding(self):
-        self.assertIn("function appendItems(items)", self.html)
-        self.assertIn("const data = await tgFetch(pageQuery(loaded, pageSize)", self.html)
-        self.assertIn("if (busy || !hasMore) return;", self.html)
-        self.assertIn("pageQuery(0, Math.max(pageSize, loaded))", self.html)
+        self.assertIn("function appendItems(items)", self.js)
+        self.assertIn("const data = await tgFetch(pageQuery(loaded, pageSize)", self.js)
+        self.assertIn("if (busy || !hasMore) return;", self.js)
+        self.assertIn("pageQuery(0, Math.max(pageSize, loaded))", self.js)
 
     def test_offscreen_cards_skip_rendering(self):
         self.assertRegex(

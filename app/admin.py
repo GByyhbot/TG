@@ -3,7 +3,6 @@ import base64
 import binascii
 import hmac
 import html
-import json
 import logging
 import os
 import re
@@ -115,14 +114,8 @@ def _rule_value(rules, key):
     return html.escape(str(value), quote=True) if value != "" else ""
 
 
-def _js_attr(text):
-    """把文案变成能安全放进 onclick 属性里的 JS 字符串（M34）。
-
-    两层转义各管一件事：`json.dumps` 处理 JS 层的引号与反斜杠，
-    `html.escape(quote=True)` 处理属性层的 `"`；浏览器解析属性时先解码 HTML 实体，
-    所以 JS 拿到的仍是原文。只写 `html.escape` 不够——标签名里的 `'` 会截断单引号字符串。
-    """
-    return html.escape(json.dumps(str(text), ensure_ascii=False), quote=True)
+def _confirm_attr(text):
+    return html.escape(str(text), quote=True)
 
 
 BACKEND_TEXT_MAP = {'ov-gpu': '核显 GPU（OpenVINO）', 'ort-cpu': 'CPU（onnxruntime）'}
@@ -218,7 +211,7 @@ def _render_dashboard(status, csrf_token, backups=None):
         safe_label = html.escape(str(job.get("label", "")), quote=True)
         return (
             ' <form method="post" action="/admin/tasks/cancel" class="job-cancel-form" '
-            'onsubmit="return uiConfirmSubmit(event,\'确定取消任务「%s」？\');">'
+            'data-ui-confirm-submit="确定取消任务「%s」？">'
             '<input type="hidden" name="csrf" value="%s">'
             '<input type="hidden" name="label" value="%s">'
             '<button type="submit" class="job-cancel-btn">取消</button></form>'
@@ -269,7 +262,7 @@ def _render_dashboard(status, csrf_token, backups=None):
 
           <div><b>配置备份</b><small>恢复前会再备份一次当前配置</small></div>
 
-          <form method="post" action="/restore" class="restore" onsubmit="return uiConfirmSubmit(event,'恢复后将覆盖当前配置，确认继续？',{{danger:true}})">
+          <form method="post" action="/restore" class="restore" data-ui-confirm-submit="恢复后将覆盖当前配置，确认继续？" data-ui-danger="true">
 
             <input type="hidden" name="csrf" value="{token}">
 
@@ -485,7 +478,7 @@ def _category_row_html(*, index=0, name="", category="", sources=(), enabled=Tru
 
                 <div class="row-identity"><span class="row-index" aria-hidden="true">#{index + 1:02d}</span><div><h3 class="row-title" id="category-title-{index}">{title}</h3><div class="row-meta"><span class="status {status_class}"><i></i>{state}</span><span class="count">{int(counts.get(str(category), 0))} 张</span><span class="source-count">{len(raw_sources)} 个来源</span></div></div></div>
 
-                <button type="button" class="danger" onclick="TGAdmin.removeRow(this)" aria-label="删除分类 {title}">删除</button>
+                <button type="button" class="danger" data-tg-admin-action="remove-row" aria-label="删除分类 {title}">删除</button>
 
               </div>
 
@@ -497,7 +490,7 @@ def _category_row_html(*, index=0, name="", category="", sources=(), enabled=Tru
 
               <label class="field wide"><span>频道来源</span>
 
-                <textarea class="sources-input" name="sources_{index}" rows="4"{sources_attrs} placeholder="@channel_name&#10;https://t.me/channel_name&#10;-1001234567890">{sources_text}</textarea><div class="sources-actions"><button type="button" class="picker-btn" onclick="TGAdmin.openChannelPicker(this)">从我的频道选择</button></div><small>每行一个 @用户名、t.me 链接或频道 ID</small>{sources_err}
+                <textarea class="sources-input" name="sources_{index}" rows="4"{sources_attrs} placeholder="@channel_name&#10;https://t.me/channel_name&#10;-1001234567890">{sources_text}</textarea><div class="sources-actions"><button type="button" class="picker-btn" data-tg-admin-action="open-channel-picker">从我的频道选择</button></div><small>每行一个 @用户名、t.me 链接或频道 ID</small>{sources_err}
 
               </label>
 
@@ -579,7 +572,7 @@ def _render_categories_section(csrf_token, rows):
 
         <div class="toolbar-meta" aria-live="polite"><span id="result-count">{len(rows)} 个分类</span><span class="dirty-indicator" id="dirty-indicator" hidden>有未保存修改</span></div>
 
-        <div class="toolbar-actions"><button type="button" class="secondary" onclick="TGAdmin.batchToggle(true)">全部启用</button><button type="button" class="secondary" onclick="TGAdmin.batchToggle(false)">全部停用</button><button type="button" class="secondary" id="toggle-disabled" onclick="TGAdmin.toggleShowDisabled()">隐藏停用</button><button type="button" class="secondary" onclick="TGAdmin.addRow()">＋ 新增分类</button><button type="submit" class="primary">保存并应用</button></div>
+        <div class="toolbar-actions"><button type="button" class="secondary" data-tg-admin-action="batch-enable">全部启用</button><button type="button" class="secondary" data-tg-admin-action="batch-disable">全部停用</button><button type="button" class="secondary" id="toggle-disabled" data-tg-admin-action="toggle-disabled">隐藏停用</button><button type="button" class="secondary" data-tg-admin-action="add-row">＋ 新增分类</button><button type="submit" class="primary">保存并应用</button></div>
 
       </div>
 
@@ -953,7 +946,7 @@ def render_tag_rules_page(
             f'<input type="hidden" name="index" value="{idx}">'
             f'{_tag_rule_fields(r)}'
             f'<div class="rule-actions"><button type="submit" class="btn primary">保存</button>'
-            f'<button type="submit" formaction="/admin/tag-rules/delete" class="btn danger" formnovalidate onclick="return uiConfirmClick(event,\'确定删除该规则？删除后不可恢复。\',{{danger:true}})">删除</button></div>'
+            f'<button type="submit" formaction="/admin/tag-rules/delete" class="btn danger" formnovalidate data-ui-confirm="确定删除该规则？删除后不可恢复。" data-ui-danger="true">删除</button></div>'
             f'</form>'
         )
     if not rows_html:
@@ -1108,7 +1101,7 @@ def render_ai_validation_section(
           <button class="btn"{generate_disabled}>{generate_text}</button>
         </form>
         <form id="ai-validation-reset" method="post" action="/admin/ai-classify/validation/reset"
-              onsubmit="return uiConfirmSubmit(event,'将删除全部 {reviewed} 条复核记录并重新生成第一轮候选（旧数据自动备份为 archive），确定继续？',{{danger:true}})">
+              data-ui-confirm-submit="将删除全部 {reviewed} 条复核记录并重新生成第一轮候选（旧数据自动备份为 archive），确定继续？" data-ui-danger="true">
           <input type="hidden" name="csrf" value="{_html.escape(csrf_token, quote=True)}">
           <button class="btn danger" {' disabled' if generation_running else ''}>重置验证集重新开始</button>
         </form>
@@ -1186,14 +1179,14 @@ def render_ai_classify_page(
             continue
         p = str(it.get("prompt") or "").strip()
         th = strict.get(n, "")
-        del_confirm = _js_attr(
+        del_confirm = _confirm_attr(
             f'确定删除标签「{n}」？已打该标签的图片不受影响，但后续不再识别该标签。')
         label_rows += (
             "<tr>"
             f'<td><input type="text" name="label_name" value="{_html.escape(n, quote=True)}"></td>'
             f'<td><textarea class="ai-prompt" name="label_prompt" rows="2" placeholder="使用具体中文描述，重建向量后生效">{_html.escape(p)}</textarea></td>'
             f'<td><input class="ai-threshold" type="number" step="0.01" min="0" max="1" name="label_threshold" value="{_html.escape(str(th), quote=True)}" placeholder="阈值（缺失用 0.42）"></td>'
-            f'<td><button type="submit" formaction="/admin/ai-label/delete" formnovalidate name="label" value="{_html.escape(n, quote=True)}" class="btn danger" onclick="return uiConfirmClick(event,{del_confirm},{{danger:true}})">删除</button></td>'
+            f'<td><button type="submit" formaction="/admin/ai-label/delete" formnovalidate name="label" value="{_html.escape(n, quote=True)}" class="btn danger" data-ui-confirm="{del_confirm}" data-ui-danger="true">删除</button></td>'
             "</tr>"
         )
     ai_result = ai_result or {}
@@ -1374,7 +1367,7 @@ def render_ai_classify_page(
     apply_threshold_button = (
         f'<form method="post" action="/admin/ai-classify/validation/apply-thresholds" class="rule-actions">'
         f'<input type="hidden" name="csrf" value="{_html.escape(csrf_token, quote=True)}">'
-        f'<button class="btn" onclick="return uiConfirmClick(event,\'仅应用样本充分、建议精确率至少 80%、召回率至少 25% 且 F0.5 明显提升的 {applicable_thresholds} 个阈值，确认继续？\')">应用 {applicable_thresholds} 个可靠建议</button></form>'
+        f'<button class="btn" data-ui-confirm="仅应用样本充分、建议精确率至少 80%、召回率至少 25% 且 F0.5 明显提升的 {applicable_thresholds} 个阈值，确认继续？">应用 {applicable_thresholds} 个可靠建议</button></form>'
         if applicable_thresholds else ""
     )
     body = f"""
@@ -1403,7 +1396,7 @@ def render_ai_classify_page(
         <button type="submit" name="action" value="ai_classify" class="btn primary"{res_btn_disabled}>开始全库分类</button>
         {stop_btn}
         <button type="submit" name="action" value="rebuild_embeddings" class="btn">重建标签向量</button>
-        <button type="submit" name="action" value="reset_ai_classify" class="btn danger" onclick="return uiConfirmClick(event,'将删除全部已分类数据并重新识别全库，确定执行？',{{danger:true}})">删除分类数据重新识别</button>
+        <button type="submit" name="action" value="reset_ai_classify" class="btn danger" data-ui-confirm="将删除全部已分类数据并重新识别全库，确定执行？" data-ui-danger="true">删除分类数据重新识别</button>
       </form>
     </div></div>
 
@@ -1616,7 +1609,7 @@ def render_junk_page(
       </form>
       <form method="post" action="/admin/junk/complete" class="inline-form" id="junk-complete-form">
         <input type="hidden" name="csrf" value="{_html.escape(csrf_token, quote=True)}">
-        <button type="submit" class="btn" id="junk-complete-btn" {"disabled" if (running or not pending) else ""} onclick="return uiConfirmClick(event,'确认完成本轮？待确认的 {len(pending)} 张将标记为保留并归档，不再列出，下次也不再扫描；之后新入库图片将自动开始新一轮扫描。')">完成本轮（{len(pending)}）</button>
+        <button type="submit" class="btn" id="junk-complete-btn" {"disabled" if (running or not pending) else ""} data-ui-confirm="确认完成本轮？待确认的 {len(pending)} 张将标记为保留并归档，不再列出，下次也不再扫描；之后新入库图片将自动开始新一轮扫描。">完成本轮（{len(pending)}）</button>
       </form>'''
     body = f"""
     {notice}
@@ -1659,7 +1652,7 @@ def render_junk_page(
 
           <input type="hidden" name="csrf" value="{_html.escape(csrf_token, quote=True)}">
           <button type="button" class="btn secondary" id="junk-select-all">全选</button>
-          <button type="submit" class="btn danger" id="junk-delete-btn" disabled onclick="return uiConfirmClick(event,'将勾选的图片移入回收站，7 天内可在回收站恢复。确定继续？',{{danger:true}})">移入回收站（0）</button>
+          <button type="submit" class="btn danger" id="junk-delete-btn" disabled data-ui-confirm="将勾选的图片移入回收站，7 天内可在回收站恢复。确定继续？" data-ui-danger="true">移入回收站（0）</button>
 
       </div>
 

@@ -309,8 +309,11 @@ class CompressedHTTPTests(unittest.TestCase):
         cls.config_path.write_text('public_api:\n  enabled: true\n  api_key: %s\n' % KEY,
                                    encoding='utf-8')
         routes = list(webapi.web_app.router.routes)
-        cls.addClassCleanup(lambda: webapi.web_app.router.routes.__setitem__(slice(None), routes))
-        webapi.web_app.router.routes[:] = [r for r in routes if getattr(r, 'path', None) != '/images']
+        route_patch = patch.object(
+            webapi.web_app.router, 'routes',
+            [r for r in routes if getattr(r, 'path', None) != '/images'])
+        route_patch.start()
+        cls.addClassCleanup(route_patch.stop)
         from fastapi.staticfiles import StaticFiles
         webapi.web_app.mount('/images', StaticFiles(directory=cls.library))
 
@@ -348,10 +351,9 @@ class CompressedHTTPTests(unittest.TestCase):
         webapi.close_all_read_conns()
 
     def setUp(self):
-        webapi._PUBLIC_KEY_CACHE.clear()
-        webapi._TAG_COUNTS_CACHE['ts'] = 0
-        webapi._TAG_COUNTS_CACHE['items'] = []
-        webapi._RATE_BUCKETS.clear()
+        self.enterContext(patch.object(webapi, '_PUBLIC_KEY_CACHE', {}))
+        self.enterContext(patch.object(webapi, '_TAG_COUNTS_CACHE', {'ts': 0, 'items': []}))
+        self.enterContext(patch.object(webapi, '_RATE_BUCKETS', {}))
 
     def fetch(self, path, accept='gzip', timeout=15):
         headers = {} if accept is None else {'Accept-Encoding': accept}

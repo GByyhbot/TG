@@ -203,9 +203,10 @@ class AdminPageRoutesSmokeTests(unittest.IsolatedAsyncioTestCase):
             _endpoint(router, '/admin/ai-classify'),
             _request('/admin/ai-classify'))
         body = response.body.decode('utf-8', 'replace')
-        # f-string 转义后的产物：HTML 中应为字面 {danger:true}（合法 JS 对象参数）
+        # 确认参数改为 data-*，不再把 JS 表达式留进 HTML 属性
         self.assertIn('删除分类数据重新识别', body)
-        self.assertIn('{danger:true}', body)
+        self.assertIn('data-ui-confirm="将删除全部已分类数据并重新识别全库，确定执行？"', body)
+        self.assertIn('data-ui-danger="true"', body)
         self.assertNotIn('NameError', body)
 
     async def test_admin_pages_ship_no_inline_script(self):
@@ -218,8 +219,6 @@ class AdminPageRoutesSmokeTests(unittest.IsolatedAsyncioTestCase):
         router = build_admin_router(_StubServer(self.root, self.db))
         failures = []
         for path in PAGE_ROUTES:
-            if path in ('/admin/similar', '/admin/trash'):  # 静态 HTML 页不在 admin.py 模板里
-                continue
             body = (await _invoke(_endpoint(router, path), _request(path))).body.decode('utf-8', 'replace')
             failures += [f'{path} 内联脚本 {tag}' for tag in re.findall(r'<script\b[^>]*>', body)
                          if 'src=' not in tag]
@@ -231,7 +230,7 @@ class AdminPageRoutesSmokeTests(unittest.IsolatedAsyncioTestCase):
         from app.webapi import web_app
         router = build_admin_router(_StubServer(self.root, self.db))
         pairs = {'/admin/stats': 'admin-stats.js', '/admin/junk': 'admin-junk.js',
-                 '/admin/ai-classify': 'admin-ai.js'}
+                 '/admin/ai-classify': 'admin-ai.js', '/admin/trash': 'trash.js'}
         for path, name in pairs.items():
             body = (await _invoke(_endpoint(router, path), _request(path))).body.decode('utf-8', 'replace')
             self.assertRegex(body, r'<script src="/%s\?v=[0-9a-f]{8}"></script>' % re.escape(name))

@@ -1,3 +1,4 @@
+"""图库模板契约：属性为结构护栏（非浏览器行为测试），不证明交互实际可用。"""
 import unittest
 
 from app.gallery_html import GALLERY_HTML

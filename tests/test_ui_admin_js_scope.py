@@ -5,7 +5,7 @@ M11 之前：`app/static/admin.js` 把 17 个函数与 `form` / `dirty` / `PICKE
 window 上（`form`、`running`、`api` 都是常见名，任何后加载的脚本都能撞名，也开不了 CSP）；
 图库统计 / 图库检测 / AI 分类三页共 432 行 JS 写在 `app/admin.py` 的 f-string 里，
 每个 `{` 都得翻倍——2026-11-22 的整页 500（`{danger:true}` 少写一层花括号）就是这个机制的产物。
-现在 admin.js 是单文件 IIFE，只出口 `window.TGAdmin`；页内脚本是带内容版本号的静态文件。
+现在 admin.js 是单文件 IIFE，不向 window 出口；按钮通过 data-* 与事件委派接线。
 
 M12 之前：分类行有两份 DOM 模板（Python 逐行渲染 + admin.js `addRow()` 的字符串），
 两边已经漂了——JS 版没有 `aria-labelledby`、颜色占位写成 `#00`。现在只有
@@ -28,8 +28,6 @@ ADMIN_JS = (STATIC / "admin.js").read_text(encoding="utf-8")
 PAGE_SCRIPTS = ("admin-stats.js", "admin-junk.js", "admin-ai.js")
 PAGE_JS = {name: (STATIC / name).read_text(encoding="utf-8") for name in PAGE_SCRIPTS}
 
-EXPORT_LINE = re.search(r"window\.TGAdmin = \{[^}]*\};", ADMIN_JS)
-
 
 def top_level_decls(js):
     """第 0 列的 var/let/const/function——IIFE 之外的声明才会落到 window 上。"""
@@ -47,16 +45,16 @@ class AdminJsScopeTests(unittest.TestCase):
         self.assertRegex(ADMIN_JS, r"(?:^|\n)\s*\(function \(\) \{\n'use strict';")
         self.assertTrue(ADMIN_JS.rstrip().endswith("})();"), "admin.js 的 IIFE 收口被拆掉了")
 
-    def test_only_tgadmin_reaches_window(self):
-        self.assertEqual(["TGAdmin"], re.findall(r"^\s*window\.([A-Za-z_$][\w$]*)\s*=", ADMIN_JS, re.M))
+    def test_no_globals_are_exported(self):
+        self.assertEqual([], re.findall(r"^\s*window\.([A-Za-z_$][\w$]*)\s*=", ADMIN_JS, re.M))
 
-    def test_exported_names_match_what_markup_calls(self):
-        self.assertIsNotNone(EXPORT_LINE, "window.TGAdmin 出口没了")
-        exported = set(re.findall(r"(\w+)", EXPORT_LINE.group(0)[len("window.TGAdmin"):]))
-        used = set(re.findall(r"TGAdmin\.(\w+)", ADMIN_PY + ADMIN_WEB_PY))
-        self.assertTrue(used, "markup 里没有任何 TGAdmin 调用，本测试已失去意义")
-        self.assertEqual(used, exported,
-                         f"出口与调用不一致：多了 {sorted(exported - used)}，少了 {sorted(used - exported)}")
+    def test_markup_actions_are_wired_without_inline_handlers(self):
+        actions = set(re.findall(r'data-tg-admin-action="([\w-]+)"', ADMIN_PY + ADMIN_WEB_PY))
+        self.assertEqual({'remove-row', 'open-channel-picker', 'batch-enable', 'batch-disable',
+                          'toggle-disabled', 'add-row'}, actions)
+        for action in actions:
+            self.assertIn(f"case '{action}':", ADMIN_JS)
+        self.assertNotRegex(ADMIN_PY + ADMIN_WEB_PY, r'\bon(?:click|submit)=')
 
     def test_moved_page_scripts_leak_no_globals(self):
         for name, js in PAGE_JS.items():
@@ -131,8 +129,8 @@ class CategoryRowSingleSourceTests(unittest.TestCase):
             [{"name": "示例", "category": "coser", "sources": ["@c"], "enabled": True}], "csrf")
         tpl = page.split('<template id="category-row-tpl">', 1)[1].split("</template>", 1)[0]
         self.assertIn('<section class="category-row" aria-labelledby="category-title-0">', tpl)
-        self.assertIn('onclick="TGAdmin.removeRow(this)"', tpl)
-        self.assertIn('onclick="TGAdmin.openChannelPicker(this)"', tpl)
+        self.assertIn('data-tg-admin-action="remove-row"', tpl)
+        self.assertIn('data-tg-admin-action="open-channel-picker"', tpl)
         rows = re.findall(r'<section class="category-row"', page)
         self.assertEqual(2, len(rows), "一行数据 + 一份模板")
 

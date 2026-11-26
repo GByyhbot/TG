@@ -16,6 +16,7 @@ INDEX_PY = (ROOT / "app" / "index_html.py").read_text(encoding="utf-8")
 GALLERY_PY = (ROOT / "app" / "gallery_html.py").read_text(encoding="utf-8")
 ADMIN_CSS = (STATIC_DIR / "admin.css").read_text(encoding="utf-8")
 TRASH_HTML = (STATIC_DIR / "trash.html").read_text(encoding="utf-8")
+TRASH_JS = (STATIC_DIR / "trash.js").read_text(encoding="utf-8")
 
 
 def _media_blocks(css, width):
@@ -94,10 +95,12 @@ class ScriptPlacementTests(unittest.TestCase):
         self.assertLess(TRASH_HTML.index("</main>"), TRASH_HTML.index('src="/ui-dialog.js"'))
         self.assertLess(TRASH_HTML.index("</main>"), TRASH_HTML.index('src="/ui-http.js"'))
 
-    def test_libraries_precede_the_inline_call_sites(self):
+    def test_libraries_precede_the_external_call_sites(self):
+        self.assertRegex(TRASH_HTML, r'src="/trash\.js(?:\?v=[^"]+)?"')
         for script in ("ui-dialog.js", "ui-http.js"):
-            self.assertLess(TRASH_HTML.index(script), TRASH_HTML.index("tgFetch("),
-                            f"{script} 必须早于内联脚本里的首次调用")
+            self.assertLess(TRASH_HTML.index(script), TRASH_HTML.index('src="/trash.js'),
+                            f"{script} 必须早于回收站外部脚本")
+        self.assertIn("tgFetch(", TRASH_JS)
 
     def test_head_stays_script_free_except_theme(self):
         head = TRASH_HTML[:TRASH_HTML.index("</head>")]

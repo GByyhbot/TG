@@ -15,7 +15,6 @@ frontend.md M34 数出 `admin.py` 里五处「配置/数据库来源的值直接
 按设计原样注入，不属于本护栏（它们各自的转义在生成处）。
 """
 import html
-import json
 import os
 import re
 import sys
@@ -29,7 +28,7 @@ ADMIN_PY = os.path.join(ROOT, "app", "admin.py")
 
 from app.admin import (  # noqa: E402
     _category_row_html,
-    _js_attr,
+    _confirm_attr,
     _render_api_panel,
     _render_dashboard,
     _tag_rule_fields,
@@ -230,43 +229,40 @@ class InjectionTests(unittest.TestCase):
         self.assertIn(NICE, out)     # <b> 标签名 + aria-label
 
 
-class ConfirmJsStringTests(unittest.TestCase):
-    """onclick 里嵌文案要过两层：JS 字符串 + HTML 属性。"""
+class ConfirmAttributeTests(unittest.TestCase):
+    """确认文案只进入 data-* 属性，不再生成会被 CSP 拦截的内联处理器。"""
 
-    def test_js_attr_roundtrips_to_the_same_string(self):
+    def test_confirm_attr_roundtrips_to_the_same_string(self):
         for raw in ("高清", '含"双引号', "含'单引号", PAYLOAD, "换行\n与反斜杠\\"):
-            encoded = _js_attr(raw)
-            self.assertTrue(encoded.startswith("&quot;") and encoded.endswith("&quot;"),
-                            f"属性层没转义：{encoded}")
-            self.assertEqual(raw, json.loads(html.unescape(encoded)),
-                             f"JS 层拿到的不是原文：{encoded}")
+            encoded = _confirm_attr(raw)
+            self.assertNotIn('"', encoded)
+            self.assertEqual(raw, html.unescape(encoded))
 
-    def test_confirm_call_stays_one_attribute(self):
+    def test_confirm_stays_one_data_attribute(self):
         markup = render_ai_classify_page(CSRF, {"model": {"enabled": False},
                                                 "labels": [{"name": PAYLOAD}]})
         rows = [a for _, a in parse(markup).attrs
                 if a.get("name") == "label" and a.get("value") == PAYLOAD]
         self.assertEqual(1, len(rows), "删除按钮的 value 应完整等于载荷")
-        confirm = rows[0]["onclick"]
-        self.assertIn("uiConfirmClick(event,", confirm)
-        self.assertIn(PAYLOAD, confirm)   # 属性没被 `"` 提前截断，载荷仍在这一个属性值里
+        self.assertNotIn("onclick", rows[0])
+        self.assertIn(PAYLOAD, rows[0]["data-ui-confirm"])
 
-    def test_interpolated_confirm_text_only_via_js_attr(self):
+    def test_interpolated_confirm_text_only_via_confirm_attr(self):
         with open(ADMIN_PY, encoding="utf-8") as fh:
             src = fh.read()
         slots = set()
-        for arg in re.findall(r'uiConfirmClick\(event,([^,"]*)', src):
+        for arg in re.findall(r'data-ui-confirm="([^"]*)"', src):
             slots.update(re.findall(r"\{([^{}]*)\}", arg))
         self.assertTrue(slots, "一个确认文案插值都没取到，扫描已失效")
         self.assertIn("del_confirm", slots, "没扫到 AI 标签删除按钮的确认文案")
         for slot in sorted(slots):
             if re.match(r"^(?:len|int|round)\(", slot):
-                continue          # 现算的数字：JS 串与 HTML 属性两层都不会被撑破
+                continue
             self.assertRegex(slot, r"^[A-Za-z_]\w*$",
-                             f"onclick 第一参数里不许直接内插表达式：{slot}")
+                             f"data-ui-confirm 里不许直接内插表达式：{slot}")
             self.assertRegex(
-                src, rf"{slot}\s*=\s*(?:_js_attr|int|len)\(",
-                f"{slot} 必须整体走 _js_attr（文案）或 int/len（数字）")
+                src, rf"{slot}\s*=\s*(?:_confirm_attr|int|len)\(",
+                f"{slot} 必须整体走 _confirm_attr（文案）或 int/len（数字）")
 
 
 class SourceRatchetTests(unittest.TestCase):
@@ -274,7 +270,7 @@ class SourceRatchetTests(unittest.TestCase):
 
     ATTR_INTERP = re.compile(r'[\w-]+\s*=\s*"([^"<>]*\{[^{}]+\}[^"<>]*)"')
     SLOT = re.compile(r"\{([^{}]+)\}")
-    SAFE = re.compile(r"escape|_quote|_js_attr|_rule_value|\bint\(|\blen\(|\bround\("
+    SAFE = re.compile(r"escape|_quote|_confirm_attr|_rule_value|\bint\(|\blen\(|\bround\("
                       r"|bool\(|:0|VERSION|_rev\(")
     DATA = re.compile(r"\.get\(|\.strip\(|\bstr\(")
 

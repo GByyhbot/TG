@@ -88,8 +88,7 @@ class ServiceWorkerDesignTests(unittest.TestCase):
 class ServiceWorkerRouteTests(unittest.TestCase):
     """路由行为走真实 uvicorn + urllib，与 `test_gallery_http.py` 同一口径。
 
-    不用 `httpx.ASGITransport`：镜像只 pin 了 `fastapi==0.115.12`（httpx 属于
-    未安装的 `standard` extra），护栏必须在候选镜像里也跑得起来。
+    不用 `httpx.ASGITransport`：requirements 没有 pin httpx，护栏必须在候选镜像里也跑得起来。
     """
 
     @classmethod

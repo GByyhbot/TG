@@ -4,8 +4,8 @@
 `release.sh` 的 validate 阶段在候选镜像里跑 `python -m unittest discover -s tests -q`，
 任何一处 `ModuleNotFoundError` 或 `FileNotFoundError` 都会让整轮发布中断。批次 4-5 踩过的边界：
 
-1. 新写的 `tests/test_web_gzip.py` 顶层 `import httpx`——镜像 pin 的是
-   `fastapi==0.115.12`（httpx 只在未安装的 `standard` extra 里），本地装了 httpx 所以全绿，
+1. 新写的 `tests/test_web_gzip.py` 顶层 `import httpx`——当时镜像只 pin 了
+   `fastapi==0.115.12`（httpx 属于未安装的 `standard` extra），本地装了 httpx 所以全绿，
    镜像里必红。已改用 uvicorn + urllib，与 `test_gallery_http.py` 同口径。
 2. `GZipMiddleware` 的「默认跳过图片」前提是 Starlette 1.6 的行为，pin 到的 0.46.1
    `DEFAULT_EXCLUDED_CONTENT_TYPES == ("text/event-stream",)` 且构造参数不接受排除表。
@@ -60,7 +60,7 @@ IMAGE_IMPORTS = {
     "numpy": "onnxruntime / rapidocr 带入",
     "cv2": "rapidocr 带入（opencv-python）",
     "pydantic": "fastapi 带入",
-    "starlette": "fastapi 带入（上限 <0.47）",
+    "starlette": "fastapi 带入（requirements 另有显式 pin）",
     "anyio": "starlette 带入",
 }
 
@@ -147,7 +147,7 @@ def compress_wiring(source):
 class GZipDeferralTests(unittest.TestCase):
     """L14 重做后的接线口径：压缩器必须是自写白名单，不是 Starlette 的 GZip。
 
-    批次 4 撤下 `GZipMiddleware` 的根因（§16）：镜像 pin `fastapi==0.115.12` →
+    批次 4 撤下 `GZipMiddleware` 的根因（§16）：当时镜像 pin `fastapi==0.115.12` →
     starlette 0.46.x，`DEFAULT_EXCLUDED_CONTENT_TYPES` 只有 `text/event-stream`，
     且构造参数不接受排除表 → 图片流会被白烧 CPU。本机 starlette 1.6 有长排除表，
     所以这个差异在本机测不出来。重做改成 `app/http_compress.py` 的 content-type
@@ -342,12 +342,18 @@ class StageArtifactTests(unittest.TestCase):
 
 class RequirementPinTests(unittest.TestCase):
 
-    def test_fastapi_pin_still_limits_starlette_below_047(self):
-        """本模块的判断前提是镜像装 fastapi 0.115.12；改 pin 时必须重新核对 L14。"""
+    def test_web_stack_pins_include_the_cve_fixes(self):
+        """依赖修复下限；压缩由 app.http_compress 负责，不再依赖 Starlette 版本。"""
         with open(REQUIREMENTS, encoding="utf-8-sig") as fh:
-            pins = dict(re.findall(r"^([A-Za-z0-9_.\[\]-]+)==([0-9.]+)", fh.read(), re.M))
-        self.assertEqual("0.115.12", pins.get("fastapi"),
-                         "fastapi pin 变了：请重新核对 starlette 的 GZip 排除表与 L14 决策")
+            pins = {name.lower(): version for name, version in
+                    re.findall(r"^([A-Za-z0-9_.\[\]-]+)==([0-9.]+)", fh.read(), re.M)}
+        for name, minimum in (("aiohttp", (3, 14, 5)),
+                              ("fastapi", (0, 165, 0)),
+                              ("pillow", (13, 0, 0)),
+                              ("starlette", (1, 10, 0))):
+            self.assertIn(name, pins, f"{name} 必须显式 pin，不能只靠传递依赖")
+            version = tuple(int(part) for part in pins[name].split("."))
+            self.assertGreaterEqual(version, minimum, f"{name} 低于已修复版本 {minimum}")
         self.assertNotIn("httpx", pins, "httpx 已进 pin，护栏可回到 ASGITransport 口径")
 
 

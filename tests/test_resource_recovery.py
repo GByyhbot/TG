@@ -12,7 +12,7 @@ from app.db import Database
 from app.download_retry import cleanup_message_temp, download_media_with_retry
 from app.preflight import validate
 from app.release_images import obsolete_tags
-from app.runtime_utils import background_block_reason, wait_for_background_resources
+from app.runtime_utils import anon_memory_bytes, background_block_reason, wait_for_background_resources
 
 
 class RecoveryTests(unittest.TestCase):
@@ -159,6 +159,23 @@ class RecoveryTests(unittest.TestCase):
         self.assertFalse((self.root/'c_1').exists(), '无扩展名的半成品同样属于本条消息')
         for name in ('c_10.jpg','c_11.jpg','c2_1.jpg'):
             self.assertTrue((self.root/name).exists())
+
+class MemoryMeasurementTests(unittest.TestCase):
+    def test_anon_memory_uses_the_cgroup_v2_anon_counter(self):
+        def read_text(path, *args, **kwargs):
+            if path == Path('/sys/fs/cgroup/memory.stat'):
+                return 'anon 734003200\nfile 268435456\n'
+            raise OSError('not found')
+
+        with patch('app.runtime_utils.Path.read_text', read_text):
+            self.assertEqual(734003200, anon_memory_bytes())
+
+    def test_anon_memory_stays_unknown_without_a_valid_counter(self):
+        with patch('app.runtime_utils.Path.read_text', side_effect=OSError('not found')):
+            self.assertIsNone(anon_memory_bytes())
+        with patch('app.runtime_utils.Path.read_text', return_value='file 268435456\n'):
+            self.assertIsNone(anon_memory_bytes())
+
 
 class ResourcePolicyTests(unittest.TestCase):
     def test_pressure_wait_recovers_and_reports_reason(self):

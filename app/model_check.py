@@ -11,7 +11,7 @@ def check(config_path, reserve_mib=64):
     from . import ai_classify as ai, model_runtime
     from .ocr_runtime import CLIENT
     from .junk_detect import detect_text
-    from .runtime_utils import current_memory_bytes
+    from .runtime_utils import anon_memory_bytes, current_memory_bytes
     cfg = (yaml.safe_load(Path(config_path).read_text(encoding='utf-8')) or {}).get('ai_classify') or {}
     # Reserve resident memory for the collector/web runtime absent from this test process.
     reserve = bytearray(reserve_mib * 1024 * 1024)
@@ -67,7 +67,7 @@ def check(config_path, reserve_mib=64):
                 peak_file = Path('/sys/fs/cgroup/memory.peak')
                 peak = int(peak_file.read_text()) if peak_file.exists() else None
                 results.append({'stage': stage, 'state': 'ok', 'memory_bytes': current_memory_bytes(),
-                                'peak_bytes': peak})
+                                'anon_bytes': anon_memory_bytes(), 'cgroup_peak_bytes': peak})
                 print(json.dumps(results[-1]), flush=True)
         finally:
             with model_runtime.LOCK:

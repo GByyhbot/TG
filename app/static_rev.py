@@ -30,6 +30,7 @@ _ASSETS = (
     "ui-dialog.js",
     "ui-http.js",
     "ui-theme.js",
+    "trash.js",
 )
 
 _REV_MAP = {}

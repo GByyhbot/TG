@@ -246,8 +246,8 @@ class PermissionTests(unittest.IsolatedAsyncioTestCase):
             path = Path(temp) / 'config.yaml'
             for contents in ('public_api: {enabled: false, api_key: "123456"}', 'public_api: {}', '['):
                 path.write_text(contents)
-                with patch.dict(os.environ, TG_CONFIG=str(path)):
-                    webapi._PUBLIC_KEY_CACHE.clear()
+                with patch.dict(os.environ, TG_CONFIG=str(path)), \
+                        patch.object(webapi, '_PUBLIC_KEY_CACHE', {}):
                     self.assertEqual(webapi._public_api_key(), '')
                     with self.assertRaises(webapi.HTTPException):
                         webapi._check_auth('123456', self.request())

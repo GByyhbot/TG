@@ -163,7 +163,7 @@
 - O-01 ✅ 2026-11-26：Dockerfile 补 `chmod -R a+rX,u+w /app/app /app/requirements.txt`（COPY 只带模式位不带 ACL，镜像内代码树原本是 `000`）+ 建 `tgapp` uid/gid 1000 + `HOME=/home/tgapp`（opt-out 文件构建期预置）+ `USER 1000:1000`；compose 加 `user: "1000:1000"`。线上已 recreate 复验：`uid=1000`、`CapEff=0`、GPU `['CPU','GPU']`、真实 CLIP 推理 ok、14 个写点 + 5 个根级 JSON 原地写 + `/app/config` 原子替换全部通过（**无需批量 chown**，ZFS ACL 才是真权限）。
 - O-02 ✅ 2026-11-26：`cap_drop: [ALL]`（无需 cap_add：实测零能力下设备与写点全通）、`pids_limit: 256`（实测峰值 52）、`memswap_limit: 2g` 显式钉住（实测溢出 ~398MB，收成 1g 会 OOM 137）、`stop_grace_period: 30s`（实测该键行为生效；但停机只用 0.643s、退出码 143——应用无 SIGTERM 处理器，宽限期是上限而非用途，见 §6 新列项）。护栏 `tests/test_container_hardening.py` 15 项。
 - O-03 ✅ 2026-11-26：botproxy 改 fail-closed（无 token 时 503，显式 `auth_enabled: false` 才放行并记 WARN）；弃用 query 传 key（`?proxy_key=` 取消，前端两处 `?key=` 一并消除）；配置读取改文件签名缓存（mtime_ns+size，无 TTL 窗口）；新增 `tests/test_botproxy_auth.py` 28 项。
-- M-09 ✅ 2026-11-26（CSRF 部分）：令牌改由会话凭据派生 `HMAC(csrf_seed, cookie|Authorization)`，重新登录/会话过期/重启即换；`tests/test_csrf_session_bound.py` 20 项 + 5/5 变异核对。会话 Cookie 可选 `Secure` 已随批次 5；**内联脚本迁移后收紧 CSP（去 `unsafe-inline`）仍未做**。
+- M-09 ✅ 2026-11-26（CSRF + CSP 实现）：令牌改由会话凭据派生 `HMAC(csrf_seed, cookie|Authorization)`，重新登录/会话过期/重启即换；`tests/test_csrf_session_bound.py` 20 项 + 5/5 变异核对。会话 Cookie 可选 `Secure` 已随批次 5；管理台 `script-src 'self'` 已收紧，内联脚本与内联事件处理器清除，真实 HTTP 守卫覆盖全部管理页。浏览器交互复验仍受当前视口不可用限制，见 §31。
 - M-28 ✅ 2026-11-26：`/images` StaticFiles 加扩展名白名单（`.svg` 刻意排除），名单收敛到 `app/common.py` 的 `IMAGE_EXTENSIONS` + `is_image_name()`；`tests/test_images_extension_allowlist.py` 8 项（含真实 HTTP 往返）。
 - M-07（批次 1 已列）+ O-06 ✅ 2026-11-26：release.py SSH 改 `load_system_host_keys + load_host_keys + RejectPolicy`，配 `--show-host-key` / `--trust-host-key --expect-fingerprint` 带外接入；O-04 + H-02 ✅：`.dockerignore` 补齐凭据段并与 `.gitignore` 双向对齐，零引用的 `.botproxy_auth_token.txt` 移入 `data/legacy/`。
 
@@ -176,7 +176,7 @@
 2. **路由级测试**：走完整 ASGI 栈（未登录 303/401、缺 CSRF 拒绝、Basic 与 Cookie 双路径——当前 admin_web 测试直调 endpoint 绕过全部中间件）；botproxy 3 组（见 O-03）；webapi 27 条未测路由中的公开面（/api/categories、/api/random、/api/wallpaper、/api/tags）。**注意（§16）**：不要用 `httpx.ASGITransport`——镜像只 pin `fastapi==0.115.12`，httpx 在未安装的 `standard` extra 里，`tests/` 引用它会让候选镜像门禁直接 `ModuleNotFoundError`；口径改用 `test_gallery_http.py` 的「uvicorn 线程 + urllib」，或先把 httpx 写进 requirements。→ ✅ 2026-11-26 完成（实施记录见 §25；botproxy 三组已随批次 6 的 `tests/test_botproxy_auth.py` 覆盖，本项补的是管理台与公开面）。
 3. ~~**T-04**：AST 抽取+exec 的 3 个 main 函数迁到可导入模块（与批次 9 拆分解耦，先迁纯函数）。~~ → ✅ 2026-11-26 完成（实施记录见 §28。实际迁出 **4 个对象**——3 个函数外加同处的 `SlotLimiter` 类；`tests/` 的 AST+exec 站点 14 → 11，并新增棘轮把 11 钉成上限）。
 4. **CI（T-09）**：最小流水线 = `unittest discover`（断言收集数 ≥280，防再出现收集为 0）+ `ruff check` + `pip-audit -r requirements.txt` + `node tests/gallery_race.cjs`（真竞态测试已写好却不在任何自动化里）+ UI 护栏测试（批次 2 建立对比度/字号/断点/z-index/主题/品牌 6 项，批次 3 增文案一致性/灯箱与登录语义/当前页语义/焦点陷阱/innerHTML 拼接/fetch 接入 6 项，共 12 模块）。→ ✅ 2026-11-26 完成（实施记录见 §26；阈值按当轮真实数字定为 950，不是原文写的 280）。
-5. **测试质量**：T-06/T-07 全局路由表与缓存状态改 patch；29 个钉文本用例在文档标注「结构护栏」属性（T-05）。
+5. **测试质量**：T-06/T-07 全局路由表与缓存状态改 patch；29 个钉文本用例在文档标注「结构护栏」属性（T-05）。→ ✅ 2026-11-26 完成（见 §31：29 项属性已写入前端报告与对应测试文件；路由表及五类全局缓存改 `patch.object`，全量实跑见 §31）。
 6. **L14 传输压缩重做（批次 4 撤回，见 §16）**：两条可选路径——(a) 升 `fastapi`/`starlette` pin 到排除表含 image/video/audio/font 的版本；(b) 自写 content-type 白名单中间件（`text/*`、`application/javascript`、`application/json`、`image/svg+xml`），不依赖 Starlette 内部表。无论哪条，都必须**在候选镜像内**测 `image/jpeg` 响应无 `content-encoding`，而不是拿本机 site-packages 当依据。→ ✅ 2026-11-26 走 (b)（实施记录见 §27）。镜像内复验仍未做（本机无 docker），替代证据是用 uv 现建一份**与镜像同 pin 的 3.12 环境**（fastapi 0.115.12 / starlette 0.46.2 / uvicorn 0.34.2）跑通 `tests/test_http_compress.py` 21 项与全量 1020 项，并在该环境里实测出「`GZipMiddleware` 会把 2.25MB JPEG 压成 2.247MB 且耗时 145ms vs 白名单 52ms」——§16 当年只能读 wheel 源码，现在有真实 HTTP 对照。
 
 ### 批次 8 · 文档与仓库卫生（0.5-1 天）
@@ -223,7 +223,7 @@
 | ~~O-01 非 root 的 GPU 访问~~ **已实测可行（2026-11-26，NAS）**：一次性容器 `--user 1000:1000 --group-add 44 --group-add 105 --device /dev/dri/{card0,renderD128}` → `devices ['CPU','GPU']`、`gpu_name Intel(R) UHD Graphics (iGPU)`；实写测试 uid 1000 对 `/data/tmp`、`/data/thumbs`、`/data/config-backups` 全部 `WRITE_OK`（探针文件已建已删）。**注意**：`ls -ld` 显示这些目录是 `d---------`（000），但 ZFS ACL 与 mode 位不一致，`os.access` 和真实写入都放行——非 root 判定必须以实测写为准，不能看 mode 位。唯一附加要求是 `HOME` 指到可写目录（否则 OpenVINO 报 `Failed to create openvino_telemetry file ... allow write access to /`） | `docker run --rm --user 1000:1000 --group-add 44 --group-add 105 --device ... --entrypoint python tg-tgcollector:latest -c "from openvino import Core; print(Core().available_devices)"` | 批次 6 的 O-01 **可以执行**，不再有设备权限阻断 |
 | ~~O-01/O-02 的镜像侧前提与线上落地~~ **已实测并完成（2026-11-26，NAS）**：镜像内 `/app/app/*.py` 原本是 `000`（COPY 保留模式位、丢弃 ACL），root 靠 `CAP_DAC_OVERRIDE` 掩盖；补 `chmod a+rX` 后，候选镜像以「uid 1000 + cap_drop ALL + pids 256 + mem 1g/swap 2g + 真实挂载」跑完整权限矩阵：14 个目录创建+fsync+删除、既有文件 `O_RDWR`、5 个根级 JSON tmp+replace 回读一致、`/app/config` 原子替换、`available_devices=['CPU','GPU']`、一次真实 `clip_analyze` → **failures=0**。线上 recreate 后 `health=healthy`、`RestartCount=0`、`OOMKilled=false`、四路 200 | `tests/test_container_hardening.py`（15 项，含 4 组变异核对）+ OPERATIONS「资源限制与模型」 | 零能力与非 root 都不需要 cap_add / 批量 chown |
 | ~~O-02 三个数字~~ **已实测（2026-11-26，NAS cgroup v2 高水位）**：`pids.peak=52`（GPU 推理 + 32 路解码；空闲 20），400 并发 fork 时 256 拦下 164 个（`BlockingIOError`）；推理把 `memory.max` 顶满并溢出 `~398MB` 进 swap，`--memory 1g --memory-swap 1g` 直接 exit 137；`stop_grace_period` 配 30s vs 不配的实测 `docker stop` 30s/10s（同一忽略 SIGTERM 的进程），但真实应用停机只用 **0.643s、退出码 143**（无 SIGTERM 处理器） | 上述实测记录 + `docker inspect` 回读（`capdrop=[ALL] pids=256 mem=1073741824 memswap=2147483648`） | 三项数值进 compose；「优雅停机处理器」已补进批次 7 清单 |
-| 依赖 CVE 状态 | **已联网核对（2026-11-26，CI 首跑的 `pip-audit` 作业红，run 45773995631）**：`aiohttp 3.13.2`（PYSEC-2026-4367…4400，修复版 3.14.4）、`starlette 0.46.2`（PYSEC-2026-161/248/249/1941/1942/2280/2281，修复版 0.47.2 / 0.49.1 / 1.x）；命令即 CI 里那句 `pip-audit -r requirements.txt` | 需要一轮 pin 升级 + 候选镜像内复验（starlette 与 FastAPI 版本耦合，不能只看本地全绿） |
+| 依赖 CVE 状态 | **pin 已升级，Windows 可安装子集复审干净（2026-11-26）**：`aiohttp 3.14.5`、`fastapi 0.165.0`、`starlette 1.10.0`；首轮升级审计还发现 Pillow 11.3.0 受影响，随后升到 `Pillow 13.0.0`。对排除 `uvloop` 的 Windows 子集跑 `pip-audit` 输出 `No known vulnerabilities found`；完整 requirements 已用 Python 3.12 成功解析出 70 个包 | 仍需候选镜像内对**完整清单**复验与压缩/路由兼容；Windows 装不了 uvloop，本地子集审计不能冒充完整 Linux 镜像证据，见 §31 |
 | ~~发布门禁内存余量~~ **已实测并结案（2026-11-26，NAS 一次性容器，见 §30）**：anon 高水位 CPU 453–507 MiB、GPU 783 MiB；`memory.peak` 随限额走（768/1024 档顶满并刷 `memory_events.max` 2,000+ 次，1536 档不撞顶），`oom=oom_kill=0`，768/1024/1536 三档复跑全 rc=0 → **`VALIDATE_MEM=768 MiB 不改**，撤 GPU 的理由是 anon 本身就超限额 | `.zwork/probe_gate_mem.py`（限额扫描）+ `.zwork/probe_gate_mem_anon.py`（进程存活期内每秒采 anon/current/peak）；基线 `/bin/true` 证明 `memory.events` 是容器级、不继承宿主 | 判 OOM 风险看 anon 与 `oom_kill`，不看 `memory.peak`；`app/model_check` 自报的 `peak_bytes` 是含缓存口径 |
 | ~~release.sh 真实 Docker 行为~~ **已实测（2026-11-26）**：一次真实发布走完（`release-20261126T012459`，门禁 `Ran 830 tests / OK (skipped=1)`，切换后 `health=healthy`），并因此暴露+修掉了「仓库根工件没挂进镜像」的缺陷（见 §18） | NAS 上按 OPERATIONS 流程做一次发布演练 | 发布链路最终验证已通过 |
 
@@ -1079,7 +1079,43 @@ harness 本身被这轮改坏两次、都已修：一是 M9 的原始变异让 `
 
 **批次 7 下一项**：#75 依赖 pin 升级（需镜像内复验 + 发布授权），或 #72 测试质量余项 / M-09 CSP 去 `unsafe-inline`。
 
+## 31. 2026-11-26 第十九轮实施记录（CSP、依赖 CVE、T-05/T-06/T-07 与内存口径）
+
+### 31.1 M-09 余项：管理台禁止内联脚本执行
+
+- `app/admin_web.py` 的 CSP 收紧为 `script-src 'self'`；`style-src 'self' 'unsafe-inline'` **有意保留**，因为管理页仍有服务端渲染的少量行内样式，本轮不把它误报成脚本策略缺口。其余指令保持 `default-src 'self'`、`form-action 'self'`、`frame-ancestors 'none'`。
+- 清除服务端模板里的 `onclick` / `onsubmit`：确认提交、危险操作改用 `data-ui-confirm-submit` / `data-ui-confirm`，由 `ui-dialog.js` 事件委派调用原有确认函数；分类行操作改用 `data-tg-admin-action`，由 `admin.js` 委派，不再导出 `window.TGAdmin`。
+- 回收站脚本整体移到 `app/static/trash.js`，加入内容 hash 版本清单与 `/trash.js` 静态路由。分页、骨架清理、恢复、彻底删除、CSRF 失效后的退出行为随原脚本一起迁移。
+- 真实 HTTP 守卫覆盖登录页及全部管理页：响应头必须含 `script-src 'self';`，script-src 不得含 `unsafe-inline`，页面不得出现内联 `<script>` 或内联事件属性，并检查带版本 `/trash.js` 的不可变缓存响应。已把 `script-src` 临时变异成允许 `unsafe-inline`，确认该守卫按预期失败，随后源文件逐字节还原。
+
+### 31.2 依赖 CVE（#75）
+
+最终显式 pin：`Pillow==13.0.0`、`fastapi==0.165.0`、`starlette==1.10.0`、`aiohttp==3.14.5`。FastAPI 0.165.0 带来传递依赖 `opentelemetry-api`，完整 requirements 已用 Python 3.12 成功解析为 70 个包。
+
+审计分两层记录，避免把环境差异藏起来：
+
+1. **Windows 可安装子集**：排除 `uvloop` 后安装新 pin，`pip-audit` 输出 `No known vulnerabilities found`。第一次升到 Starlette 0.49.1 后仍报 Starlette/Pillow 漏洞，所以没有停在“已比旧版高”的半程，而是继续升到上述版本。
+2. **完整清单**：Windows 无法安装 `uvloop`；尝试 Python 3.14 又被 `onnxruntime==1.20.1` 无 cp314 wheel 阻断。两者都没有用替代版本伪造通过。**候选镜像内对完整清单的 `pip-audit`、FastAPI/Starlette 路由兼容与 L14 压缩复验仍未完成，须随下一次发布授权执行。**
+
+### 31.3 测试质量 T-05/T-06/T-07（#77）
+
+- **T-05**：`test_ui_refactor.py`、`test_ui_radius_tokens.py`、`test_gallery_html.py`、`test_ui_dialog_and_selection.py` 共 29 项明确标注为“结构护栏（非浏览器行为测试）”；`docs/review/2026-11-24/frontend.md` §2 同步说明 6+2+4+17=29 的口径。
+- **T-06/T-07**：`webapi.web_app.router.routes` 的快照改 `patch.object`，不再原地改写全局路由；`_PUBLIC_KEY_CACHE`、`_TAG_COUNTS_CACHE`、`_MEDIA_POOL_CACHE`、`_RATE_BUCKETS`、`botproxy._CONFIG_CACHE` 的直接清空/赋值改 `patch.object`。类级补丁用 `start()` + `addClassCleanup(stop)`，用例级用 `enterContext()` / `with`。grep 复查已无 `router.routes[:]`、上述缓存的 `.clear()` 或下标直接写入站点。
+- 新增 `test_tag_counts_sql.py` 的每用例 `_TAG_COUNTS_CACHE` 隔离；`test_webapi_public_http.py`、`test_http_compress.py`、`test_gallery_http.py` 的路由与缓存补丁一并调整，避免测试顺序影响结果。
+
+### 31.4 `model_check` 内存口径（#78）
+
+`app/runtime_utils.py` 新增 `anon_memory_bytes()`，优先读 cgroup v2 `memory.stat` 的 `anon`，兼容 v1，缺失/非法时返回 `None`。`app/model_check.py` 每个成功 stage 改输出三项：`memory_bytes`（当前进程）、`anon_bytes`（匿名内存）、`cgroup_peak_bytes`（含可回收缓存高水位），不再用含糊的 `peak_bytes` 代替 anon 判据；`docs/OPERATIONS.md` 已同步。
+
+### 31.5 验证与未闭合边界
+
+- 新 pin 的 Python 3.12 隔离环境全量实跑：**`Ran 1041 tests in 76.538s` / `OK (skipped=5)`**，即共收集 1041、跳过 5、失败 0；这里不另行推算“通过数”。依赖/回收站定向 `Ran 42 tests / OK`，内存/依赖定向 `Ran 35 tests / OK`，HTTP/补丁隔离定向 `Ran 60 tests / OK`，全部补丁隔离模块 `Ran 113 tests / OK`。
+- T-06/T-07 变异核对：移除 `test_admin_asgi_stack` 的路由补丁后，5 项测试自身仍全绿，但类运行前后全局路由表不相等（污染发生）；恢复补丁后路由表一致。移除 `test_tag_counts_sql` 的缓存补丁并预置未来时间戳的 `poison` 缓存，目标用例以 `{'poison': 999} != {'jk': 1}` 失败；恢复补丁后同一用例通过且 sentinel 原样保留。两个变异文件均逐字节还原（`restore: ALL BYTE-IDENTICAL`）。
+- `uvx ruff check .` 通过；JavaScript 语法检查通过；`node tests/gallery_race.cjs` 通过；`git diff --check` 通过。最后的文档/注释复核命令覆盖发布可运行性、Service Worker、CSP、标签缓存与内存计量，`Ran 32 tests in 5.976s` / `OK`。
+- **浏览器交互未完成**：本地预览已渲染，但 AX 点击返回 `NATIVE_BROWSER_VIEWPORT_UNAVAILABLE`，不能把结构/HTTP 测试说成浏览器行为验证。预览标签与服务已关闭，待 Browser 面板可用后补测确认弹窗、分类操作与回收站交互。
+- 本轮**未提交、未推送、未发布、未重建线上容器**；候选镜像完整审计、线上复验与真实 SIGTERM `docker compose stop` 仍需各自授权。
+
 
 ---
 
-*证据报告：[backend.md](docs/review/2026-11-24/backend.md) · [frontend.md](docs/review/2026-11-24/frontend.md) · [ops.md](docs/review/2026-11-24/ops.md)（H1 已标注证伪）。本方案自 2026-11-24 起按批次实施，进度见 §11-§30。*
+*证据报告：[backend.md](docs/review/2026-11-24/backend.md) · [frontend.md](docs/review/2026-11-24/frontend.md) · [ops.md](docs/review/2026-11-24/ops.md)（H1 已标注证伪）。本方案自 2026-11-24 起按批次实施，进度见 §11-§31。*

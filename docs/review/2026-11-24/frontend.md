@@ -29,6 +29,8 @@
 
 ## 2. 测试钉死清单（重构时不能动的 DOM / CSS / JS 文本）
 
+**属性说明（T-05）**：下表中的 `test_ui_refactor.py`（6 项）、`test_ui_radius_tokens.py`（2 项）、`test_gallery_html.py`（4 项）与 `test_ui_dialog_and_selection.py` 审查基线的前 17 项，合计 **29 项，均为结构护栏，不是浏览器行为测试**。它们证明源码/模板契约仍在，不证明点击、布局、焦点或视觉结果实际可用；四个模块的 docstring 也已标明该属性。后续新增用例同样按实际性质区分。
+
 | 测试 | 钉死内容 | 对重构的约束 |
 |---|---|---|
 | `test_ui_refactor.py` | 5 页含 `/tokens.css?` 与 `/ui.css?`；带导航页含 `ui-topbar`/`ui-nav-link`；登录两页含 `ui-auth-shell`；图库含 `window.openLightbox=`/`closeLightbox=`/`navLightbox=`/`toggleAutoplay=`/`toggleFullscreen=`/`toggleLightboxFav=`、`onclick="closeLightbox()"`、`onclick="navLightbox(-1)"`、`id="loadMoreBtn"` 恰 1 次 + `loadMoreBtn.addEventListener('click'` + `IntersectionObserver` | 图库灯箱的 inline onclick 与 6 个 `window.*` 导出**是契约**；M11「去 inline onclick」只能先改 admin.py/login，gallery 需同步改测试 |

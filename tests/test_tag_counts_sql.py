@@ -22,7 +22,7 @@ class TagCountsSqlTests(unittest.TestCase):
         self.db = Database(self.root / 'collector.db')
         self._next = 0
         import app.webapi as webapi
-        webapi._TAG_COUNTS_CACHE.update(ts=0.0, items=[])
+        self.enterContext(patch.object(webapi, '_TAG_COUNTS_CACHE', {'ts': 0.0, 'items': []}))
 
     def tearDown(self):
         import app.webapi as webapi
@@ -30,7 +30,6 @@ class TagCountsSqlTests(unittest.TestCase):
         # L-23：只读连接缓存在线程本地，close() 不再真的释放句柄；临时库要先还手。
         webapi.close_thread_read_conn()
         self.temp.cleanup()
-        webapi._TAG_COUNTS_CACHE.update(ts=0.0, items=[])
 
     def _add(self, tags_cache=''):
         self._next += 1

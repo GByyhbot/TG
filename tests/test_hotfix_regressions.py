@@ -17,6 +17,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -29,15 +30,12 @@ class RateLimitRegressionTests(unittest.TestCase):
     def test_rate_limit_two_calls_count_and_not_limited(self):
         from app import webapi
 
-        webapi._RATE_BUCKETS.clear()
-        try:
+        with patch.object(webapi, '_RATE_BUCKETS', {}):
             self.assertFalse(webapi._rate_limit("10.9.8.7"))
             self.assertIn("10.9.8.7", webapi._RATE_BUCKETS)
             # 修复前：上一步已抛 UnboundLocalError，这里永远执行不到
             self.assertFalse(webapi._rate_limit("10.9.8.7"))
             self.assertEqual(len(webapi._RATE_BUCKETS["10.9.8.7"]), 2)
-        finally:
-            webapi._RATE_BUCKETS.clear()
 
 
 class ApiCategoriesHiddenTests(unittest.TestCase):

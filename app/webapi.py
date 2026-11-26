@@ -229,6 +229,10 @@ def _serve_ui_theme_js():
     """全站主题切换唯一来源（M10）：初始化 data-theme + 接管主题按钮。"""
     return _serve_static('ui-theme.js', 'application/javascript; charset=utf-8')
 
+@web_app.get('/trash.js', include_in_schema=False)
+def _serve_trash_js():
+    return _serve_static('trash.js', 'application/javascript; charset=utf-8')
+
 @web_app.get('/admin-tabs.js', include_in_schema=False)
 def _serve_admin_tabs_js():
     """控制台 AI 设置页的子页签切换。"""
