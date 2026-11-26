@@ -80,6 +80,7 @@ ensure_dirs()
 CFG = load_config()
 
 from . import tag_rules as _tag_rules
+from . import shutdown as _shutdown
 from . import ai_classify as _ai
 from . import ai_metrics as _ai_metrics
 from . import ai_validation as _ai_validation
@@ -313,6 +314,12 @@ NAMED_TASKS = {}
 # 常驻后台任务登记表：任务名 -> task（L-12）。进程退出时按登记表统一取消。
 RESIDENT_TASKS = {}
 
+# 批次 7 · 优雅停机：状态机在 app/shutdown.py，这里只登记它需要的三样东西
+# （任务名清单、取消入口 HEAVY_TASK_LOCK、长连接）。SHUTDOWN_GATE 一旦置位，
+# 新任务不再受理、在途任务在下一个安全点收尾。
+SHUTDOWN_GATE = _shutdown.ShutdownGate()
+_MAIN_LOOP = None
+
 
 def spawn_resident(coro, name):
     """启动一个常驻任务并登记，退出流程因此不需要再手工罗列它（L-12）。
@@ -419,6 +426,13 @@ async def wait_for_background_resources(label=None, cancelled=lambda: False):
 
 
 def start_background(coroutine, label=None, heavy=False, cancel_hook=None):
+    if SHUTDOWN_GATE.reject(BACKGROUND_JOBS, label, persist=_persist_background_jobs,
+                            stamp=local_stamp):
+        # 停机中不再接单：协程直接关掉（否则它永远悬在「created but never awaited」），
+        # 状态写成 cancelled，面板上能看到「容器正在停机」而不是空白或「正在执行」。
+        coroutine.close()
+        log.info("停机中，拒绝新的后台任务：%s", label or "未命名")
+        return None
     existing = NAMED_TASKS.get(label) if label else None
     if existing is not None and not existing.done():
         coroutine.close()
@@ -436,8 +450,20 @@ def start_background(coroutine, label=None, heavy=False, cancel_hook=None):
             _persist_background_jobs()
         try:
             if heavy:
-                await wait_for_background_resources(label)
+                await wait_for_background_resources(label, cancelled=SHUTDOWN_GATE.requested)
+                if SHUTDOWN_GATE.requested():
+                    # 排队等锁期间收到停机：任务体一次都没跑过，标 cancelled 而不是
+                    # 让它插到停机流程中间去写盘。
+                    coroutine.close()
+                    SHUTDOWN_GATE.reject(BACKGROUND_JOBS, label, detail="容器停机时仍在排队",
+                                         persist=_persist_background_jobs, stamp=local_stamp)
+                    return None
                 async with HEAVY_TASK_LOCK:
+                    if SHUTDOWN_GATE.requested():
+                        coroutine.close()
+                        SHUTDOWN_GATE.reject(BACKGROUND_JOBS, label, detail="容器停机时仍在排队",
+                                             persist=_persist_background_jobs, stamp=local_stamp)
+                        return None
                     if label:
                         BACKGROUND_JOBS[label].update(state="running", detail="正在执行")
                         _persist_background_jobs()
@@ -521,6 +547,39 @@ def request_cancel(label):
     job.update(state="cancelling", detail="正在取消…")
     _persist_background_jobs()
     return True
+
+
+# =========================================================
+# 优雅停机（批次 7）——状态机在 app/shutdown.py，这里只做接线
+# =========================================================
+
+def begin_shutdown(reason=""):
+    """停机第一步：置标志、请已在途任务收尾、请求断开 Telegram 主连接。
+
+    重入（`docker stop` 之后又手动 kill）返回 False 且不做任何事；等待在
+    `main()` 的 finally 里做，回调里不阻塞事件循环。
+    """
+    return SHUTDOWN_GATE.begin(
+        reason=reason,
+        job_names=list(NAMED_TASKS),
+        cancel_job=request_cancel,
+        disconnect=lambda: CLIENT.disconnect(),
+        loop=_MAIN_LOOP,
+    )
+
+
+def install_shutdown_handlers(loop):
+    """接住 SIGTERM/SIGINT 并记下主循环引用，返回实际接管的信号名列表。
+
+    容器里没有任何人替我们处理信号：uvicorn 跑在后台线程（`app/webapi.py` 的
+    start_webapi，它的 capture_signals 只在主线程安装）、telethon 1.45 的
+    run_until_disconnected 也不挂处理器；compose 的 `init: true` 让 docker-init 把
+    SIGTERM 转发给主线程，主线程仍是 SIG_DFL → 进程立刻以 143 退出，finally 里的
+    清理一行都跑不到（2026-11-26 实测 0.643s / 退出码 143）。
+    """
+    global _MAIN_LOOP
+    _MAIN_LOOP = loop
+    return SHUTDOWN_GATE.install(loop)
 
 
 # =========================================================
@@ -3456,6 +3515,10 @@ async def main():
             "管理控制台未启用：admin.enabled 为假或 TG_ADMIN_PASSWORD 必须至少 12 位。"
         )
     main_loop = asyncio.get_running_loop()
+    # 尽早接管信号：启动阶段（连接重试、模型加载）也要能干净退出。
+    # 进入「保持运行」之前还会再装一次，因为 webapi/botproxy 的 uvicorn 与
+    # telethon 在此期间可能被拉起，谁最后登记谁生效。
+    install_shutdown_handlers(main_loop)
 
     if admin_server is not None:
         ADMIN_SERVER = admin_server
@@ -3668,7 +3731,11 @@ async def main():
 
     try:
 
-        await CLIENT.run_until_disconnected()
+        # 再登记一次：webapi/botproxy 的 uvicorn 是在后台线程起的（它的
+        # capture_signals 只在主线程生效），但 telethon 等依赖仍可能在启动过程中
+        # 动过主线程的信号处置，这里保证最后登记的是我们。
+        install_shutdown_handlers(main_loop)
+        await SHUTDOWN_GATE.until_stopped(CLIENT.run_until_disconnected())
 
     except Exception as error:
 
@@ -3699,10 +3766,20 @@ async def main():
 
     finally:
 
+        # 停机顺序：停止接单 → 等在途重任务收尾 → 取消常驻 → checkpoint → 关库。
+        # 异常退出（主连接炸掉）也走同一套：先置闸门，清理期间不会再有新任务进来。
+        SHUTDOWN_GATE.begin("进程退出清理")
+
         if admin_server is not None:
             await asyncio.to_thread(
                 admin_server.stop
             )
+
+        # 等在途重任务：M-03 之后锁释放就等于线程真跑完，任务自己的状态落盘也就完成了。
+        try:
+            await SHUTDOWN_GATE.drain(HEAVY_TASK_LOCK)
+        except Exception:
+            log.warning("等待在途重任务时出错，直接继续停机", exc_info=True)
 
         # L-12：取消清单来自登记结果，不再手工罗列——新增常驻任务忘了加列表，
         # 以前会一直活到进程被强杀。
@@ -3724,7 +3801,20 @@ async def main():
                 return_exceptions=True,
             )
 
-        await CLIENT.disconnect()
+        try:
+            await CLIENT.disconnect()
+        except Exception:
+            # 远端不配合不能连带跳过 checkpoint 与关库。
+            log.warning("停机断开 Telegram 连接失败", exc_info=True)
+        # 停机前把 WAL 归并回主库：容器是 ZFS 上的 bind 挂载，残留的 -wal/-shm 会让
+        # 下一次启动（或备份脚本）先看到不一致的边车文件。TRUNCATE 而不是 PASSIVE，
+        # 因为维护窗口的备份也按「WAL 已清空」为前提（app/db.py 的 checkpoint 注释）。
+        try:
+            # TRUNCATE 要把 WAL 真清空，15k 行的库上不是零成本；和其余维护一样
+            # 走 to_thread，别在收尾这一刻卡住事件循环（tests/test_db_maintenance_locks.py 钉着）。
+            await asyncio.to_thread(DB.checkpoint, "TRUNCATE")
+        except Exception:
+            log.warning("停机 WAL checkpoint 失败（下次启动会自行恢复 WAL）", exc_info=True)
         DB.close()
 
 

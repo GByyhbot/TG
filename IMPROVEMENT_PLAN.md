@@ -169,7 +169,7 @@
 
 ### 批次 7 · 测试与 CI（2-3 天）🧪
 
-- **新增（批次 6 实测引出）**：SIGTERM 优雅停机处理器——线上实测 `docker compose stop` 只用 0.643s、退出码 143（默认处置），说明在途推理/备份没有收尾机会；`stop_grace_period: 30s` 目前是空上限。补一个信号处理器：停止接单 → 等 `heavy_lock` 释放 → checkpoint/关闭 DB，再退出 0。
+- **新增（批次 6 实测引出）**：SIGTERM 优雅停机处理器——线上实测 `docker compose stop` 只用 0.643s、退出码 143（默认处置），说明在途推理/备份没有收尾机会；`stop_grace_period: 30s` 目前是空上限。补一个信号处理器：停止接单 → 等 `heavy_lock` 释放 → checkpoint/关闭 DB，再退出 0。→ ✅ 2026-11-26 完成（实施记录见 §24；NAS 真实 `compose stop` 复验要等下次发布/recreate，需单独授权）。
 
 
 1. ~~**T-01（当天可做）**：`test_count_consistency.py` 6 个 pytest 风格顶层函数改包 `unittest.TestCase`~~ **已完成（随 `29ea14a`，2026-11-26 复核）**：该模块现在是 `CountConsistencyTests`，`python -m unittest tests.test_count_consistency` → `Ran 6 tests / OK`，已计入发布门禁的 830 项收集数。
@@ -819,4 +819,36 @@ compose 层用 `docker-compose.yml.bak-o01o02` 还原后 `docker compose up -d -
 
 ---
 
-*证据报告：[backend.md](docs/review/2026-11-24/backend.md) · [frontend.md](docs/review/2026-11-24/frontend.md) · [ops.md](docs/review/2026-11-24/ops.md)（H1 已标注证伪）。本方案自 2026-11-24 起按批次实施，进度见 §11-§23。*
+## 24. 2026-11-26 第十四轮实施记录（批次 7 · 第 1 项 SIGTERM 优雅停机）
+
+**根因（先纠正批次 6 的归因）**：143 不是「PID 1 忽略信号」。compose 第 20 行 `init: true` 让 docker-init 占住 PID 1，它会把 SIGTERM 转发给主进程；python 主线程对该信号仍是 `SIG_DFL`，所以 0.643s 内当场退出。应用侧确实无人接信号：uvicorn 跑在后台线程（`app/webapi.py` 的 `start_webapi`），`capture_signals` 只在主线程生效；telethon 1.45 的 `run_until_disconnected` 不安装任何信号处理器。没有 `init: true` 时才会是另一种表现（PID 1 的 `SIGNAL_UNKILLABLE` 忽略 SIGTERM → 宽限期耗尽 → 137），这也解释了批次 6 「配 30s 与不配都各在超时点被 137 收走」那组对照。
+
+**结构**：状态机放新模块 `app/shutdown.py`，`app/main.py` 只做接线。理由是 `app.main` 模块级就有 `ensure_dirs()` + `load_config()`，Windows 上 `CONFIG_PATH` 解析成仓库外的 `\app\config\config.yaml`，测试里根本 import 不进来——这正是 T-04 要还的债。把可测的逻辑挪进只依赖 asyncio 原语的 `app/shutdown.py`，新测试直接 import 真类，而不是再造第 4 个 AST+exec。
+
+`ShutdownGate` 四件事：
+- `install(loop, signals)`：优先 `loop.add_signal_handler`（posix，能打断 `epoll` 等待），环境不支持时回退 `signal.signal`。回退路径在 Windows 也装得上，但 Windows 的 `os.kill(SIGTERM)` 是 `TerminateProcess`，不走 Python 处理器——真信号端到端测试因此用 `signal.raise_signal()` 在**同进程内**发信号，跨平台都是真路径。
+- `begin(reason, job_names, cancel_job, disconnect)`：幂等（二次调用返回 False），取消具名任务与断连各自的异常都被隔离并 `log.warning`，不能因为一个取消失败就跳过后续停机。
+- `reject(jobs, label, persist, detail)`：置位后 `start_background` 一律拒收——`coroutine.close()` 关掉协程、写 `state: "cancelled"` 再落盘，避免留下永久 `running` 的僵尸条目。排队中的 heavy 任务在**取锁前后各查一次**：拿到锁才排到队的，标记为「容器停机时仍在排队」。
+- `drain(lock, timeout)`：直接等 `HEAVY_TASK_LOCK` 释放，复用 M-03 的语义（`to_thread` 被 shield 包住，锁释放即代表线程真跑完），不再另设任务登记表。返回 `idle`/`drained`/`timeout`，超时也继续停机——闸门保证「能收尾」，不保证「必须收尾」。
+
+`until_stopped(primary)` 替代裸 `await CLIENT.run_until_disconnected()`：`asyncio.wait(FIRST_COMPLETED)` 同时等主连接与闸门事件，否则信号处理器只置了位、事件循环还堵在 telethon 的连接等待上，宽限期照样耗尽。主连接的异常仍然冒泡（保持原有的「主连接炸掉 → 退出交给 Docker 重启 → 发告警」路径）。
+
+**预算**：`DRAIN_SECONDS = 12`，护栏 `test_drain_budget_stays_inside_the_container_grace_period` 从 compose 读出 `stop_grace_period` 并钉住 `DRAIN_SECONDS × 2 <` 它（12s 收尾 + admin/cancel/disconnect/checkpoint 的余量）。把预算改成 60s 会被判红（已做变异核对）。
+
+**收尾顺序**（`main()` 的 `finally`，异常退出走同一套）：置闸门 → 停 admin 服务 → `drain(HEAVY_TASK_LOCK)` → 取消 `RESIDENT_TASKS`/`DYNAMIC_TASKS` → `CLIENT.disconnect()` → `await asyncio.to_thread(DB.checkpoint, "TRUNCATE")` → `DB.close()`。checkpoint 单独包 `try`（失败只记日志，下次启动自行恢复 WAL），`DB.close()` 刻意放在它**外面**——这条由 `test_checkpoint_failure_cannot_skip_closing_the_database` 用 AST 钉住。
+
+**测试**：`tests/test_graceful_shutdown.py` 共收集 14 项、通过 14、跳过 0（`Ran 14 tests ... OK`）。四组：`GateBehaviorTests` 6 项走真类真事件循环（真 SIGTERM 置位、begin 幂等与取消异常隔离、reject 两段式、drain 三态、`until_stopped` 0.2s 内被唤醒且主连接异常冒泡、收尾预算）；`MainWiringTests` 5 项对 `app/main.py` 源码做 AST 断言；`RealProcessSignalTests` 1 项子进程真发信号，断言 `heavy-finished`/`primary-released`/`drain:idle`/`installed=SIGTERM`/退出码 0；`WiringRegressionTests` 2 项变异核对，5/5 CAUGHT。受影响模块 `test_background_control`+`test_logic_audit`+`test_db_maintenance_locks` 合跑共收集 44、通过 44、跳过 0。全量 `python -m unittest discover -s tests -q`：**共收集 964，通过 959，跳过 5，失败 0**（`Ran 964 tests in 37.924s / OK (skipped=5)`；上批基线 948）。
+
+**接线过程中真实抓到的问题（不是测试噪声，均已修）**：
+1. `test_main_async_paths_use_to_thread` 判红收尾段的同步 `DB.checkpoint("TRUNCATE")`——按既有口径改成 `await asyncio.to_thread(DB.checkpoint, "TRUNCATE")`（15k 行的库上 TRUNCATE 不是零成本，收尾这一刻卡住事件循环会挤掉宽限期）。
+2. `test_background_control` 3 项、`test_logic_audit` 1 项 `NameError: SHUTDOWN_GATE`：这两个模块用 AST+exec 抽 `start_background` 跑，替身 globals 里没有新全局。处置是注入**真的** `ShutdownGate()` 而不是塞一个 `None` 桩——被抽出来的函数现在真的会读闸门，桩会让「停机拒收」这条路径在测试里失真。
+3. `test_reject_...` 用例里 `persist=list.append` 直接当无参回调传给 `reject()` → `TypeError`；`reject` 的契约是 `persist()` 无参调用，用例改成 `lambda: persisted.append(...)`。
+4. 变异靶子踩坑：`close_inside_checkpoint_try` 的靶子 `await asyncio.to_thread(DB.checkpoint, "TRUNCATE")` 在 main.py 出现两次（3114 维护窗口、3815 收尾），`replace(...,1)` 改到了第一处，护栏对着未变异的收尾代码放行——看起来「5/5 CAUGHT」实为 4/5。靶子补上缩进使其唯一，并在 `_run_guardrails` 加「非 replace_all 的靶子必须恰好出现 1 次」的断言，防止同类静默失效。
+
+**明确未做（诚实记录）**：NAS 侧真实 `docker compose stop` 的耗时/退出码未复验——重启线上容器属需授权操作，本轮证据只到本机子进程真信号；本项要等下次发布或一次性 recreate 才能回写（新基线预期：退出码 0、耗时含在途任务收尾但 < 30s）。`docker-compose.yml` 未改（`init: true` 与 `stop_grace_period: 30s` 保持原样）。Windows 下 `signal.signal` 回退路径能装但收不到跨进程 SIGTERM，容器（posix）走 `add_signal_handler`，不受影响。
+
+**批次 7 下一项**：#68 路由级 ASGI 栈测试（禁 `httpx.ASGITransport`，用 `tests/test_gallery_http.py` 的 uvicorn 线程 + urllib 口径）。
+
+---
+
+*证据报告：[backend.md](docs/review/2026-11-24/backend.md) · [frontend.md](docs/review/2026-11-24/frontend.md) · [ops.md](docs/review/2026-11-24/ops.md)（H1 已标注证伪）。本方案自 2026-11-24 起按批次实施，进度见 §11-§24。*

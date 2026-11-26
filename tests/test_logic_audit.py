@@ -143,11 +143,13 @@ class LogicAuditTests(unittest.TestCase):
         tree = ast.parse((Path(__file__).parents[1]/'app/main.py').read_text(encoding='utf-8-sig'))
         fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name=='start_background')
         async def scenario():
-            async def ready(label): pass
+            from app.shutdown import ShutdownGate
+            async def ready(label, cancelled=lambda: False): pass
             env = dict(asyncio=asyncio, NAMED_TASKS={}, DYNAMIC_TASKS=set(), BACKGROUND_JOBS={}, CANCEL_HOOKS={},
                        HEAVY_TASK_LOCK=asyncio.Lock(), _persist_background_jobs=lambda: None,
                        datetime=datetime, local_stamp=local_stamp, NOTIFIER=None,
-                       log=logging.getLogger('test'), wait_for_background_resources=ready)
+                       log=logging.getLogger('test'), wait_for_background_resources=ready,
+                       SHUTDOWN_GATE=ShutdownGate())
             exec(compile(ast.Module(body=[fn], type_ignores=[]), 'main.py', 'exec'), env)
             calls = []
             async def work():

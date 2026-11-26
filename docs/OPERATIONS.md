@@ -87,7 +87,11 @@ docker compose config -q && docker compose up -d --force-recreate tgcollector
 - `pids_limit: 256`——容器内无 `ps`，线程数只能读 `pids.current`/`pids.peak`。实测单进程 GPU 推理叠加 32 路并发解码的峰值为 `pids.peak=52`，空闲服务约 20；256 留了近 5 倍余量。它确实还拦得住失控：容器内一次性起 400 个并发子进程时只放出 236 个，其余抛 `BlockingIOError [Errno 11]`。
 - `stop_grace_period: 30s`——用一个故意忽略 `SIGTERM` 的容器对比实测：配 `30s` 时 `docker stop` 耗时约 30 秒，不配时约 10 秒（Docker 默认），两者最后都在超时点被 `SIGKILL` 收走（退出码 137）。注意 Docker 28.5.2 的 `docker inspect` 已不再导出这个字段（Go 模板报 `map has no entry`），只能靠 Compose 声明和实测行为确认，写不出回读断言。
 
-实际停机行为（同一容器实测）：`docker compose stop` 只用掉 0.643s，退出码 143——即 SIGTERM 的默认处置，`app.main` 没有安装优雅停机处理器。所以 30s 宽限期目前是一个"用不满的上限"，真正的中断安全仍靠 WAL + fsync + `.partial`/`os.replace` 原子替换兜底；要让在途推理与备份能收尾，需要单独加信号处理器（属批次 7 的可观测性/运维项，不在本批口径内）。
+实际停机行为（2026-11-26 同一容器实测的历史基线）：`docker compose stop` 只用掉 0.643s，退出码 143——即 SIGTERM 的默认处置。原因是应用侧无人接信号：compose 第 20 行 `init: true` 让 docker-init 占住 PID 1 并把 SIGTERM 转发给主进程，而 python 主线程对该信号仍是 `SIG_DFL`，于是当场死亡，在途推理/备份没有任何收尾机会，30s 宽限期是"用不满的上限"。
+
+批次 7 第 1 项已补上优雅停机处理器（状态机在 `app/shutdown.py`，接线在 `app/main.py:main`），顺序为：置位闸门（停止接受新的后台任务，排队中的 heavy 任务在取锁前后各查一次并标记 `cancelled`）→ 取消具名任务 → 停 admin 服务 → 等在途重任务释放 `HEAVY_TASK_LOCK`（预算 `DRAIN_SECONDS = 12s`，护栏钉住 `12×2 < stop_grace_period`）→ 取消常驻/动态任务 → `CLIENT.disconnect()` → `await asyncio.to_thread(DB.checkpoint, "TRUNCATE")` → `DB.close()` → 退出码 0。护栏 `tests/test_graceful_shutdown.py` 14 项，其中包含一次真信号端到端：子进程内装好处理器、起一个 1.5s 的重任务、发 SIGTERM，断言 `heavy-finished`、`primary-released`、`drain:idle` 与退出码 0；另有 5/5 变异核对（把接线改回旧写法逐条判红）。中断安全仍有 WAL + fsync + `.partial`/`os.replace` 兜底——闸门只保证"能收尾"，不保证"必须收尾"（预算超时即继续停机，下次启动由 M-03 的 `interrupted` 标记兜住）。
+
+**NAS 侧尚未复验**：真实 `docker compose stop` 的耗时与退出码要在下次发布/recreate 后才能回写（重启线上容器需单独授权），本段记录的 0.643s/143 是加固前的实测基线，不要当当前值引用。
 
 `cap_drop: [ALL]` 与 `user:` 有一个镜像侧前提：stage 里的源码经 SFTP+ZFS 落盘后模式位是 `000`，`COPY` 只带模式位不带 ACL，所以镜像内 `/app/app/*.py` 原本全是 `----------`。root 时代靠 `CAP_DAC_OVERRIDE` 读得通，收紧后会在 import 阶段直接 `PermissionError`（实测带/不带其他能力都失败，与 GPU 驱动无关）。Dockerfile 因此在 `COPY app` 之后补了一层 `chmod -R a+rX,u+w /app/app /app/requirements.txt`，`tests/test_container_hardening.py` 把「收紧权限 ⇒ 代码树可读且 chmod 在 COPY 之后」钉成护栏。
 

@@ -24,13 +24,19 @@ def _extract(fn_name):
 
 
 def _start_background_in_env(loop_harness):
-    """把真实 start_background 装进隔离 globals，返回可调用对象与共享状态字典。"""
+    """把真实 start_background 装进隔离 globals，返回可调用对象与共享状态字典。
+
+    SHUTDOWN_GATE 用 app.shutdown 里的真闸门（不是替身）：批次 7 的「停机期间拒收新单」
+    要在这段被抽取的真实代码上成立才算数。
+    """
+    from app.shutdown import ShutdownGate
     env = dict(
         asyncio=asyncio, log=logging.getLogger('test'),
         NAMED_TASKS={}, CANCEL_HOOKS={}, BACKGROUND_JOBS={}, DYNAMIC_TASKS=set(),
         HEAVY_TASK_LOCK=asyncio.Lock(), _persist_background_jobs=lambda: None,
         local_stamp=lambda: 'x', safe_notify=loop_harness['safe_notify'],
         wait_for_background_resources=loop_harness['wait_ready'],
+        SHUTDOWN_GATE=ShutdownGate(),
     )
     exec(compile(ast.Module(body=[_extract('start_background')], type_ignores=[]), 'main.py', 'exec'), env)
     return env
@@ -100,7 +106,7 @@ class HeavyShieldTests(unittest.TestCase):
 
     def test_non_heavy_path_unchanged(self):
         shared = {'safe_notify': lambda *a: asyncio.sleep(0),
-                  'wait_ready': lambda *a: asyncio.sleep(0)}
+                  'wait_ready': lambda *a, **kw: asyncio.sleep(0)}
         env = _start_background_in_env(shared)
         ran = []
 
@@ -114,7 +120,7 @@ class HeavyShieldTests(unittest.TestCase):
 
     def test_heavy_result_still_propagates(self):
         shared = {'safe_notify': lambda *a: asyncio.sleep(0),
-                  'wait_ready': lambda *a: asyncio.sleep(0)}
+                  'wait_ready': lambda *a, **kw: asyncio.sleep(0)}
         env = _start_background_in_env(shared)
 
         async def body():
@@ -123,6 +129,54 @@ class HeavyShieldTests(unittest.TestCase):
         async def drive():
             return await env['start_background'](body(), label='R', heavy=True)
         self.assertEqual(asyncio.run(drive())['detail'], 'done')
+
+    def test_shutdown_gate_refuses_new_work(self):
+        """闸门已置位时提交新单：不建任务、协程不跑、状态写成 cancelled。
+
+        跑的是 main.py 里真实的 start_background（抽取 + exec），闸门用 app.shutdown
+        的真实对象，所以这条断的是接线本身，不是替身的行为。
+        """
+        env = _start_background_in_env({'safe_notify': lambda *a: asyncio.sleep(0),
+                                        'wait_ready': lambda *a, **kw: asyncio.sleep(0)})
+        gate = env['SHUTDOWN_GATE']
+        ran = []
+
+        async def body():
+            ran.append(1)
+
+        async def drive():
+            gate.event.set()
+            return env['start_background'](body(), label='停机后新单', heavy=True)
+
+        refused = asyncio.run(drive())
+        self.assertIsNone(refused, '停机中仍然建了任务')
+        self.assertEqual([], ran, '停机路径把任务体跑起来了')
+        job = env['BACKGROUND_JOBS']['停机后新单']
+        self.assertEqual('cancelled', job['state'])
+        self.assertIn('停机', job['detail'])
+
+    def test_shutdown_gate_stops_a_queued_heavy_task_before_its_body(self):
+        """排队等锁期间才收到停机：任务体一次都不能跑，锁也不能被占。"""
+        env = _start_background_in_env({'safe_notify': lambda *a: asyncio.sleep(0),
+                                        'wait_ready': lambda *a, **kw: asyncio.sleep(0)})
+        gate = env['SHUTDOWN_GATE']
+        ran = []
+
+        async def wait_then_signal(label=None, cancelled=lambda: False):
+            gate.event.set()          # 模拟「排队期间收到 SIGTERM」
+
+        async def body():
+            ran.append(1)
+
+        async def drive():
+            env['wait_for_background_resources'] = wait_then_signal
+            await env['start_background'](body(), label='排队中被停机', heavy=True)
+
+        asyncio.run(drive())
+        self.assertEqual([], ran, '排队期间收到停机仍然执行了任务体')
+        self.assertEqual('cancelled', env['BACKGROUND_JOBS']['排队中被停机']['state'],
+                         '排队中被停机的重任务必须止步，不能插进收尾流程中间写盘')
+        self.assertFalse(env['HEAVY_TASK_LOCK'].locked(), '拒收路径不该占过重任务锁')
 
 
 class AutoScanFlagTests(unittest.TestCase):
