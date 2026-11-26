@@ -100,7 +100,9 @@ validate_phase() {
   # 给 model_check 直通 /dev/dri 会让发布门禁必挂（exit 137）。GPU 无缓存 JIT 编译峰值
   # 1953 MiB（挂热缓存仍需 >=1536 MiB，并往缓存卷新写约 200 MiB），而门禁容器只有
   # VALIDATE_MEM=768 MiB；宿主 7.5 GiB、发布时可用约 3.6 GiB，不值得为一次数值验证让位。
-  # CPU 口径自己是自适应的：同一模型集在 1536 MiB 下峰值仅 613 MiB，768 MiB 也能过。
+  # CPU 口径自己是自适应的：同一模型集在 1536 MiB 下峰值仅 613 MiB；768 MiB 属于贴顶通过
+  # （release-20261126T073922 门禁日志：memory.peak=805306368、memory_events.max=3957、oom_kill=0），
+  # 所以别再往这条命令上加负载；真要加，先单独量峰值再考虑抬 VALIDATE_MEM。
   # GPU 数值验证的权威场所是运行中的容器（compose 已直通设备并挂 /data/ov_cache）。
   GPU_FLAGS=()
   if [ -e /dev/dri/renderD128 ]; then
