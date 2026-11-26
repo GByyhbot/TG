@@ -10,6 +10,13 @@ from datetime import datetime, timezone
 
 ROOT = Path(__file__).resolve().parent
 
+# 仓库根工件：镜像里只有 /app/app，而 tests/ 的口径护栏要读配置模板、compose 与文档。
+# 这两项必须同时出现在 release.sh 的 validate 挂载里，否则镜像门禁 FileNotFoundError
+# （tests/test_release_readiness.py 钉住这条对应关系）。
+ROOT_FILES = ('Dockerfile', 'requirements.txt', 'release.sh', 'release.py',
+              'config.example.yaml', 'docker-compose.yml')
+ROOT_DOC_GLOB = 'docs/*.md'
+
 
 def load_deploy_environment():
     """Load the ignored local credential file without printing its contents."""
@@ -30,7 +37,8 @@ def collect():
     for folder in ('app', 'tests'):
         files.extend(p for p in (ROOT / folder).rglob('*')
                      if p.is_file() and '__pycache__' not in p.parts and p.suffix != '.pyc' and p.name != 'build_info.json')
-    files.extend(ROOT / n for n in ('Dockerfile', 'requirements.txt', 'release.sh', 'release.py'))
+    files.extend(ROOT / n for n in ROOT_FILES)
+    files.extend(sorted(ROOT.glob(ROOT_DOC_GLOB)))
     return sorted(files)
 
 

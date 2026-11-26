@@ -437,6 +437,58 @@
 
 ---
 
+## 18. 2026-11-26 第八轮实施记录（批次 5 发布 · 候选镜像门禁缺仓库根工件）
+
+**现象**：批次 5 推送后首次 `python release.py` 在 validate 阶段两次失败，候选镜像门禁
+`Ran 824 tests in 24.383s` / `FAILED (errors=7, skipped=1)`，全部是
+`FileNotFoundError: [Errno 2] No such file or directory: '/app/config.example.yaml'`；
+同一时刻本地 `Ran 824 / OK (skipped=3)`。暂存目录
+`/vol1/1000/TG/releases/20261126T010123386144Z` 保留未清理。
+
+**根因**：不是批次 5 的代码有问题，是发布链路缺工件。镜像只有 `/app/app`，
+`release.sh` 的 validate 只挂了 `tests`/`release.py`/`release.sh`，而批次 5 的口径护栏
+（L-13 `_compose_budget()` 读 `docker-compose.yml`、L-19/L-29 读 `config.example.yaml`、
+L-13/L-14 读 `docs/OPERATIONS.md`）按仓库根读文件。7 个 error =
+`test_comments_and_api_key` 6 个 + `test_processed_prune.test_knobs_documented_in_example_config`
+1 个——后者自 M-19（`1db7d14`）起就在踩同一处，只是那时没人发布过。
+
+**修复**：
+1. `release.py`：`ROOT_FILES` 补 `config.example.yaml`/`docker-compose.yml`，新增
+   `ROOT_DOC_GLOB = 'docs/*.md'`，`collect()` 一并上传。
+2. `release.sh`：validate 通用挂载 stage 顶层文件到 `/app/<name>:ro` + `docs/*.md` 到
+   `/app/docs/`，跳过清单只留已单独挂载的 `release.sh`/`release.py` 与已 COPY 进镜像的
+   `requirements.txt`；`Dockerfile` 改为挂载（新护栏要读它核对 COPY 口径）。
+3. `tests/test_release_readiness.py` 新增 `StageArtifactTests`：护栏不再抄清单，而是
+   ①AST 扫 `tests/` 里所有「以仓库根为左端」的路径拼接（`ROOT / 'x'` 与
+   `os.path.join(ROOT, 'x')` 两种写法都算，临时目录左端不算）；②直接 `exec_module`
+   跑 `release.py` 的 `collect()` 拿真实上传清单（读常量声明会漏掉「列了但没接进
+   `collect()`」）；③按「通用挂载 / Dockerfile 的 `COPY x /app/x` / validate 单独挂载」
+   三条途径算可见性。断言：tests/ 读的东西必须既上传又可见、跳过清单必须逐个有交代、
+   凭据与本机配置绝不进 stage。
+4. `tests/test_improvements.ReleaseTests` 原断言「`docker-compose.yml` 绝不出现在上传
+   清单」与镜像门禁需要它冲突。拆成两条：清单侧仍禁 `config.yaml`/`.env*`；新增
+   `test_switch_phase_never_overwrites_deployed_compose`，钉住真正的危险动作——
+   release.sh 里任何写向 `$PROJECT_DIR` 的 `cp|rsync|mv|install|tee|>` 行不得出现
+   `docker-compose.yml`/`config.yaml`/`.env`。上传只读副本 ≠ 覆盖部署，原断言把两件事混了。
+
+**验证**（全部为当次命令输出）：
+- `python -m unittest tests.test_release_readiness` → `Ran 11 tests / OK`
+- `python -m unittest tests.test_improvements.ReleaseTests` → `Ran 2 tests / OK`
+- 变异核对 9 项全部 CAUGHT：不上传 ROOT_FILES / 不上传 docs 通配 / ROOT_FILES 去掉
+  `config.example.yaml` / ROOT_FILES 混进真实 `config.yaml` / 删通用挂载循环 / 不再挂载
+  docs / 把 `config.example.yaml` 加进跳过清单 / 跳过清单漏掉 `requirements.txt` /
+  Dockerfile 不再 `COPY requirements.txt /app/`；另加「cp compose 进 `$PROJECT_DIR`」
+  也 CAUGHT。
+- 本机无 docker，改为按镜像实际布局复刻 `/app`（`app/`、`tests/`、顶层 6 个工件、
+  `docs/` 只留顶层 `*.md`，不含 `config.yaml`/`.env`/`data/`）跑全量：
+  `Ran 830 tests in 35.187s / OK (skipped=3)`；本地真实仓库同口径
+  `Ran 830 tests in 37.095s / OK (skipped=3)`（共收集 830，跳过 3，通过 827）。
+- `python -m compileall app -q` 通过。
+
+**遗留**：候选镜像侧仍需以实际 `python release.py` 输出为准；失败暂存目录待清理。
+
 ---
 
-*证据报告：[backend.md](docs/review/2026-11-24/backend.md) · [frontend.md](docs/review/2026-11-24/frontend.md) · [ops.md](docs/review/2026-11-24/ops.md)（H1 已标注证伪）。本方案自 2026-11-24 起按批次实施，进度见 §11-§17。*
+---
+
+*证据报告：[backend.md](docs/review/2026-11-24/backend.md) · [frontend.md](docs/review/2026-11-24/frontend.md) · [ops.md](docs/review/2026-11-24/ops.md)（H1 已标注证伪）。本方案自 2026-11-24 起按批次实施，进度见 §11-§18。*

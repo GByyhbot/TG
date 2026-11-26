@@ -14,7 +14,7 @@
 
 模板为 `.env.example`、`.env.admin.example`、`config.example.yaml`。不要用模板覆盖已有安装。`config.yaml` 外部修改约每 10 秒检查一次；无效配置不会替换采集器当前运行快照。模板中的 `admin.port` 是旧配置遗留（无代码读取），当前管理台与 Web API 共用端口，不需要额外开放管理端口；监听地址仍读取 `admin.host`，端口读取 `webapi.port` / `botproxy.port`，而 Compose 把容器端口写死为 8090/8091——改端口必须同步改 Compose 映射。
 
-发布不会覆盖 `.env`、`.env.admin`、`config.yaml` 或 Compose；文档也不随发布包同步。部署配置或文档变更需单独同步并核对，不能仅运行发布命令就认为已生效。
+发布不会覆盖 `.env`、`.env.admin`、`config.yaml` 或 Compose。仓库根的 `config.example.yaml`、`docker-compose.yml`、`Dockerfile` 与 `docs/*.md` 会上传到发布暂存目录，并以只读方式挂进候选镜像供测试核对口径——它们既不会写回服务器源码目录，也不会替换线上 Compose。部署配置或文档变更仍需单独同步并核对，不能仅运行发布命令就认为已生效。
 
 镜像门禁跑在候选镜像里（`release.sh` 的 `docker run … python -m unittest discover -s tests -q`），所以 `tests/` 只能用镜像装得下的依赖：`requirements.txt` 未 pin 的包（如 `httpx`，它只在 fastapi 未安装的 `standard` extra 里）在本地全绿也会在镜像里 `ModuleNotFoundError`。同理，核对依赖行为要以 pin 的版本为准，不能拿本机 site-packages 当依据。护栏 `tests/test_release_readiness.py` 会把这两条钉住。
 
@@ -128,7 +128,7 @@ python release.py --rollback
 python release.py --rollback tg-tgcollector:prev-实际时间戳
 ```
 
-发布上传 `app/`、测试与构建脚本，构建候选镜像后运行完整测试、配置解析及数据库副本迁移预检，然后备份当前镜像、切换服务、检查健康与页面。切换后验证失败会尝试恢复原镜像；数据库与原图不会随镜像回滚恢复。以命令退出状态和最终健康结果为准。
+发布上传 `app/`、`tests/`、构建脚本，以及 `tests/` 口径护栏要读的仓库根工件（`config.example.yaml`、`docker-compose.yml`、`Dockerfile`、`requirements.txt`、`docs/*.md`），构建候选镜像后运行完整测试、配置解析及数据库副本迁移预检，然后备份当前镜像、切换服务、检查健康与页面。镜像里只有 `/app/app`，仓库根文件必须显式挂载才能让门禁与本地读到同一份内容（`tests/test_release_readiness.py` 钉住这条对应关系）。切换后验证失败会尝试恢复原镜像；数据库与原图不会随镜像回滚恢复。以命令退出状态和最终健康结果为准。
 
 验收成功后同步服务器源码并删除本次发布暂存目录。脚本会生成带时间戳的发布和回滚镜像，切换成功后调用 `app/release_images.py --apply`（不带参数为 dry-run）自动保留最近 3 个 `release-*` 与 2 个 `prev-*`，保护正在运行的镜像与 `latest`，不强制删除、不做全局 prune；更早镜像需手动清理。失败暂存目录可能保留用于排障。
 

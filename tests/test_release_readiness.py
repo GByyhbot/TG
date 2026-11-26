@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """候选镜像门禁的可运行性护栏（批次 4 收尾 · 发布前复核）。
 
-`release.sh:65` 在候选镜像里跑 `python -m unittest discover -s tests -q`，任何一处
-`ModuleNotFoundError` 都会让整轮发布中断。批次 4 曾两次踩这个边界：
+`release.sh` 的 validate 阶段在候选镜像里跑 `python -m unittest discover -s tests -q`，
+任何一处 `ModuleNotFoundError` 或 `FileNotFoundError` 都会让整轮发布中断。批次 4-5 踩过的边界：
 
 1. 新写的 `tests/test_web_gzip.py` 顶层 `import httpx`——镜像 pin 的是
    `fastapi==0.115.12`（httpx 只在未安装的 `standard` extra 里），本地装了 httpx 所以全绿，
@@ -10,10 +10,16 @@
 2. `GZipMiddleware` 的「默认跳过图片」前提是 Starlette 1.6 的行为，pin 到的 0.46.1
    `DEFAULT_EXCLUDED_CONTENT_TYPES == ("text/event-stream",)` 且构造参数不接受排除表。
    本模块把 L14 暂缓这件事钉在代码里，防止「顺手加回来」。
+3. 批次 5 首次发布：`tests/` 的口径护栏直接读仓库根的 `config.example.yaml` /
+   `docker-compose.yml` / `docs/*.md`，而镜像里只有 `/app/app`，validate 也只挂了
+   `tests`/`release.py`/`release.sh`——本地 824 项全绿，镜像里 7 个
+   `FileNotFoundError`。`StageArtifactTests` 钉住「上传清单 → 挂载 → 镜像里可见」这条链。
+   同一处坑有两种写法：`ROOT / 'x'` 和 `os.path.join(ROOT, 'x')`，扫描器必须都认。
 
 本模块只读源码和 pin 文件，不启动服务。
 """
 import ast
+import importlib.util
 import os
 import re
 import sys
@@ -23,6 +29,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TESTS_DIR = os.path.join(ROOT, "tests")
 WEBAPI_PY = os.path.join(ROOT, "app", "webapi.py")
 REQUIREMENTS = os.path.join(ROOT, "requirements.txt")
+
+
+def _text(path):
+    """读原始字节再解码：换行与编码由文件本身决定，本地和镜像读到同一份内容。"""
+    with open(path, "rb") as fh:
+        return fh.read().decode("utf-8")
 
 
 def import_roots(source):
@@ -105,7 +117,157 @@ class GZipDeferralTests(unittest.TestCase):
         self.assertEqual(2, len(gzip_wiring(wired)), "扫描器抓不到真实接线，等于没护栏")
 
 
+class StageArtifactTests(unittest.TestCase):
+    """tests/ 读的仓库根工件必须由发布链路送进候选镜像。
+
+    批次 5 首次发布时 validate 只挂了 `tests`/`release.py`/`release.sh`，读
+    `config.example.yaml` 的口径护栏在镜像里 `FileNotFoundError`（7 个 error），
+    而本地 824 项全绿——`test_processed_prune` 自 M-19 起就在踩同一处。
+
+    注意 `_artifacts_tests_read()` 只统计「当时文件系统里存在」的根文件：在镜像内跑
+    时缺失的那个正好看不见，所以这条护栏的价值在于**发布前在本地拦截**；镜像里真缺
+    文件时兜底的是门禁本身报出的 FileNotFoundError。
+    """
+
+    # release.sh 的 validate 里已单独挂载，不需要出现在通用挂载清单中。
+    INDIVIDUALLY_MOUNTED = ("tests", "release.py", "release.sh")
+    # 构建阶段已 COPY 进 /app，再挂载会盖掉镜像里的那份。
+    BAKED_IN_IMAGE = ("requirements.txt",)
+
+    def _root_joins(self, source):
+        """把 `ROOT / 'docs' / 'OPERATIONS.md'`、`os.path.join(ROOT, 'release.sh')`
+        这类链式拼接摊平成仓库相对路径；临时目录里的同名文件不算（左端不是仓库根）。"""
+        out = set()
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, ast.Call) and ast.unparse(node.func) == "os.path.join":
+                # 两种写法在镜像里同样炸，只认 Path 的 `/` 会漏掉 os.path.join 那一半。
+                if node.args and self._is_root_base(ast.unparse(node.args[0])):
+                    parts = [a.value for a in node.args[1:]
+                             if isinstance(a, ast.Constant) and isinstance(a.value, str)]
+                    if parts:
+                        out.add("/".join(parts))
+                continue
+            if not isinstance(node, ast.BinOp):
+                continue
+            parts, cur = [], node
+            while (isinstance(cur, ast.BinOp) and isinstance(cur.op, ast.Div)
+                   and isinstance(cur.right, ast.Constant) and isinstance(cur.right.value, str)):
+                parts.append(cur.right.value)
+                cur = cur.left
+            if not parts:
+                continue
+            if self._is_root_base(ast.unparse(cur)):
+                out.add("/".join(reversed(parts)))
+        return out
+
+    @staticmethod
+    def _is_root_base(base):
+        return base == "ROOT" or base.endswith(".ROOT") or "__file__" in base
+
+    def _artifacts_tests_read(self):
+        found = set()
+        for name in sorted(os.listdir(TESTS_DIR)):
+            if name.endswith(".py"):
+                with open(os.path.join(TESTS_DIR, name), encoding="utf-8") as fh:
+                    for rel in self._root_joins(fh.read()):
+                        path = os.path.join(ROOT, *rel.split("/"))
+                        if os.path.isfile(path) and not rel.startswith(("app/", "tests/")):
+                            found.add(rel)
+        return found
+
+    def _staged_artifacts(self):
+        """release.py 真正上传的仓库根文件——直接跑它的 collect()，不另抄一份清单。
+
+        读常量声明会漏掉「列了但没接进 collect()」这一类改动：stage 里没有该文件，
+        镜像门禁照样红，而护栏是绿的。
+        """
+        spec = importlib.util.spec_from_file_location("tg_release_under_test",
+                                                      os.path.join(ROOT, "release.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        staged = {p.relative_to(module.ROOT).as_posix() for p in module.collect()}
+        root_files = set(module.ROOT_FILES)
+        return staged, root_files
+
+    def _visible_in_candidate(self):
+        """stage 里的文件在候选镜像中的可见途径：通用挂载 / 构建时 COPY / validate 单独挂载。"""
+        script = _text(os.path.join(ROOT, "release.sh"))
+        dockerfile = _text(os.path.join(ROOT, "Dockerfile"))
+        skipped = re.search(r'case "\$\(basename "\$artifact"\)" in\s+(.*?)\)', script, re.S)
+        self.assertIsNotNone(skipped, "release.sh 的通用挂载不再有跳过清单，无法核对")
+        blocked = {name.strip() for name in skipped.group(1).split("|")}
+        staged, _ = self._staged_artifacts()
+        visible, unmounted = set(), set()
+        for artifact in sorted(staged):
+            name = os.path.basename(artifact)
+            if name not in blocked:
+                visible.add(artifact)
+            elif "COPY %s /app/%s" % (name, name) in dockerfile:
+                visible.add(artifact)
+            elif '-v "$STAGE/%s:/app/%s' % (name, name) in script:
+                visible.add(artifact)
+            elif artifact.startswith("docs/") and '"$STAGE"/docs/*.md' in script:
+                visible.add(artifact)
+            else:
+                unmounted.add(artifact)
+        return visible, unmounted, blocked, script
+
+    def test_every_artifact_a_test_reads_is_staged(self):
+        staged, _ = self._staged_artifacts()
+        missing = sorted(a for a in self._artifacts_tests_read()
+                         if a not in staged and os.path.basename(a) not in self.INDIVIDUALLY_MOUNTED)
+        self.assertEqual([], missing,
+                         "tests/ 读了候选镜像里不存在的仓库根文件：要么加进 release.py 的上传清单，"
+                         "要么把这条护栏改成运行时行为断言")
+
+    def test_every_artifact_a_test_reads_is_visible_in_the_candidate(self):
+        """上传了不等于看得见：批次 5 的红点正是「stage 里有、/app 里没有」。"""
+        visible, _, _, _ = self._visible_in_candidate()
+        invisible = sorted(a for a in self._artifacts_tests_read()
+                           if a not in visible and os.path.basename(a) not in self.INDIVIDUALLY_MOUNTED)
+        self.assertEqual([], invisible,
+                         "tests/ 读的仓库根文件在候选镜像里没有挂载途径，镜像门禁必然 FileNotFoundError")
+
+    def test_no_stage_artifact_is_left_unmounted(self):
+        """跳过清单只留「单独挂载」和「已 COPY 进镜像」，其余一律挂进去。"""
+        _, unmounted, blocked, script = self._visible_in_candidate()
+        self.assertEqual(set(self.INDIVIDUALLY_MOUNTED) - {"tests"},
+                         set(blocked) - set(self.BAKED_IN_IMAGE),
+                         "release.sh 跳过了一个既没单独挂载、也不在镜像里的 stage 文件")
+        self.assertEqual([], sorted(unmounted),
+                         "有 stage 工件在候选镜像里读不到：镜像门禁会与本地结果分叉")
+        self.assertIn('for artifact in "$STAGE"/*; do', script,
+                      "release.sh 不再通用挂载 stage 顶层工件，镜像读不到仓库根文件")
+        self.assertIn('"$STAGE"/docs/*.md', script, "release.sh 不再挂载 docs，文档口径护栏会红")
+
+    def test_runtime_credentials_are_never_staged(self):
+        staged, _ = self._staged_artifacts()
+        for forbidden in ("config.yaml", ".env", ".env.admin", ".env.deploy"):
+            self.assertNotIn(forbidden, staged,
+                             "%s 是运行时凭据/配置，绝不能进发布 stage" % forbidden)
+
+    def test_scanner_is_not_vacuous(self):
+        # 反证：扫描器必须真能认出「读了没上传的根文件」，否则第一条断言恒真。
+        hits = self._root_joins("from pathlib import Path\nROOT = Path('.')\n"
+                                "x = ROOT / 'IMPROVEMENT_PLAN.md'\n"
+                                "y = Path(__file__).parents[1] / 'docs' / 'ARCHITECTURE.md'\n"
+                                "z = Path(tmp) / 'config.yaml'\n"
+                                "w = os.path.join(ROOT, 'docker-compose.yml')\n"
+                                "v = os.path.join(base, 'config.yaml')\n")
+        self.assertIn("IMPROVEMENT_PLAN.md", hits)
+        self.assertIn("docs/ARCHITECTURE.md", hits)
+        self.assertIn("docker-compose.yml", hits, "os.path.join 写法同样会在镜像里 FileNotFoundError")
+        self.assertNotIn("config.yaml", hits, "临时目录/非仓库根左端的拼接不该算成仓库根引用")
+        self.assertNotIn("IMPROVEMENT_PLAN.md", self._staged_artifacts()[0],
+                         "设计文档本就不上传；若哪天要上传，这条得同步改")
+        # 可见性判定也不能空转：既没挂载、也没 COPY 的文件必须落进 unmounted。
+        visible, _, _, _ = self._visible_in_candidate()
+        self.assertIn("config.example.yaml", visible, "通用挂载途径算不出来的话，第一条断言恒真")
+        self.assertIn("requirements.txt", visible, "requirements.txt 靠 Dockerfile 的 COPY 才算可见")
+
+
 class RequirementPinTests(unittest.TestCase):
+
     def test_fastapi_pin_still_limits_starlette_below_047(self):
         """本模块的判断前提是镜像装 fastapi 0.115.12；改 pin 时必须重新核对 L14。"""
         with open(REQUIREMENTS, encoding="utf-8-sig") as fh:

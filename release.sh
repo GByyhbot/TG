@@ -60,9 +60,25 @@ validate_phase() {
   cp "$PROJECT_DIR"/vendor/gpu/*.deb "$STAGE/vendor/gpu/" 2>/dev/null || true
   docker build --label "tg.release=$TS" -t "$CANDIDATE" "$STAGE"
   # Candidate environment, no live credentials, data or Telegram sessions.
+  # tests/ 的口径护栏要读仓库根工件（config.example.yaml / docker-compose.yml / docs/*.md），
+  # 镜像里只有 /app/app：把 stage 顶层的这批文件只读挂进 /app，让镜像门禁与本地读同一份内容。
+  # 上传清单在 release.py 的 ROOT_FILES / ROOT_DOC_GLOB，对应关系由
+  # tests/test_release_readiness.py 钉住。
+  ROOT_MOUNTS=()
+  for artifact in "$STAGE"/*; do
+    [ -f "$artifact" ] || continue
+    case "$(basename "$artifact")" in
+      requirements.txt|release.sh|release.py) continue ;;
+    esac
+    ROOT_MOUNTS+=(-v "$artifact:/app/$(basename "$artifact"):ro")
+  done
+  for artifact in "$STAGE"/docs/*.md; do
+    [ -f "$artifact" ] && ROOT_MOUNTS+=(-v "$artifact:/app/docs/$(basename "$artifact"):ro")
+  done
   docker run --rm --network none --read-only --memory "$VALIDATE_MEM" --memory-swap "$VALIDATE_MEM" --cpus 2 --tmpfs /tmp:size=64m \
     -e TG_DATA_DIR=/tmp/tg-test -e TG_CONFIG=/tmp/no-config.yaml \
-    -v "$STAGE/tests:/app/tests:ro" -v "$STAGE/release.py:/app/release.py:ro" -v "$STAGE/release.sh:/app/release.sh:ro" "$CANDIDATE" python -m unittest discover -s tests -q
+    -v "$STAGE/tests:/app/tests:ro" -v "$STAGE/release.py:/app/release.py:ro" -v "$STAGE/release.sh:/app/release.sh:ro" \
+    "${ROOT_MOUNTS[@]+"${ROOT_MOUNTS[@]}"}" "$CANDIDATE" python -m unittest discover -s tests -q
   # Validate the real config read-only with the new image before changing the service.
   docker run --rm --network none --read-only --tmpfs /tmp \
     -v "$PROJECT_DIR/config.yaml:/tmp/config.yaml:ro" "$CANDIDATE" \

@@ -2,6 +2,7 @@ import asyncio
 import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -289,4 +290,18 @@ class ReleaseTests(unittest.TestCase):
         spec.loader.exec_module(module)
         names = {p.relative_to(module.ROOT).as_posix() for p in module.collect()}
         self.assertTrue({'app/main.py', 'release.sh', 'release.py'} <= names)
-        self.assertFalse({'config.yaml', 'docker-compose.yml', '.env', '.env.admin'} & names)
+        # docker-compose.yml 现在会上报：镜像门禁要按仓库那份算预算（见 test_release_readiness）。
+        # 这里守的是真正危险的运行时状态——凭据与本机配置，它们连 stage 都不该进。
+        self.assertFalse({'config.yaml', '.env', '.env.admin', '.env.deploy'} & names)
+
+    def test_switch_phase_never_overwrites_deployed_compose(self):
+        """上传到 stage 不等于覆盖部署：任何写向 $PROJECT_DIR 的路径都不能碰运行时配置。"""
+        script = (Path(__file__).parents[1] / 'release.sh').read_text(encoding='utf-8')
+        writes = [line.strip() for line in script.splitlines()
+                  if '$PROJECT_DIR' in line
+                  and re.search(r'(?:^|\s)(?:cp|rsync|mv|install|tee)\b|>>?\s*"?\$PROJECT_DIR', line)]
+        self.assertTrue(writes, 'release.sh 不再把源码同步回项目目录，本测试失去对象')
+        for line in writes:
+            for protected in ('docker-compose.yml', 'config.yaml', '.env'):
+                self.assertNotIn(protected, line,
+                                 '切换阶段会覆盖服务器上的 %s：%s' % (protected, line))
