@@ -158,16 +158,19 @@
 - M-13/M-14/M-15/M-22/M-25/M-30/M-31 及全部 L 级：见 backend.md §2.2-2.3（各 1-5 行改法）。
 - M-18：懒缩略图并发上限（默认执行器 1 核容器 5 线程全解码，30 张首屏≈500MB 峰值逼近 1GiB OOM）→ 专用 2 线程池 + Semaphore + 超大图 draft/reduce。
 
-### 批次 6 · 安全加固（1-2 天，部分需 NAS 验证）
+### 批次 6 · 安全加固（1-2 天，部分需 NAS 验证）✅ 2026-11-26 全部完成（O-01/O-02/O-03/O-04/O-06/M-07/M-09(CSRF)/M-28/H-02/H-03；实施记录见 §22、§23；已发布到 NAS 并线上复验）
 
-- O-01：Dockerfile 加非 root `USER`（HOME=/tmp、telemetry 指可写路径、/data 属主）——**需先在 NAS 验证 renderD128 非 root 访问**；compose 加 `user:`。
-- O-02：`cap_drop: [ALL]`（按需 cap_add）、`pids_limit: 256`、评估 `memswap_limit` 与 `stop_grace_period: 30s`。
-- O-03：botproxy 改 fail-closed（无 token 时 503 或只绑 127.0.0.1）；弃用 query 传 key；配置读取加 TTL 缓存（当前每请求同步读盘解析 YAML 两次）；补 3 组测试。
-- M-09：CSRF 令牌改每会话随机（当前进程生命周期全局静态值，泄漏即全体有效至重启）；会话 Cookie 可选 `Secure`；内联脚本迁移后收紧 CSP（去 `unsafe-inline`）。
-- M-28：`/images` StaticFiles 加扩展名白名单（当前会以推断 Content-Type 提供图库目录任意文件，NAS 共享目录可放 HTML 形成同源 XSS）。
-- M-07（批次 1 已列）+ O-06：release.py SSH 加 `load_system_host_keys + RejectPolicy`；O-04：`.dockerignore` 补 `.botproxy_auth_token.txt` 等；删除零引用的 `.botproxy_auth_token.txt`（H-02）。
+- O-01 ✅ 2026-11-26：Dockerfile 补 `chmod -R a+rX,u+w /app/app /app/requirements.txt`（COPY 只带模式位不带 ACL，镜像内代码树原本是 `000`）+ 建 `tgapp` uid/gid 1000 + `HOME=/home/tgapp`（opt-out 文件构建期预置）+ `USER 1000:1000`；compose 加 `user: "1000:1000"`。线上已 recreate 复验：`uid=1000`、`CapEff=0`、GPU `['CPU','GPU']`、真实 CLIP 推理 ok、14 个写点 + 5 个根级 JSON 原地写 + `/app/config` 原子替换全部通过（**无需批量 chown**，ZFS ACL 才是真权限）。
+- O-02 ✅ 2026-11-26：`cap_drop: [ALL]`（无需 cap_add：实测零能力下设备与写点全通）、`pids_limit: 256`（实测峰值 52）、`memswap_limit: 2g` 显式钉住（实测溢出 ~398MB，收成 1g 会 OOM 137）、`stop_grace_period: 30s`（实测该键行为生效；但停机只用 0.643s、退出码 143——应用无 SIGTERM 处理器，宽限期是上限而非用途，见 §6 新列项）。护栏 `tests/test_container_hardening.py` 15 项。
+- O-03 ✅ 2026-11-26：botproxy 改 fail-closed（无 token 时 503，显式 `auth_enabled: false` 才放行并记 WARN）；弃用 query 传 key（`?proxy_key=` 取消，前端两处 `?key=` 一并消除）；配置读取改文件签名缓存（mtime_ns+size，无 TTL 窗口）；新增 `tests/test_botproxy_auth.py` 28 项。
+- M-09 ✅ 2026-11-26（CSRF 部分）：令牌改由会话凭据派生 `HMAC(csrf_seed, cookie|Authorization)`，重新登录/会话过期/重启即换；`tests/test_csrf_session_bound.py` 20 项 + 5/5 变异核对。会话 Cookie 可选 `Secure` 已随批次 5；**内联脚本迁移后收紧 CSP（去 `unsafe-inline`）仍未做**。
+- M-28 ✅ 2026-11-26：`/images` StaticFiles 加扩展名白名单（`.svg` 刻意排除），名单收敛到 `app/common.py` 的 `IMAGE_EXTENSIONS` + `is_image_name()`；`tests/test_images_extension_allowlist.py` 8 项（含真实 HTTP 往返）。
+- M-07（批次 1 已列）+ O-06 ✅ 2026-11-26：release.py SSH 改 `load_system_host_keys + load_host_keys + RejectPolicy`，配 `--show-host-key` / `--trust-host-key --expect-fingerprint` 带外接入；O-04 + H-02 ✅：`.dockerignore` 补齐凭据段并与 `.gitignore` 双向对齐，零引用的 `.botproxy_auth_token.txt` 移入 `data/legacy/`。
 
 ### 批次 7 · 测试与 CI（2-3 天）🧪
+
+- **新增（批次 6 实测引出）**：SIGTERM 优雅停机处理器——线上实测 `docker compose stop` 只用 0.643s、退出码 143（默认处置），说明在途推理/备份没有收尾机会；`stop_grace_period: 30s` 目前是空上限。补一个信号处理器：停止接单 → 等 `heavy_lock` 释放 → checkpoint/关闭 DB，再退出 0。
+
 
 1. ~~**T-01（当天可做）**：`test_count_consistency.py` 6 个 pytest 风格顶层函数改包 `unittest.TestCase`~~ **已完成（随 `29ea14a`，2026-11-26 复核）**：该模块现在是 `CountConsistencyTests`，`python -m unittest tests.test_count_consistency` → `Ran 6 tests / OK`，已计入发布门禁的 830 项收集数。
 2. **路由级测试**：走完整 ASGI 栈（未登录 303/401、缺 CSRF 拒绝、Basic 与 Cookie 双路径——当前 admin_web 测试直调 endpoint 绕过全部中间件）；botproxy 3 组（见 O-03）；webapi 27 条未测路由中的公开面（/api/categories、/api/random、/api/wallpaper、/api/tags）。**注意（§16）**：不要用 `httpx.ASGITransport`——镜像只 pin `fastapi==0.115.12`，httpx 在未安装的 `standard` extra 里，`tests/` 引用它会让候选镜像门禁直接 `ModuleNotFoundError`；口径改用 `test_gallery_http.py` 的「uvicorn 线程 + urllib」，或先把 httpx 写进 requirements。
@@ -218,6 +221,8 @@
 | 前端 H4/M3/M5/M7 几何推导 | 1280×800 与 390×844 两档浏览器实测截图 | 层叠推导置信高但未实测 |
 | ~~L-29 index.json 消费者~~ **已核实并删除（2026-11-26，a2e6135）** | `grep -rn "index.json" app/ scripts/ docs/` 只剩写入方自身，webapi 全部走 DB 查询、`_media_pool` 直接枚举目录 | 每 30 分钟的全库 `GROUP BY` + 写盘任务已随批次 5 移除，`INDEXER.scan_filesystem` 仍在统计路径上使用 |
 | ~~O-01 非 root 的 GPU 访问~~ **已实测可行（2026-11-26，NAS）**：一次性容器 `--user 1000:1000 --group-add 44 --group-add 105 --device /dev/dri/{card0,renderD128}` → `devices ['CPU','GPU']`、`gpu_name Intel(R) UHD Graphics (iGPU)`；实写测试 uid 1000 对 `/data/tmp`、`/data/thumbs`、`/data/config-backups` 全部 `WRITE_OK`（探针文件已建已删）。**注意**：`ls -ld` 显示这些目录是 `d---------`（000），但 ZFS ACL 与 mode 位不一致，`os.access` 和真实写入都放行——非 root 判定必须以实测写为准，不能看 mode 位。唯一附加要求是 `HOME` 指到可写目录（否则 OpenVINO 报 `Failed to create openvino_telemetry file ... allow write access to /`） | `docker run --rm --user 1000:1000 --group-add 44 --group-add 105 --device ... --entrypoint python tg-tgcollector:latest -c "from openvino import Core; print(Core().available_devices)"` | 批次 6 的 O-01 **可以执行**，不再有设备权限阻断 |
+| ~~O-01/O-02 的镜像侧前提与线上落地~~ **已实测并完成（2026-11-26，NAS）**：镜像内 `/app/app/*.py` 原本是 `000`（COPY 保留模式位、丢弃 ACL），root 靠 `CAP_DAC_OVERRIDE` 掩盖；补 `chmod a+rX` 后，候选镜像以「uid 1000 + cap_drop ALL + pids 256 + mem 1g/swap 2g + 真实挂载」跑完整权限矩阵：14 个目录创建+fsync+删除、既有文件 `O_RDWR`、5 个根级 JSON tmp+replace 回读一致、`/app/config` 原子替换、`available_devices=['CPU','GPU']`、一次真实 `clip_analyze` → **failures=0**。线上 recreate 后 `health=healthy`、`RestartCount=0`、`OOMKilled=false`、四路 200 | `tests/test_container_hardening.py`（15 项，含 4 组变异核对）+ OPERATIONS「资源限制与模型」 | 零能力与非 root 都不需要 cap_add / 批量 chown |
+| ~~O-02 三个数字~~ **已实测（2026-11-26，NAS cgroup v2 高水位）**：`pids.peak=52`（GPU 推理 + 32 路解码；空闲 20），400 并发 fork 时 256 拦下 164 个（`BlockingIOError`）；推理把 `memory.max` 顶满并溢出 `~398MB` 进 swap，`--memory 1g --memory-swap 1g` 直接 exit 137；`stop_grace_period` 配 30s vs 不配的实测 `docker stop` 30s/10s（同一忽略 SIGTERM 的进程），但真实应用停机只用 **0.643s、退出码 143**（无 SIGTERM 处理器） | 上述实测记录 + `docker inspect` 回读（`capdrop=[ALL] pids=256 mem=1073741824 memswap=2147483648`） | 三项数值进 compose；「优雅停机处理器」已补进批次 7 清单 |
 | 依赖 CVE 状态 | `pip-audit -r requirements.txt`（本地无漏洞库，审查时未联网核对，见 ops.md §6） | 有已知高危则批次 6 优先级上调 |
 | ~~release.sh 真实 Docker 行为~~ **已实测（2026-11-26）**：一次真实发布走完（`release-20261126T012459`，门禁 `Ran 830 tests / OK (skipped=1)`，切换后 `health=healthy`），并因此暴露+修掉了「仓库根工件没挂进镜像」的缺陷（见 §18） | NAS 上按 OPERATIONS 流程做一次发布演练 | 发布链路最终验证已通过 |
 
@@ -688,6 +693,130 @@ FINAL sha=569b6806da3a match_original=True size=6779 tmp_leftover=[] config_back
 **没做的**：浏览器里点「保存并应用」的真人工路径未跑（上面用的是同一段落盘代码 + watcher 实证，
 覆盖的是失败模式本身）；`release.sh` 的 `model_check` 仍缺 `--device /dev/dri`（§20 记的 GPU 盲区）。
 
+## 22. 2026-11-26 第十二轮实施记录（批次 6 · 安全加固，O-01/O-02 待 NAS）
+
+**本轮范围**：批次 6 中不依赖容器环境的 5 项（O-03、M-09 CSRF、M-28、M-07+O-06、O-04+H-02）全部落地，
+每项都做了「把护栏改回脆弱形态 → 测试必须变红」的变异核对。O-01（非 root）与 O-02（cap_drop/pids_limit
+等）需要在线上实测，留在本批最后一节，不在本地凭空写数字。
+
+**测试计数（本地实跑，非推断）**：`python -m unittest discover -s tests -q` → `Ran 928 tests / OK (skipped=5)`。
+本轮新增 5 个模块合计 81 项：`test_botproxy_auth` 28、`test_csrf_session_bound` 20、`test_release_hostkey` 17、
+`test_images_extension_allowlist` 8、`test_build_context_ignore` 8，逐模块单跑均 `OK`、0 失败 0 跳过。
+
+**O-03 botproxy fail-closed**：`_check_proxy_auth` 原判定 `if not enabled or not token: return`——没配
+`auth_token` 等于把 `0.0.0.0:59311 → api.telegram.org` 的跳板开放给整个局域网。现在无密钥即 `503`，
+只有配置里**显式**出现 `auth_enabled: false` 才允许无鉴权运行并记一条 WARN（区分「忘了填」与「就是不设防」）。
+2026-11-26 NAS 只读实测线上这份是 `auth_enabled: false` + 32 位 token（`env_token_len 0`），
+`test_current_install_shape_still_serves` 钉住该形态，所以本改动不会把现有部署打成 503。
+`?proxy_key=` 查询串取消（零消费者，grep 只有定义处）；`_forward` 里鉴权仍在最前，
+用一个格式非法的 Bot Token 请求验证「坏 token 也拿不到 503 之外的响应」，防止绕过。
+读盘改为按 `(路径, mtime_ns, size)` 签名的共享缓存，`_proxy_auth_config` 与 `_socks_proxy` 共用一份解析结果；
+测试用包装 `Path.read_text` 的计数器证明「3 次请求 × 2 个读取方 = 只读 1 次盘」，并验证改完 token 下一次请求立即生效。
+`app/gallery_html.py` 两处把 api key 拼进 URL 的残留一并消除（`api()` 改发 `X-API-Key` 头；
+`/api/gallery/delete` 本就走管理会话 Cookie，不再带 key）——`sessionStorage['tg-api-key']` 全仓无人写入，是纯泄漏面。
+webapi 读取侧的 `?key=` 回落**保留**：`<img src>` 带不上请求头，且 `docs/OPERATIONS.md` 与
+`tests/test_comments_and_api_key.py` 都以现状为口径；砍它属于对外链接破坏性变更，留给机主单独拍板。
+变异核对 8/8 CAUGHT（fail-open 回来、query 回落、缓存签名失效、503→401、鉴权挪到 token 校验之后、
+不留 WARN、前端两处 `?key=` 复原），还原后两文件字节一致。
+
+**M-09 CSRF 会话绑定**：`AdminServer.__init__` 的 `self.csrf_token = secrets.token_urlsafe(32)` 是进程级常量，
+所有会话同值、重新登录不轮换。改为 `session_csrf(credential) = HMAC(csrf_seed, "csrf|" + credential)`：
+credential 取会话 cookie（先 `_verify_session_token` 验签），无 cookie 时取显式 `Authorization` 头，
+两者都没有则返回空串且 `_check_csrf` 直接拒绝——不留「两边都空即通过」的洞。服务端仍然无状态，
+不需要 session→token 表与过期清理。改动面：`app/admin_web.py` 里 12 处 `server.csrf_token` → `_csrf(request)`、
+27 处 `_check_csrf(form)` → `_check_csrf(form, request)`、`_render_validation_fragment` 增加 `request` 关键字参数。
+`tests/test_admin_*` 的桩 server 各加一行 `session_csrf()` 返回其常量令牌（桩不建模会话，真实派生由新模块覆盖）。
+变异核对 5/5 CAUGHT（令牌与会话无关、两边都空即通过、过期 cookie 仍派生、校验退回比较进程种子、重新导出进程级 `csrf_token`）。
+
+**M-28 / M-07+O-06 / O-04+H-02**：`/images` 挂载换成 `LibraryStaticFiles`，非白名单扩展名直接 404
+（`.svg` 刻意排除——可内嵌脚本形成同源 XSS），名单收敛到 `app/common.py:IMAGE_EXTENSIONS` + `is_image_name()`，
+`app/indexer.py`、`app/thumbs.py`、`app/webapi.py` 的三份重复写法删掉，棘轮只报「集合字面量里 ≥2 个受控扩展名」
+以免误伤单个 `.webp` 缩略图后缀。release.py 的 SSH 走 `load_system_host_keys + load_host_keys + RejectPolicy`，
+配 `--show-host-key` / `--trust-host-key --expect-fingerprint`（带外指纹核对、0600 原子写 known_hosts、
+比对时忽略 `ssh-keygen` 不带 `=` 补位的差异），密钥观测与接入两条路径都在 `getpass` 之前返回——不发密码、不改线上。
+`.dockerignore` 补齐凭据段并与 `.gitignore` 双向对齐（新发现：`tgbot-token.txt` 原先不在 `.gitignore` 里）；
+根目录零引用的 `.botproxy_auth_token.txt` 移入 `data/legacy/`（可逆处置，非删除），`data/legacy/` 加进 `.gitignore`。
+
+**发布链路补洞**：`ROOT_FILES` 加 `.dockerignore`、`.gitignore`，`release.sh` 为点文件单开一条挂载循环
+——`"$STAGE"/*` 不匹配点文件，光加上传清单会让镜像门禁 `FileNotFoundError`。副作用已核对：stage 里的
+`.dockerignore` 会成为构建上下文的一部分，但排除表只涉及凭据/数据/缓存，`app`、`requirements.txt`、`vendor/`
+都不在其中，且 `test_build_context_ignore.py` 会断言 Dockerfile 的 COPY 源不被排除。
+`test_release_readiness.py` 的第三方包白名单原本把 `import release`（tests/test_release_hostkey.py 用）判成镜像缺包，
+现在改为从 release.sh 的 `-v "$STAGE/x.py:/app/x.py:ro"` 推导「仓库根模块」名单——挂载一删就红，不写死字符串。
+
+**本轮未做、下一轮处理**：O-01 非 root 化与 O-02 的四项数值（见 §23，已闭合）、M-09 尾部的 CSP
+去 `unsafe-inline`（仍未做）、本批的提交与 push（push 需一次授权）。
+
+## 23. 2026-11-26 第十三轮实施记录（批次 6 收尾 · O-01/O-02 容器加固，已发布 NAS）
+
+**范围与授权**：批次 6 最后两项——O-01 非 root 化（机主答复「做，含线上 recreate」）、O-02 的
+`cap_drop: [ALL]` + `pids_limit` 落地并**实测**评估 `memswap_limit` 与 `stop_grace_period`。
+所有数字取自 NAS 上的真实观测：内核 6.18.18 + cgroup v2 直接暴露 `pids.peak` / `memory.peak` /
+`memory.swap.peak`，比采样可靠（采样必然漏峰），镜像内没有 `ps`，线程数只能靠 pids 计数。
+
+**三项数值的实测依据**：
+- `pids_limit: 256`——单进程 GPU 推理叠加 32 路并发解码的峰值 `pids.peak=52`（空闲服务 20）；
+  容器内一次起 400 个并发子进程时只放出 236 个，其余 `BlockingIOError [Errno 11]`，说明它仍是有效闸门。
+- `memswap_limit: 2g`——分类批量推理把 `memory.max`（1 GiB）顶满并溢出约 398 MB 进 swap。
+  把 memswap 收成与 mem 相等（等价禁用 swap）时，同一探针在 CLIP 加载阶段直接被杀，`docker run`
+  退出码 **137**；保持 2 GiB 时 `oom_kill=0`。Docker 在缺省时的 `MemorySwap=2×mem_limit` 恰好等于 2g，
+  所以这不是收紧，而是把隐式默认钉成声明。
+- `stop_grace_period: 30s`——用「忽略 SIGTERM 的进程」对比实测：配 30s 时 `docker stop` 耗时约 30s，
+  不配约 10s（Docker 默认），都在超时点被 SIGKILL。Docker 28.5.2 的 `docker inspect` 已不再导出该字段
+  （Go 模板 `map has no entry`），只能靠 compose 声明 + 行为实测，写不出回读断言。
+  **真实应用侧结论（新发现，已补进批次 7）**：线上 `docker compose stop` 只用 **0.643s**、退出码 **143**
+  （SIGTERM 默认处置）——`app.main` 没有优雅停机处理器，30s 宽限期目前是空上限。
+
+**镜像侧的硬耦合（做之前没人说过）**：stage 目录里的源码经 SFTP 落到 ZFS 后模式位是 `000`，
+`COPY` 只带模式位不带 ACL，于是镜像里 `/app/app/*.py` 全是 `----------`。root 时代靠
+`CAP_DAC_OVERRIDE` 读得通；一旦 `cap_drop: [ALL]`（实测连 root 自己都读不到源文件）或换成 uid 1000，
+应用在 import 阶段就 `PermissionError: '/app/app/__init__.py'`。所以 Dockerfile 补了
+`RUN chmod -R a+rX,u+w /app/app /app/requirements.txt`，且必须排在 `COPY app` 之后、GPU deb 层之后
+（实测把 chmod 前置会让 112 MB 的驱动层重跑）。compose 侧同时加 `user: "1000:1000"` + `USER 1000:1000`
++ `tgapp` 账号（HOME=`/home/tgapp`，根文件系统只读所以 telemetry opt-out 文件必须构建期预置）。
+
+**过程中修掉一个真实回归**：候选镜像的发布校验第一次跑到 `app.preflight` 就 exit=1——
+`sqlite3.OperationalError: unable to open database file`。根因不是非 root 本身，而是
+`shutil.copy2` 把在线备份的 `000` 模式位一起搬进 tmpfs：ZFS 上靠 ACL 还能读写，搬到没有 ACL 的
+tmpfs 就是真的不可读写，root 的 DAC_OVERRIDE 一直在掩盖它。改为 `preflight.stage_copy()`（只搬字节 +
+`os.chmod(dest, 0o600)`）。同一形态在 `app/admin.py`、`app/ai_validation.py`、`app/webapi.py` 的三处
+`copy2` 都是 ZFS→ZFS（同数据集、ACL 继承），不受影响，已逐个核对。
+
+**护栏（含变异核对）**：`tests/test_container_hardening.py` 15 项——cap_drop/user 与镜像 chmod 的
+耦合规则、chmod 必须晚于 `COPY app`、三处 uid/gid（compose `user:` / `useradd --uid` / `USER`）一致、
+`group_add` 在 uid 1000 下仍是 GPU 设备权限唯一来源、pids/memswap/grace 的实测阈值，以及
+「把 cap_drop+user 撤掉后规则必须翻假」等 4 组反证；`tests/test_preflight_copy_mode.py` 5 项——
+把源文件 chmod 成 `0444`（posix/Windows 语义一致的中间态）验证副本权限由 `stage_copy` 自己定，
+演练 `validate()` 端到端仍能过；变异核对：改回 `shutil.copy2` 后 **1/1 CAUGHT**
+（`ValidateDrillTests` 变红），随即恢复。
+
+**测试计数（按命令输出原样）**：本地 `Ran 948 tests … OK (skipped=5)`＝共收集 948 / 通过 943 / 跳过 5；
+候选镜像门禁 `Ran 948 tests … OK (skipped=1)`＝共收集 948 / 通过 947 / 跳过 1。差额 4 项是
+posix/图形环境的条件跳过（`tests/test_release_flow.py` 整类在 Windows 恒跳过）。
+
+**发布与线上复验**：`--validate` 第一次 exit=1（上面那个回归），修复后二次 validate exit=0
+（stage `20261126T034050753798Z`，候选 `tg-tgcollector:release-20261126T034103`）；`--switch` exit=0，
+镜像保留清理移除 `prev-20261126T021425`。切换前先确认候选镜像在「生产形态」下的实测：
+`--read-only --cap-drop ALL --memory 1g --memory-swap 2g --pids-limit 256 --cpus 1 --group-add 44/105
+--device /dev/dri/*` + 真实 `config/`、`data/`、图库、`tgbot-token.txt:ro` 挂载 → **failures=0**
+（`/data/tgbot-token.txt` 的 `EROFS` 是 `:ro` bind 的预期行为，应用只读它：`app/notify.py:293`）。
+线上 `docker inspect`：`user=1000:1000`、`capdrop=[ALL]`、`mem=1073741824`、`memswap=2147483648`、
+`pids=256`；容器内 `CapEff=0000000000000000`、`NoNewPrivs=1`、`Seccomp=2`、`uid=1000 groups=[44,105,1000]`、
+`available_devices=['CPU','GPU']`；`health=healthy`、`RestartCount=0`、`OOMKilled=false`；
+`/`、`/admin/login`、`/gallery`、`/healthz` 均 200；`--force-recreate` 全程 1.006s；日志里频道解析与
+历史补采正常推进（Telegram 会话在 uid 1000 下可用）。线上 compose 改动前已备份为
+`docker-compose.yml.bak-o01o02`（md5 `833f638fe36f14bdca1c709ac0c2a866`），本次两个发布暂存目录与
+NAS 侧探针脚本已清理。
+
+**回滚**：镜像层 `python release.py --rollback`（回到 `prev-20261126T034103`，仍是 root + 默认能力）；
+compose 层用 `docker-compose.yml.bak-o01o02` 还原后 `docker compose up -d --no-build --force-recreate`。
+顺序要求：收紧权限必须「新镜像先行」，回滚则相反——老镜像的代码树是 `000`，配上新 compose 会起不来。
+
+**批次 6 遗留**：M-09 尾部的 CSP 去 `unsafe-inline`；SIGTERM 优雅停机（已补进批次 7）；
+`release.sh` 里 `MEMORY=$(compose config … mem_limit …)` 已成死变量（验证预算改用 `VALIDATE_MEM`，
+注释口径已与 docs/OPERATIONS.md 对齐）；`release.sh` 的 `model_check` 仍不带 `--device /dev/dri`
+（模型门禁 ≠ GPU 门禁）；§5 的 M-10 band 召回率、前端两档视口几何实测、`pip-audit` CVE 联网核对。
+
 ---
 
-*证据报告：[backend.md](docs/review/2026-11-24/backend.md) · [frontend.md](docs/review/2026-11-24/frontend.md) · [ops.md](docs/review/2026-11-24/ops.md)（H1 已标注证伪）。本方案自 2026-11-24 起按批次实施，进度见 §11-§21。*
+*证据报告：[backend.md](docs/review/2026-11-24/backend.md) · [frontend.md](docs/review/2026-11-24/frontend.md) · [ops.md](docs/review/2026-11-24/ops.md)（H1 已标注证伪）。本方案自 2026-11-24 起按批次实施，进度见 §11-§23。*

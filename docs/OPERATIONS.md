@@ -79,11 +79,31 @@ docker compose config -q && docker compose up -d --force-recreate tgcollector
 
 ## 资源限制与模型
 
-当前 Compose 使用 `mem_limit: 1g`（2026-11-20 由 512m 上调至 640m 配合 OCR 迁移，2026-11-21 核显推理上线再调至 1g）、`cpus: 1`（2026-11-21 由 3 核压制，= 宿主 4 核的 25%，线上经 `docker update` 热生效）、只读根文件系统、160 MiB `/tmp` tmpfs，并直通 `/dev/dri/renderD128` 与 `/dev/dri/card0`（宿主组 44/105）供核显推理。物理内存限制不等于 RAM 加 swap 的总限制：Compose 未设 `memswap_limit` 时默认 `MemorySwap = 2× mem_limit`，即额外约 1 GiB swap，具体以 Docker inspect 为准。若需禁止 swap，需显式设置 `memswap_limit: 1g` 并重新验证，本项目当前未设置该项。
+当前 Compose 使用 `mem_limit: 1g`（2026-11-20 由 512m 上调至 640m 配合 OCR 迁移，2026-11-21 核显推理上线再调至 1g）、`memswap_limit: 2g`、`pids_limit: 256`、`cpus: 1`（2026-11-21 由 3 核压制，= 宿主 4 核的 25%，线上经 `docker update` 热生效）、`stop_grace_period: 30s`、只读根文件系统、`user: "1000:1000"`、`cap_drop: [ALL]`、160 MiB `/tmp` tmpfs，并直通 `/dev/dri/renderD128` 与 `/dev/dri/card0`（宿主组 44/105）供核显推理。
+
+这三个数字来自 2026-11-26 在 NAS 上的实测，不是估算（内核 6.18.18 + cgroup v2 直接暴露高水位计数，比采样可靠）：
+
+- `memswap_limit: 2g`——物理内存限制不等于 RAM 加 swap 的总限制：不设 `memswap_limit` 时 Docker 默认 `MemorySwap = 2× mem_limit`。实测一次批量分类会把 `memory.max` 顶满 1 GiB 并把约 398 MiB 溢进 swap（`memory.swap.peak`），因此把 memswap 收成与 mem 相等（等价于禁用 swap）会让 CLIP 在模型加载阶段就被杀：隔离容器 `--memory 1g --memory-swap 1g` 实测退出码 137。这里显式写出 2g，是把原先依赖的隐式默认钉成声明，而不是收紧。
+- `pids_limit: 256`——容器内无 `ps`，线程数只能读 `pids.current`/`pids.peak`。实测单进程 GPU 推理叠加 32 路并发解码的峰值为 `pids.peak=52`，空闲服务约 20；256 留了近 5 倍余量。它确实还拦得住失控：容器内一次性起 400 个并发子进程时只放出 236 个，其余抛 `BlockingIOError [Errno 11]`。
+- `stop_grace_period: 30s`——用一个故意忽略 `SIGTERM` 的容器对比实测：配 `30s` 时 `docker stop` 耗时约 30 秒，不配时约 10 秒（Docker 默认），两者最后都在超时点被 `SIGKILL` 收走（退出码 137）。注意 Docker 28.5.2 的 `docker inspect` 已不再导出这个字段（Go 模板报 `map has no entry`），只能靠 Compose 声明和实测行为确认，写不出回读断言。
+
+实际停机行为（同一容器实测）：`docker compose stop` 只用掉 0.643s，退出码 143——即 SIGTERM 的默认处置，`app.main` 没有安装优雅停机处理器。所以 30s 宽限期目前是一个"用不满的上限"，真正的中断安全仍靠 WAL + fsync + `.partial`/`os.replace` 原子替换兜底；要让在途推理与备份能收尾，需要单独加信号处理器（属批次 7 的可观测性/运维项，不在本批口径内）。
+
+`cap_drop: [ALL]` 与 `user:` 有一个镜像侧前提：stage 里的源码经 SFTP+ZFS 落盘后模式位是 `000`，`COPY` 只带模式位不带 ACL，所以镜像内 `/app/app/*.py` 原本全是 `----------`。root 时代靠 `CAP_DAC_OVERRIDE` 读得通，收紧后会在 import 阶段直接 `PermissionError`（实测带/不带其他能力都失败，与 GPU 驱动无关）。Dockerfile 因此在 `COPY app` 之后补了一层 `chmod -R a+rX,u+w /app/app /app/requirements.txt`，`tests/test_container_hardening.py` 把「收紧权限 ⇒ 代码树可读且 chmod 在 COPY 之后」钉成护栏。
+
+非 root 的可行性同样以实测写为准，不看模式位：uid 1000 + `CapEff=0000000000000000` 下，`/data` 的全部写点（`tmp`/`thumbs`/`sessions`/`ov_cache`/`recycle-bin`/`config-backups`/`db-backups`/`static`/`library`）、`collector.db` 读写、`tgcollector.session` 打开、`/app/config` 的临时文件 + `os.replace` 原子替换、OpenVINO `available_devices=['CPU','GPU']` 与一次真实 CLIP 推理全部通过。NAS 上这些数据目录的 `ls -ld` 显示 `d---------`，但 ZFS ACL 已授予 uid 1000，模式位是假信号——因此**不需要批量 chown**，也不要用 `os.access`/模式位判断非 root 是否可行。`HOME` 固定在构建期预置的 `/home/tgapp`（根文件系统只读，运行期写不了 HOME），OpenVINO 的 JIT 缓存仍在 `/data/ov_cache`，由 `TG_DATA_DIR` 推出，与 HOME 无关。
+
+`/images`、`X-API-Key` 之类的读权限不受影响：图库是 bind 挂载，读取走 ACL，uid 1000 与原先的 root 在同一批可访问集合内。
 
 代码注释里的容器内存额度以本节为准（L-13）：写当前值就跟着 `mem_limit` 改，写历史实测必须标成历史，否则容量评估（例如 M-18 的 OOM 推算）会按早已作废的 512/640 MiB 计算。常驻模型的实测峰值：视觉会话约 345 MiB、文本编码器约 408 MiB（两者同时常驻有 OOM 风险，分类空闲 300 秒后整体卸载），OCR 子进程用 onnxruntime 时峰值约 362 MiB；这些数字来自特定测试条件，改额度时按上面的口径重新实测，不要直接抄用。`PRAGMA mmap_size` 保持默认关闭——库文件在 SMB 挂载上，mmap 遇网络中断以 SIGBUS 直接打死进程。
 
+发布校验容器的内存（`release.sh` 的 `VALIDATE_MEM`）是独立参数，与线上 `mem_limit` 不同口径：门禁测试与 `model_check` 的 Python 进程 RSS 实测约 500–520 MiB，贴着限额会被 cgroup OOM 杀掉（表现为退出码 137 中断发布），所以校验侧单独放宽到 768 MiB 且不给 swap；这条只影响验证环境，运行时的 1g + 2g 仍由 Compose 强制。
+
 读取密钥的传递方式（L-14）：`X-API-Key` 请求头优先，查询串 `?key=` 只为 `<img src>` 这类带不上请求头的场景与既有外链保留；查询串会进 uvicorn/反向代理访问日志和浏览器历史，新接口不要再把密钥做成 Query 参数（`tests/test_comments_and_api_key.py` 钉住现有清单）。对外分享优先用已实现的短期签名媒体链接（`sig` + `expires`，15 分钟内有效），而不是公开 `api_key` 本身。写操作只认管理会话 Cookie，并额外要求同源与 `X-Requested-With`。
+
+Bot 代理端口（容器 8091）的访问密钥只走 `X-TG-Proxy-Key` 请求头，查询串 `?proxy_key=` 已取消（`tests/test_botproxy_auth.py`）。`botproxy.auth_token` 缺失或为空时代理直接回 `503`——fail-closed，避免「忘填密钥」在局域网里变成一个谁都能用的 `api.telegram.org` 跳板。确实要在可信网段无鉴权跑，就显式写 `botproxy.auth_enabled: false`，此时日志会留一条 WARN。密钥也可以只放在容器环境变量 `TG_BOTPROXY_AUTH` 里。改完 `auth_token` 下一次请求即生效（配置读取按文件签名缓存，没有 TTL 窗口）。
+
+管理台写操作的 CSRF 令牌由当前会话凭据派生（M-09，`tests/test_csrf_session_bound.py`），不再是进程内所有页面共用的同一个字符串：重新登录、会话过期或容器重启都会换令牌，泄露出去的旧令牌不能再发写请求。服务端仍不保存 session→token 表，因此无需清理任务。页面上出现「页面已过期，请刷新后重试」通常就是会话换了，刷新页面重新取令牌即可，不需要动配置。
 
 CLIP 使用 2 个计算线程，禁用线程空转及内存 arena；闲置 300 秒后释放会话和标签向量引用，下次使用重新加载。OCR 使用 2 个计算线程、1 个推理流，只允许一个未完成任务。缩略图默认 2 个工作线程，每批最多提交工作线程数两倍的任务，路径锁使用结束后回收。`THUMB_WORKERS` 是容器环境变量；仅写入未被 Compose 传入的 `.env` 项不会生效。
 
@@ -148,7 +168,9 @@ python release.py --rollback tg-tgcollector:prev-实际时间戳
 
 验收成功后同步服务器源码并删除本次发布暂存目录。脚本会生成带时间戳的发布和回滚镜像，切换成功后调用 `app/release_images.py --apply`（不带参数为 dry-run）自动保留最近 3 个 `release-*` 与 2 个 `prev-*`，保护正在运行的镜像与 `latest`，不强制删除、不做全局 prune；更早镜像需手动清理。失败暂存目录可能保留用于排障。
 
-最近完整候选镜像验收：2026-11-26 `tg-tgcollector:release-20261126T021425`，Python 3.12，镜像门禁 `Ran 847 tests`（共收集 847，容器内跳过 1，通过 846；本地同一份代码为跳过 5、通过 842，差额是 posix/图形环境相关的条件跳过），切换后 `health=healthy`、`OOMKilled=false`、`RestartCount=0`，`/`、`/admin/login`、`/gallery`、`/healthz` 均 200。更早：2026-11-26 `release-20261126T012459`（`Ran 830`）；2026-09-28 180 项通过；2026-11-06 本地精简后 193 项通过（3 项 Windows 环境性跳过）。
+权限侧的回滚分两层，先确认属于哪一层再动手。镜像层（非 root 的代码树读不到、uid 1000 写点报错）用 `python release.py --rollback` 回到上一个 `prev-*` 镜像即可，那批镜像仍是 root + 默认能力。Compose 层（`cap_drop: [ALL]`、`pids_limit`、`memswap_limit`、`stop_grace_period`、`user:`）不在发布同步范围内——发布只同步 `app/`、`Dockerfile`、`requirements.txt`，线上 Compose 改动要单独编辑并先留 `.bak`，回滚就是把那几行删掉后 `docker compose up -d --no-build --force-recreate tgcollector`，不需要重新构建镜像。反过来，`cap_drop`/`user` 配在新镜像还没上线时会让服务起不来（老镜像的代码树是 `000`），所以这两层必须按「先镜像、后 Compose」的顺序推进，回滚则相反。
+
+最近完整候选镜像验收：2026-11-26 `tg-tgcollector:release-20261126T034103`（O-01/O-02 容器加固），镜像门禁 `Ran 948 tests`（共收集 948，容器内跳过 1，通过 947；本地同一份代码为共收集 948、跳过 5、通过 943，差额是 posix/图形环境相关的条件跳过），切换后 `user=1000:1000`、`CapEff=0000000000000000`、`NoNewPrivs=1`、`pids.max=256`、`memory.max=1073741824` 且 `memory.swap.max=1073741824`（合计 2 GiB）、`health=healthy`、`OOMKilled=false`、`RestartCount=0`，容器内 `available_devices=['CPU','GPU']`，`/`、`/admin/login`、`/gallery`、`/healthz` 均 200。停机实测：`docker compose stop` 0.643s、退出码 143（SIGTERM 默认处置，应用没有优雅停机处理器，30s 宽限期目前用不满），`--force-recreate` 全程 1.006s。更早：2026-11-26 `release-20261126T021425`（`Ran 847`，共收集 847、跳过 1、通过 846）；2026-11-26 `release-20261126T012459`（`Ran 830`）；2026-09-28 180 项通过；2026-11-06 本地精简后 193 项通过（3 项 Windows 环境性跳过）。
 
 镜像门禁与本地不一致时按两类排查：一是「仓库根工件没挂进镜像」（见上节），二是**本地被条件跳过的模块**——`tests/test_release_flow.py` 整类要求 `os.name == 'posix'`，Windows 上永远是跳过，改了 `release.sh` 只有镜像会真跑它（`release-20261126T020934` 就是因此红过一次）。单独核对那几行 shell 时可以直接跑片段，别指望本地全量。另外 `release.sh` 的 `model_check` 步骤没有 `--device /dev/dri`，它在验证容器里只会以 CPU 通过——**模型门禁不等于 GPU 门禁**，GPU 可用性要在运行中的容器里 `docker exec tgcollector python -c "from openvino import Core; print(Core().available_devices)"` 看。单独修改文档不需要重建生产镜像。
 
@@ -163,6 +185,8 @@ python release.py --rollback tg-tgcollector:prev-实际时间戳
 | 内存接近上限/重启 | `docker stats`、OOM 标记、模型组合、大图尺寸和 swap |
 | 删除后图片再次出现 | 删除哈希记录、还原行为、是否恢复过旧数据库 |
 | 发布后配置没变化 | 发布刻意保留服务器 Compose 和业务配置，需单独同步 |
+| Bot 代理回 503 | `botproxy.auth_token` 是否为空（缺失即 fail-closed）；要无鉴权运行需显式 `auth_enabled: false` |
+| Bot 代理回 401 | 请求是否带 `X-TG-Proxy-Key` 头——`?proxy_key=` 查询串已不再接受 |
 
 ```bash
 docker logs --tail 200 tgcollector
