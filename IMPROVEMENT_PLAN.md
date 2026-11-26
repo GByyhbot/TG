@@ -597,6 +597,26 @@ botproxy/webapi 重新写死、`_write_config` 改原地写、去掉存在性判
 **回滚**：compose 两行改回 + `mv config/config.yaml config.yaml` + recreate 即可；代码默认值不必
 回退（compose 始终显式给 `TG_CONFIG`）。
 
+**首次发布被镜像门禁拦下（这就是它存在的意义）**：本地 `Ran 845 / OK (skipped=3)` 全绿，
+候选镜像里 `Ran 845 tests` → `FAILED (failures=3, skipped=1)`，全部落在
+`tests/test_release_flow.py`——该模块 `@unittest.skipUnless(os.name == 'posix' and shutil.which('bash'))`，
+Windows 上整类跳过，**从没在本地跑过**。原因就是我加的 `CONFIG_FILE` 硬失败：
+测试合成的项目目录里只有 `release.sh`，没有配置文件，于是 `validate_phase` 在
+`docker tag prev-$TS` 之前退出，回滚断言自然抓不到 `docker tag ... latest`。
+
+修法不是放宽 release.sh（生产上缺配置就该停），而是让夹具反映真实部署：
+`scenario(failure, layout)` 支持 `dir` / `legacy` / `none` 三种布局，
+新增 `test_both_config_layouts_reach_the_build`（两种布局都要走到 `docker build`）与
+`test_missing_config_fails_before_touching_image_state`（缺配置必须在 build/tag/run 之前失败）。
+模块 docstring 记下这条盲区：本机 `bash` 是 WSL 存根，放宽跳过只会得到 3 个假失败；
+用 Git Bash 试跑时 `-v a:b:ro` 又被 MSYS 参数转换改成 `a;b;ro`，`app.preflight` 夹具对不上，
+**这个模块的权威执行环境只有候选镜像**。单独验证 shell 逻辑改为直接跑那 3 行解析：
+`dir → RESOLVED <root>/config/config.yaml`、`legacy → RESOLVED <root>/config.yaml`、
+`none → rc=1 No config.yaml in <root>`。
+
+**测试计数（当次真实输出）**：修复后本地全量 `Ran 847 tests in 32.906s` / `OK (skipped=5)`
+（共收集 847、通过 842、跳过 5——新增 2 项都在 posix-only 的类里，所以通过数不变）。
+
 **仍未做**：NAS 侧迁移与端到端保存验证（需机主同意后才动线上 compose 与文件）；
 批次 6 的其余项（O-01/O-02/O-03、M-09 CSRF、M-28 `/images` 白名单、M-07 host key）。
 

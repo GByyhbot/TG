@@ -1,4 +1,12 @@
-"""Run the real release shell against fake Docker/curl commands."""
+"""Run the real release shell against fake Docker/curl commands.
+
+只在候选镜像里跑：`os.name == 'posix'` 不是保守，是必需——本机 `bash` 会命中
+`C:\\Windows\\System32\\bash.exe`（WSL 存根），它不接受 `-c` 脚本而是打印
+「没有已安装的 Linux 发行版」后退出，于是三条断言全部以「release invoked no fake
+commands」失败。2026-11-26 目录挂载改动（H-04）让本地全绿、镜像红 3 项，就是这条
+跳过造成的盲区：**改了 release.sh 不能只靠本地全量**，要么显式用 Git Bash 跑本模块，
+要么等镜像门禁。
+"""
 import json
 import os
 from pathlib import Path
@@ -11,13 +19,19 @@ import unittest
 
 @unittest.skipUnless(os.name == 'posix' and shutil.which('bash'), 'requires bash')
 class ReleaseFlowTests(unittest.TestCase):
-    def scenario(self, failure=''):
+    def scenario(self, failure='', layout='dir'):
+        """layout 选择项目目录里的配置摆放：目录挂载（H-04 之后）/ 旧单文件 / 缺失。"""
         script = Path(__file__).parents[1] / 'release.sh'
         if not script.is_file():
             self.skipTest('release.sh is not mounted')
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / 'release.sh').write_bytes(script.read_bytes())
+            if layout == 'dir':
+                (root / 'config').mkdir()
+                (root / 'config' / 'config.yaml').write_text('admin: {}\n', encoding='utf-8')
+            elif layout == 'legacy':
+                (root / 'config.yaml').write_text('admin: {}\n', encoding='utf-8')
             fake = '''#!/usr/bin/env python3
 import json,os,pathlib,sys
 r=pathlib.Path(os.environ['FAKE_ROOT']);name=sys.argv[1];a=sys.argv[2:]
@@ -81,3 +95,20 @@ elif a[0]=='compose' and 'up' in a and os.environ.get('FAKE_FAILURE')=='switch' 
         script = (Path(__file__).parents[1] / 'release.sh').read_text(encoding='utf-8')
         self.assertIn('data/db-backups/collector-release-$TS.db', script)
         self.assertIn('rm -rf -- "$STAGE"', script)
+
+    def test_both_config_layouts_reach_the_build(self):
+        """H-04 的兼容层：目录布局与旧单文件都要走通——发布不会替存量安装迁移 compose。"""
+        for layout in ('dir', 'legacy'):
+            with self.subTest(layout=layout):
+                result, calls = self.scenario(layout=layout)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(any(a[:2] == ['docker', 'build'] for a in calls),
+                                '%s 布局没走到 docker build，配置解析把它挡在了前面' % layout)
+
+    def test_missing_config_fails_before_touching_image_state(self):
+        """缺配置必须在建 `prev-$TS` 标签之前退出：否则半途失败还得靠回滚收拾。"""
+        result, calls = self.scenario(layout='none')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('No config.yaml in', result.stderr)
+        touched = [a for a in calls if a[:2] in (['docker', 'build'], ['docker', 'tag'], ['docker', 'run'])]
+        self.assertEqual([], touched, '配置缺失却已经开始动镜像')
