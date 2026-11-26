@@ -110,8 +110,49 @@ def gzip_wiring(source):
     return hits
 
 
+def starlette_table_reads(source):
+    """AST 里对 Starlette 内部排除表的引用（import + 名字），注释与 docstring 不计。
+
+    `gzip_wiring` 只能抓「挂了 GZip 中间件」，抓不到「把白名单抄成
+    `DEFAULT_EXCLUDED_CONTENT_TYPES` 的补集」这种更隐蔽的借表——后者同样让行为
+    随 pin 版本漂移（§16 的病根），所以判定必须只看自己的名单。
+    """
+    hits = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.ImportFrom) and (node.module or "").endswith("middleware.gzip"):
+            hits.append("import %s" % node.module)
+        elif isinstance(node, (ast.Name, ast.Attribute)) and \
+                getattr(node, "id", getattr(node, "attr", None)) == "DEFAULT_EXCLUDED_CONTENT_TYPES":
+            hits.append("DEFAULT_EXCLUDED_CONTENT_TYPES")
+    return hits
+
+
+def compress_wiring(source):
+    """AST 里 `http_compress.install(...)` 的真实调用（注释不算）。
+
+    不能用正则在源码文本上找——`pass  # http_compress.install(web_app)` 这种
+    「把接线注释掉」的改法文本里仍含关键字，正则护栏会照样绿。
+    """
+    hits = []
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if isinstance(func, ast.Attribute) and func.attr == "install" and \
+                isinstance(func.value, ast.Name) and func.value.id == "http_compress":
+            hits.append(ast.unparse(node))
+    return hits
+
+
 class GZipDeferralTests(unittest.TestCase):
-    """L14 在 pin 升级或自写 content-type 门之前不得挂载。"""
+    """L14 重做后的接线口径：压缩器必须是自写白名单，不是 Starlette 的 GZip。
+
+    批次 4 撤下 `GZipMiddleware` 的根因（§16）：镜像 pin `fastapi==0.115.12` →
+    starlette 0.46.x，`DEFAULT_EXCLUDED_CONTENT_TYPES` 只有 `text/event-stream`，
+    且构造参数不接受排除表 → 图片流会被白烧 CPU。本机 starlette 1.6 有长排除表，
+    所以这个差异在本机测不出来。重做改成 `app/http_compress.py` 的 content-type
+    白名单，判定只依赖自己的名单，本机与镜像必须同结论。
+    """
 
     def test_webapi_does_not_wire_gzip_middleware(self):
         with open(WEBAPI_PY, encoding="utf-8") as fh:
@@ -119,15 +160,35 @@ class GZipDeferralTests(unittest.TestCase):
         self.assertEqual([], gzip_wiring(src),
                          "Starlette 0.46 只排除 text/event-stream，挂 GZip 会让 1 核容器压缩 JPEG/WebP")
 
+    def test_self_written_middleware_is_the_only_compressor(self):
+        """白名单中间件必须真的挂上了，而且判定不从 Starlette 内部表借。"""
+        with open(WEBAPI_PY, encoding="utf-8") as fh:
+            src = fh.read()
+        self.assertEqual(["http_compress.install(web_app)"], compress_wiring(src),
+                         "L14 重做后 webapi 里必须仍有真实接线，注释掉等于又退回未启用状态")
+        with open(os.path.join(ROOT, "app", "http_compress.py"), encoding="utf-8") as fh:
+            compress_src = fh.read()
+        self.assertIn("COMPRESSIBLE_PREFIXES", compress_src, "白名单不再是自己维护的")
+        self.assertEqual([], starlette_table_reads(compress_src),
+                         "判定又挂回 Starlette 的内部排除表：pin 一变行为就跟着变（§16 的病根）")
+
     def test_deferral_reason_travels_with_the_code(self):
         with open(WEBAPI_PY, encoding="utf-8") as fh:
             src = fh.read()
         self.assertRegex(src, r"text/event-stream",
-                         "L14 暂缓的理由必须写在 webapi.py 里，否则下次会被当成漏配补回来")
+                         "L14 撤回的理由必须留在 webapi.py 里，否则下次会被当成漏配补回 GZip")
 
     def test_scanner_is_not_vacuous(self):
         wired = "from fastapi.middleware.gzip import GZipMiddleware\napp.add_middleware(GZipMiddleware)\n"
         self.assertEqual(2, len(gzip_wiring(wired)), "扫描器抓不到真实接线，等于没护栏")
+        borrowed = ("from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES\n"
+                    "ALLOW = DEFAULT_EXCLUDED_CONTENT_TYPES\n")
+        self.assertEqual(2, len(starlette_table_reads(borrowed)),
+                         "借表扫描器抓不到真实引用，等于没护栏")
+        # 接线扫描器的反证：注释掉也必须掉，否则「真实调用」这句话是空转
+        self.assertEqual([], compress_wiring("pass  # http_compress.install(web_app)\n"))
+        self.assertEqual(["http_compress.install(web_app)"],
+                         compress_wiring("http_compress.install(web_app)\n"))
 
 
 class StageArtifactTests(unittest.TestCase):

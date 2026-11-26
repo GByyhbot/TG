@@ -84,7 +84,8 @@ flowchart LR
 - `version.py`、`build_info.json`：运行版本和源码清单。
 - `static/tokens.css`：全站设计令牌唯一来源（深色 `--bg-base:#0e1024` + 浅色双主题，品牌渐变 `--grad` 靛→紫→青），所有页面经 `/tokens.css` 引用；admin.css 与各页样式只保留结构与组件规则。图库卡片为瀑布流（按原始宽高比，grid row-span 保序布局，宽高缺失回退 4/5 并在加载后校正）。
 - `static/ui.css`：共享组件层（`.ui-card`/`.ui-toast`/`.ui-progress`/`.ui-skeleton`/`.ui-dialog-*` 等），采用与有意保留的清单见 [INVENTORY.md](../INVENTORY.md)；`static/admin.js` 为单 IIFE、只出口 `window.TGAdmin`，控制台各页脚本另见 `admin-ai.js`/`admin-junk.js`/`admin-stats.js`/`admin-tabs.js`（页内不再有 `<script>` 体）。
-- 静态资源经 `static_rev` 按内容 hash 加 `?v=` 并以 `immutable` 缓存；`/sw.js` 例外——Service Worker 注册 URL 固定、不能用内容 hash 做版本，故用 `no-cache` 每次导航重新校验。传输压缩（L14）**当前未启用**：镜像 pin `fastapi==0.115.12` → starlette 0.46.x 的 `DEFAULT_EXCLUDED_CONTENT_TYPES` 只有 `text/event-stream`，挂 `GZipMiddleware` 会让 1 核容器压缩图片流；`app/webapi.py` 保留注释与 AST 护栏，重做条件见 IMPROVEMENT_PLAN §16 与批次 7 第 6 项。
+- 静态资源经 `static_rev` 按内容 hash 加 `?v=` 并以 `immutable` 缓存；`/sw.js` 例外——Service Worker 注册 URL 固定、不能用内容 hash 做版本，故用 `no-cache` 每次导航重新校验。传输压缩（L14）由 `app/http_compress.py` 承担：**自写 content-type 白名单**（`text/*`、`application/javascript`、`application/json`、`image/svg+xml` 等，另排除 `text/event-stream`）的纯 ASGI 中间件，判定只依赖本模块的名单，不引用 starlette 的 `DEFAULT_EXCLUDED_CONTENT_TYPES`——镜像 pin `fastapi==0.115.12` → starlette 0.46.x 的排除表只有 `text/event-stream`，挂 `GZipMiddleware` 会让 1 核容器压缩图片流（批次 4 撤回原因，见 IMPROVEMENT_PLAN §16，重做记录见 §27）。图片走 passthrough 分支，一次拷贝都不做；缓冲上限 256 KiB。护栏 `tests/test_http_compress.py`（真实 HTTP 打 `image/jpeg` 无 `content-encoding`）+ `tests/test_release_readiness.py::GZipDeferralTests`。
+- `protect_media` 中间件对 `/admin*`、`/api/*`、`/images/*` 兜底 `Cache-Control: private, no-store`，但**不覆盖路由自己声明过的缓存头**：`/admin.css`、`/admin.js`、`admin-ai/junk/stats/tabs.js` 的 `immutable` 曾因前缀一刀切被盖成 no-store（M2 永久缓存形同虚设），现只对「带 `.css`/`.js` 扩展名的 `/admin*` 静态资源」放行，页面与 API 语义不变。
 
 ## 5. 核心数据流
 

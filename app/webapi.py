@@ -77,6 +77,7 @@ LIBRARY_DIR = Path(os.getenv("TG_LIBRARY_DIR", os.path.join(
 # 缩略图目录（与原图相对路径一致，文件名追加 .webp）
 # M-26：唯一口径在 common，批量预热/清理/懒生成三方指向同一目录
 from .common import THUMBS_DIR, config_path, is_image_name  # noqa: E402
+from . import http_compress  # noqa: E402  # L14：自写白名单压缩中间件，接线在 web_app 创建之后
 # 会话存储目录
 SESSIONS_DIR = Path(os.getenv("TG_DATA_DIR", "/data")) / "sessions"
 # TG API 凭据
@@ -132,10 +133,12 @@ web_app = FastAPI(
     redoc_url=None,
 )
 
-# L14 传输压缩暂缓：镜像 pin 是 fastapi==0.115.12 → starlette 0.46.x，其
-# `DEFAULT_EXCLUDED_CONTENT_TYPES` 只有 `("text/event-stream",)` 且构造参数不接受排除表，
-# 挂 GZipMiddleware 会让 1 核容器给 JPEG/WebP/缩略图白烧 CPU（本机 starlette 1.6 的长排除表
-# 是升级后的行为，不能作为依据）。批次 7 随 pin 升级或自写 content-type 白名单一起做。
+# L14 传输压缩（批次 7 第 6 项重做，撤回原因见 §16）：不用 starlette 的 GZipMiddleware——
+# 镜像 pin 的 0.46.x 只排除 `text/event-stream` 且不接受排除表参数，挂上去会给 1 核容器的
+# JPEG/WebP/缩略图/视频白烧 CPU。这里换成自写的 content-type **白名单**中间件（app/http_compress.py），
+# 判定不再依赖 Starlette 内部表，因此本机与镜像行为一致；`image/jpeg` 无 `content-encoding`
+# 由 tests/test_http_compress.py 直接打真 HTTP 核对，发布时再在候选镜像内复跑一次。
+http_compress.install(web_app)
 
 
 # 入参校验失败统一返回 400 + {detail: 字符串}，兼容前端 `d.detail` 文本契约
@@ -418,8 +421,16 @@ async def protect_media(request: Request, call_next):
                                              else 'private, no-store')
         response.headers['Referrer-Policy'] = 'same-origin'
     elif path.startswith(('/images/', '/api/', '/admin')):
-        response.headers['Cache-Control'] = 'private, no-store'
         response.headers['Referrer-Policy'] = 'same-origin'
+        # 曾经是「/admin 前缀一律覆写」，把 `_serve_static` 给 /admin.css、/admin.js、
+        # /admin-{ai,junk,stats,tabs}.js 声明的 `public, max-age=31536000, immutable` 也盖掉了：
+        # 六个按内容 hash 版本化的资源（合计 120,084 字节）在真实 HTTP 上全是 no-store，
+        # M2 的永久缓存形同虚设。这里只放过「带 .css/.js 扩展名的 /admin* 静态资源」，
+        # 页面（/admin、/admin/xxx）与 /api/、/images/ 的兜底语义一字未动。
+        # 护栏见 tests/test_http_compress.py::CompressedHTTPTests。
+        versioned_asset = path.startswith('/admin') and os.path.splitext(path)[1] in ('.css', '.js')
+        if not versioned_asset:
+            response.headers['Cache-Control'] = 'private, no-store'
     return response
 
 

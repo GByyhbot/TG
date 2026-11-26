@@ -142,7 +142,7 @@
 2. **admin.css 治理**：M21 做「最终值回填」把 MP v3 层写回原选择器、`!important` 归零；M18 删元素级全局规则（裸 `button{`/`label{`/`input{`）；M22 删 5 处重复全局（`:focus-visible/.sr-only/reduced-motion/[hidden]` 只留 tokens.css）；M23 硬编码颜色全部映射令牌（含 junk 灯箱整段、`var(--text,#e7edf9)` 回退值）；M19 删死 CSS ≈45 行（`.stale/#maintenance/.hero-*` 等）；M20 内联 style 清理（`<th style="width:18%">`→ colgroup、`display:none`→`hidden`、进度条改 CSS 变量）；L17 一次性格式化。
 3. **JS 工程化（M11/M12）**：admin.js 包 IIFE + `window.TGAdmin`；junk/AI 页 260 行内联脚本外移为 `admin-junk.js/admin-ai.js`（**这是 admin.py f-string 整页 500 事故的直接病灶**——test_admin_page_routes.py:4-7 记录了 2026-11-22 那次 `{danger:true}` 被 f-string 当格式化字段）；分类行 Python/JS 双源改 `<template id="category-row-tpl">`。
 4. **转义（M34）**：admin.py 4 处未转义插值（pub_key/model_path/标签名）补 `html.escape(quote=True)`；若引入 Jinja2 由 autoescape 兜底。
-5. **传输（L14）**：`GZipMiddleware(minimum_size=1024)`（首访 CSS 81KB+JS 29KB 当前原样传输）。→ 批次 4 实施后于发布前复核**撤回**（镜像 starlette 0.46 只排除 SSE），重做条件见批次 7 第 6 项与 §16。
+5. **传输（L14）**：`GZipMiddleware(minimum_size=1024)`（首访 CSS 81KB+JS 29KB 当前原样传输）。→ 批次 4 实施后于发布前复核**撤回**（镜像 starlette 0.46 只排除 SSE），重做条件见批次 7 第 6 项与 §16；2026-11-26 已按自写白名单重做（§27）。
 6. **PWA（L18）**：Service Worker 无 fetch 事件名存实亡——删除或补离线壳（二选一）；L20 sw.js 从 base64 内嵌（webapi.py:737）改独立文件可 review。
 
 ### 批次 5 · 后端正确性与数据层（2-3 天） ✅ 2026-11-26 完成（实施记录见 §17）
@@ -177,7 +177,7 @@
 3. **T-04**：AST 抽取+exec 的 3 个 main 函数迁到可导入模块（与批次 9 拆分解耦，先迁纯函数）。
 4. **CI（T-09）**：最小流水线 = `unittest discover`（断言收集数 ≥280，防再出现收集为 0）+ `ruff check` + `pip-audit -r requirements.txt` + `node tests/gallery_race.cjs`（真竞态测试已写好却不在任何自动化里）+ UI 护栏测试（批次 2 建立对比度/字号/断点/z-index/主题/品牌 6 项，批次 3 增文案一致性/灯箱与登录语义/当前页语义/焦点陷阱/innerHTML 拼接/fetch 接入 6 项，共 12 模块）。→ ✅ 2026-11-26 完成（实施记录见 §26；阈值按当轮真实数字定为 950，不是原文写的 280）。
 5. **测试质量**：T-06/T-07 全局路由表与缓存状态改 patch；29 个钉文本用例在文档标注「结构护栏」属性（T-05）。
-6. **L14 传输压缩重做（批次 4 撤回，见 §16）**：两条可选路径——(a) 升 `fastapi`/`starlette` pin 到排除表含 image/video/audio/font 的版本；(b) 自写 content-type 白名单中间件（`text/*`、`application/javascript`、`application/json`、`image/svg+xml`），不依赖 Starlette 内部表。无论哪条，都必须**在候选镜像内**测 `image/jpeg` 响应无 `content-encoding`，而不是拿本机 site-packages 当依据。
+6. **L14 传输压缩重做（批次 4 撤回，见 §16）**：两条可选路径——(a) 升 `fastapi`/`starlette` pin 到排除表含 image/video/audio/font 的版本；(b) 自写 content-type 白名单中间件（`text/*`、`application/javascript`、`application/json`、`image/svg+xml`），不依赖 Starlette 内部表。无论哪条，都必须**在候选镜像内**测 `image/jpeg` 响应无 `content-encoding`，而不是拿本机 site-packages 当依据。→ ✅ 2026-11-26 走 (b)（实施记录见 §27）。镜像内复验仍未做（本机无 docker），替代证据是用 uv 现建一份**与镜像同 pin 的 3.12 环境**（fastapi 0.115.12 / starlette 0.46.2 / uvicorn 0.34.2）跑通 `tests/test_http_compress.py` 21 项与全量 1020 项，并在该环境里实测出「`GZipMiddleware` 会把 2.25MB JPEG 压成 2.247MB 且耗时 145ms vs 白名单 52ms」——§16 当年只能读 wheel 源码，现在有真实 HTTP 对照。
 
 ### 批次 8 · 文档与仓库卫生（0.5-1 天）
 
@@ -209,7 +209,7 @@
 | **交互与反馈** | M14 tgFetch（similar 500 直显 JSON 解析错误、junk 轮询静默空转）；M15 轮询后台不暂停/QR 轮询泄漏；M13 innerHTML 4 处（1 处未转义）；M35 骨架缺口；M36 表单字段级错误；M17 回收站全量渲染；M16 瀑布流 3 次全量重排；M29/M30 文案矛盾（「不可恢复」vs 回收站 7 天；「Chinese-CLIP·CPU」vs 核显 GPU） |
 | **无障碍** | H7 全部弹层无焦点陷阱/背景不 inert（文档 §9.1 与实现冲突，需修正记载或补实现）；M25 登录页无 tablist/aria-live；M26 灯箱 alt 恒空；M28 双「当前页」；L5 相似页键盘无可见高亮；L12 登录页无 main 地标 |
 | **信息架构** | M27 四页主导航顺序两版；M28 控制台 11 个页签不分组、与顶栏重复；M30 AI 页与概览设备信息不同源 |
-| **前端工程化** | M2 版本号三轨+无 Cache-Control→内容 hash；M10 主题切换 7 份实现/2 套 id→ui-theme.js；M11 inline onclick+全局污染；M12 分类行 Python/JS 双源→template；M33 f-string 拼 260 行内联 JS（已出过整页 500）→外移+可选 Jinja2；M34 4 处未转义插值；L14 无 GZip；L18 PWA 名存实亡；L19 弹窗 aria-label 固定 |
+| **前端工程化** | M2 版本号三轨+无 Cache-Control→内容 hash；M10 主题切换 7 份实现/2 套 id→ui-theme.js；M11 inline onclick+全局污染；M12 分类行 Python/JS 双源→template；M33 f-string 拼 260 行内联 JS（已出过整页 500）→外移+可选 Jinja2；M34 4 处未转义插值；L14 压缩已挂自写白名单（§27）；L18 PWA 名存实亡；L19 弹窗 aria-label 固定 |
 
 ## 5. 待验证项（需容器/浏览器环境，无法本地确认）
 
@@ -921,8 +921,67 @@ UnboundLocalError: cannot access local variable 'pool' where it is not associate
 3. **一次 `errors=1` 未能复现**：本轮某次 `discover -s tests -v` 经 `| grep | head -12` 的输出末尾是 `FAILED (errors=1, skipped=5)`。之后 4 次完整重跑（`-v` 落盘、无管道截断）都是 `Ran 998 / OK (skipped=5)`，5 个时序敏感模块（`test_admin_asgi_stack`/`test_webapi_public_http`/`test_graceful_shutdown`/`test_gallery_http`/`test_lazy_thumb_lane`，共 64 项）连跑 6 轮全绿。最可能的解释是 `head` 提前关管道导致写 stdout 失败被计入 error，但**没有取到那一轮的用例名，不能当结论**；CI 的 `-q` 输出完整落盘，真复发时会直接给出名字。
 4. `.ruff_cache/` **不需要**再往 `.gitignore` 里加：ruff 会在缓存目录自建 `.ruff_cache/.gitignore`（内容 `*`），`git check-ignore` 与 `git status` 都证实它已被挡住。
 
-**批次 7 下一项**：#70 L14 传输压缩重做——无论走升 pin 还是自写 content-type 白名单中间件，都必须在**候选镜像内**实测 `image/jpeg` 无 `content-encoding`（§16 的撤回依据就是本机 site-packages 与镜像 pin 不一致）。
+## 27. 批次 7 第 6 项 · L14 传输压缩重做（2026-11-26）
+
+**走的是路径 (b)：自写 content-type 白名单，不升 pin。** 理由不是「升 pin 麻烦」，而是路径 (a) 修不了病根——判定一旦挂在 `DEFAULT_EXCLUDED_CONTENT_TYPES` 上，行为就随 starlette 版本漂移，§16 那次撤回正是本机 1.6 与镜像 0.46 两张表不同导致的。`app/http_compress.py` 只 `import gzip`（纯标准库，无任何第三方依赖），版本漂移面为零；这条差异从此不需要靠「读对方源码」来推断。
+
+**改动清单**
+
+| 文件 | 内容 |
+| --- | --- |
+| `app/http_compress.py`（新增） | `TextCompressionMiddleware` 纯 ASGI 中间件 + `COMPRESSIBLE_PREFIXES`（9 项）/`COMPRESSIBLE_DENY`（`text/event-stream`）/`MINIMUM_SIZE=1024`/`MAX_BUFFER=262144`/`COMPRESS_LEVEL=6`；`wants_gzip` 按 RFC 9110 解析 `token;q=` |
+| `app/webapi.py` | L14 注释改写成「为什么不用 GZipMiddleware」的现场依据；`http_compress.install(web_app)`；`protect_media` 的缓存覆写修掉一处真实缺陷（见下） |
+| `tests/test_http_compress.py`（新增 21 项） | 单元层（假下游，能精确造 `Content-Encoding` 已存在 / 206 / 204·304 / 多块流 / 超 `MAX_BUFFER` / 压完变大）+ 真 HTTP 层（uvicorn 线程 + urllib，口径同 `test_webapi_public_http.py`） |
+| `tests/test_release_readiness.py` | `GZipDeferralTests` 3 → 4 项：新增「接线必须是自写中间件」+ `starlette_table_reads` 借表扫描器（含反证） |
+
+**压缩收益（本机实测，`gzip.compress` level 6）**：`admin.css` 64237→16646（占原文 25.9%，1.0ms）、画廊 HTML 81477→21620（26.5%，1.7ms）、`admin.js` 28618→8902（31.1%，0.7ms）；level 9 比 level 6 只多省 0.6 个百分点却慢约 40%，故取 6。
+
+**反事实核对：第一次拿到真实 HTTP 的 JPEG 数据**。用 uv 现建与镜像同 pin 的环境（`fastapi==0.115.12` → **starlette 0.46.2** 实测 `DEFAULT_EXCLUDED_CONTENT_TYPES == ('text/event-stream',)`、`uvicorn==0.34.2`、Python 3.12.14），对同一张 2,252,466 字节 JPEG 与 44,888 字节 CSS 各打两轮真请求：
+
+| 接法 | `image/jpeg` 响应 | 该请求耗时 | `text/css` |
+| --- | --- | --- | --- |
+| A `GZipMiddleware(minimum_size=1024)`（批次 4 曾挂上的写法） | **`content-encoding: gzip`**，2,247,292 字节（只小 0.23%） | 145ms | gzip 13766 |
+| B 自写白名单 | plain，与磁盘字节等长 | 52ms | gzip 13775 |
+
+§16 当时只能从 0.46.1 wheel 里读出排除表来推断，现在拿到了「压了等于没压、还多烧近 3 倍时间」的直接观测。
+
+**顺带修掉一处只有真 HTTP 才看得见的缺陷**：`protect_media` 对 `/admin*` 前缀无条件覆写 `Cache-Control: private, no-store`，把 `_serve_static` 给 6 个内容 hash 版本化资源（`admin.css` 64237、`admin.js` 28618、`admin-{ai,junk,stats,tabs}.js`，合计 **120,084 字节**）声明的 `public, max-age=31536000, immutable` 全部盖掉——批次 2 的 M2 永久缓存实际上一直失效。而 `tests/test_admin_page_routes.py:241` 早在断言 `immutable`，却因为是**直调 endpoint 绕过中间件**而从未红过。修法是只放过「`/admin` 开头且扩展名为 `.css`/`.js`」的静态资源，页面（`/admin`、`/admin/xxx`）与 `/api/`、`/images/` 的兜底语义一字未动；新护栏 `test_versioned_assets_keep_immutable_pages_stay_no_store` 双向钉（资源拿到 immutable + `Referrer-Policy` 没被一起删掉、未声明缓存头的 `/api/` 仍是 no-store）。这也是批次 7 第 2 项「路由级 ASGI 栈测试」的价值兑现：**同一处断言，换一层就打到了。**
+
+**首轮 6 红，全部是测试写法问题而不是实现问题**——逐条记下来，因为每一条都会复发：
+1. `dict(response.headers)` 把 `http.client` 那个大小写无关的 `Message` 摊成了普通 dict。uvicorn/h11 上线时把响应头统一成小写，于是 4 条 `'gzip' != None` 其实不是「没压缩」，是查不到 `Content-Encoding`。改成直接返回 `response.headers`，和真实客户端一致。定位过程中先用纯 ASGI 直调 `web_app` 打过一遍，`content-encoding: gzip` 当场就在——**先证明实现是对的，再怀疑自己的断言**。
+2. `HEAD /admin.css` 实测 **405**：这些资源走的是 FastAPI `@app.get`，`APIRoute` 不会像 Starlette `Route` 那样自动补 HEAD 方法。HTTP 层拿不到 HEAD 响应，改到单元层钉「空响应体 + 已声明的 `Content-Length` 不被改写」。
+3. `/images/cat/a.jpg` 实测 **403**：`protect_media` 要 `X-API-Key` / `?key=` / 有效签名三者之一，口径同 `test_webapi_public_http.py`。
+
+**变异核对 9/9 CAUGHT**（`.zwork/mutate_l14.py`，逐条施加→跑 `test_http_compress`+`test_release_readiness`→按原始字节还原并校验一致）：
+
+| 变异 | 抓住它的用例 |
+| --- | --- |
+| M1 白名单里放进 `image/` | `test_binary_and_stream_types_are_left_alone`、`test_image_response_is_forwarded_without_a_single_copy`、`test_jpeg_over_http_is_never_compressed` |
+| M2 把接线改成 `pass  # http_compress.install(web_app)` | `test_css_is_gzipped_and_round_trips`、`test_gallery_page_html_is_compressed_and_byte_identical`、`test_page_script_and_json_are_compressed`、`test_self_written_middleware_is_the_only_compressor` |
+| M3 压完变大也硬发 gzip | `test_small_and_incompressible_bodies_stay_plain` |
+| M4 `protect_media` 恢复无条件 no-store | `test_css_is_gzipped_and_round_trips`、`test_versioned_assets_keep_immutable_pages_stay_no_store` |
+| M5 `gzip;q=0` 也当接受 | `test_accept_encoding_parsing_covers_q_zero_and_wildcard` |
+| M6 取消 `MAX_BUFFER` 上限判定 | `test_oversized_text_streams_out_uncompressed` |
+| M7 压缩后不改 `Content-Length` | `test_multi_chunk_text_is_gzipped_with_correct_length`、`test_other_headers_survive_and_vary_is_merged_once` |
+| M8 图片透传时重建消息（`dict(message)`） | `test_image_response_is_forwarded_without_a_single_copy`——钉的是 `assertIs` 消息同一性，不是「长度没变」 |
+| M9 清空 `COMPRESSIBLE_DENY` | `test_binary_and_stream_types_are_left_alone` |
+
+两处变异核对本身又逼出两条修正，都算护栏该有的效果：
+1. **接线扫描器原来是正则读源码文本**，`pass  # http_compress.install(web_app)` 这种「注释掉」的改法文本里仍含关键字，会照样绿。改成 AST 找真实 `Call`（`compress_wiring`），并在 `test_scanner_is_not_vacuous` 里把「注释形式必须为 0」写成反证——和 `gzip_wiring` 当初「注释不计」是同一个口径。
+2. **首轮 HTTP 图片用例用的是 64×64 纯色 JPEG（约 1KB）**，会被 `MINIMUM_SIZE=1024` 先挡下，于是 M1 在 HTTP 层抓不到（只有单元层红）。换成 320×320 `os.urandom` 噪声图（几十 KB）并在用例里显式断言 `len(body) > MINIMUM_SIZE`，白名单分支才真的被走到。同一轮里 `test_small_and_incompressible_bodies_stay_plain` 的「高熵」也从 `(i*7919)%251` 换成 `os.urandom`——前者 gzip 后仍有 322/4000，压得动，那条断言当时等于没断。
+
+**套件与 lint**：本机 Python 3.14 `python -m unittest discover -s tests -q` → `Ran 1020 tests ... OK (skipped=5)`，即 **共收集 1020 / 通过 1015 / 跳过 5 / 失败 0**；同 pin 的 3.12.14 环境同一句 → `Ran 1020 ... OK (skipped=5)`。较 §26 的 998 净增 22（`test_http_compress` 21 + `GZipDeferralTests` 1）。`ruff 0.17.6 check .` → `All checks passed!`。
+
+**搭 pin 环境时踩到的两条（都不是代码缺陷，但要记）**：`uv pip install -r requirements.txt` 在 Windows 直接失败于 `RuntimeError: uvloop does not support Windows at the moment`（与 §26 里 pip-audit 不可验证同源），只能逐条装 web 侧依赖；装完先红 7 项——3 项 TZ 断言炸在 Windows 无系统 tz 数据库（要 `tzdata` 轮子，本机 3.14 因已装才看不出来）、3 项 `No module named 'numpy'`（**numpy 不在 `requirements.txt` 里**，生产靠 onnxruntime 传递引入）+ 1 项收集数护栏报「discover 期间有 1 个模块导入失败」。补 `numpy tzdata` 后全绿。这一条是 §26 那个收集数下限护栏**第一次真的拦住「少跑了 11 项」**——它判红而不是静默变绿，值得记进 CI 的成效。
+
+**明确未做 / 边界**：
+1. **候选镜像内复验仍未做**：本机 `docker` 命令不存在（`bash: docker: command not found`）。兜底是真实存在的——`tests/` 整目录上传、`release.sh` 的 validate 在候选镜像里跑同一句 `discover`，`image/jpeg 无 content-encoding` 会在发布当轮自动复跑；但那次发布要单独授权。
+2. **pin 环境是 Windows + 3.12，不是 Linux + 3.12**：uvloop 实际启用、posix 分支（5 项 `test_release_flow` 仍跳过）、大小写不敏感文件系统这三类差异不在上面那份证据的覆盖范围内。
+3. **中间件顺序**：实测 `web_app.user_middleware == [Middleware(BaseHTTPMiddleware, dispatch=protect_media), Middleware(TextCompressionMiddleware)]`，即压缩在鉴权中间件的**内层**。功能等价（真 HTTP 两套用例与全量在两个版本上都过），但图片字节要先经 `BaseHTTPMiddleware` 的分块转发才到我的 `send_wrapper`——「零拷贝」只在我的这一层成立，端到端不是。挪到最外层（把 `install` 调到 `protect_media` 注册之后）会改变 403 JSON 与缓存头覆写的先后，收益只是省一次小对象转发，本轮不动，记为可选项。
+
+**批次 7 下一项**：#71 T-04——AST 抽取+exec 的 3 个 main 函数迁可导入模块（顺带清 `release.sh` 的死变量 `MEMORY` 与 `model_check` 缺的 `--device /dev/dri`）。批次 7 剩余：第 5 项测试质量（T-05/T-06/T-07）、第 7 项起的其他条目，以及上面 3 条边界里的镜像内复验（随下一次发布授权一起做）。
+
 
 ---
 
-*证据报告：[backend.md](docs/review/2026-11-24/backend.md) · [frontend.md](docs/review/2026-11-24/frontend.md) · [ops.md](docs/review/2026-11-24/ops.md)（H1 已标注证伪）。本方案自 2026-11-24 起按批次实施，进度见 §11-§26。*
+*证据报告：[backend.md](docs/review/2026-11-24/backend.md) · [frontend.md](docs/review/2026-11-24/frontend.md) · [ops.md](docs/review/2026-11-24/ops.md)（H1 已标注证伪）。本方案自 2026-11-24 起按批次实施，进度见 §11-§27。*

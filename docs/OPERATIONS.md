@@ -190,6 +190,21 @@ lint 用仓库根的 `ruff.toml`，只门禁 `F`（pyflakes）+ `E9`（语法）
 
 `audit` 作业**本机跑不了**，依据是实测而不是猜测：Windows + Python 3.14 下 `pip-audit -r requirements.txt` 先撞 `RuntimeError: uvloop does not support Windows at the moment`，把 uvloop 剔出清单后又撞 `onnxruntime==1.20.1` 对 3.14 无解（可选版本从 1.24.1 起）。Linux + 3.12 与生产镜像同口径，能解析（镜像本身就是同一份 pin 装出来的），因此这条核对从建立起就是「只在 CI 里成立」。首轮真实运行的结果（有没有 CVE）尚未回写——工作流自 2026-11-26 提交后还没在 GitHub 上跑过一次，四个作业的通过/失败都要等首次运行。
 
+## 传输压缩
+
+文本响应走 gzip，图片/视频/缩略图**一个字节都不动**，由 `app/http_compress.py` 的自写白名单中间件负责（`app/webapi.py` 里 `http_compress.install(web_app)` 接线）。不用 `starlette.middleware.gzip.GZipMiddleware`：镜像 pin `fastapi==0.115.12` → starlette 0.46.2 的 `DEFAULT_EXCLUDED_CONTENT_TYPES` 只有 `("text/event-stream",)` 且构造参数不接受排除表，同 pin 环境实测会把 2,252,466 字节的 JPEG 压成 2,247,292 字节（省 0.23%）而该请求耗时从 52ms 涨到 145ms。判定表只在本模块的 `COMPRESSIBLE_PREFIXES` 里维护，`text/`·`application/json`·`application/javascript`·`image/svg+xml` 等命中，`text/event-stream` 显式排除（SSE 压了会攒在窗口里不到前端）。三个阈值：`MINIMUM_SIZE=1024`（以下不值得付 CPU）、`MAX_BUFFER=262144`（超过直接原样流出去，不让一个异常大的 JSON 顶到 swap）、`COMPRESS_LEVEL=6`（level 9 只多省 0.6 个百分点却慢约 40%）。压完变小才发 `Content-Encoding: gzip` 并改写 `Content-Length`、合并 `Vary: Accept-Encoding`；客户端 `Accept-Encoding` 不含 gzip（或 `gzip;q=0`）时原样返回。
+
+现场核对一条响应有没有被压（PowerShell）：
+
+```powershell
+curl.exe -s -D - -o css.bin -H "Accept-Encoding: gzip" "$base/admin.css"
+curl.exe -s -D - -o img.bin -H "Accept-Encoding: gzip" "$base/images/x/y.jpg?key=$key"
+```
+
+第一条应有 `content-encoding: gzip` 且 `content-length` 是压缩后的字节数；第二条**必须没有** `content-encoding`。`/images` 受 `protect_media` 鉴权，不带 `key`/签名会先拿到 403，那是鉴权而不是压缩。同一件事的自动化版本是 `python -m unittest tests.test_http_compress`（21 项，含真 HTTP 层）。
+
+**换 starlette/fastapi 版本时要做的事**：`python -m unittest tests.test_release_readiness` 里的 `GZipDeferralTests` 会拦两件事——接线被换回 `GZipMiddleware`、或白名单被改成引用 `DEFAULT_EXCLUDED_CONTENT_TYPES`。真要验证行为随版本怎么变，本机不必装 docker：用 uv 现建一份与镜像同 pin 的环境即可（`uv venv --python 3.12 .zwork/venv-pin` 后逐条 `uv pip install --python .zwork/venv-pin/Scripts/python.exe "fastapi==0.115.12" "uvicorn==0.34.2" …`；`-r requirements.txt` 整装在 Windows 会撞 `uvloop does not support Windows`）。两个坑记着：补 `numpy`（生产靠 onnxruntime 传递引入，`requirements.txt` 没有它）与 `tzdata`（Windows 没有系统 tz 数据库，Linux 镜像走 `/usr/share/zoneinfo` 所以不需要），否则会出现 3 项 TZ 断言假红 + 4 项导入失败。补齐后该环境的全量结果与本机 3.14 一致（共收集 1020 / 通过 1015 / 跳过 5）。
+
 ## 常见排障
 
 | 现象 | 优先检查 |
