@@ -146,7 +146,9 @@ python release.py --rollback tg-tgcollector:prev-实际时间戳
 
 验收成功后同步服务器源码并删除本次发布暂存目录。脚本会生成带时间戳的发布和回滚镜像，切换成功后调用 `app/release_images.py --apply`（不带参数为 dry-run）自动保留最近 3 个 `release-*` 与 2 个 `prev-*`，保护正在运行的镜像与 `latest`，不强制删除、不做全局 prune；更早镜像需手动清理。失败暂存目录可能保留用于排障。
 
-最近完整候选镜像验收：2026-11-26 `tg-tgcollector:release-20261126T012459`，Python 3.12，镜像门禁 `Ran 830 tests`（共收集 830，容器内跳过 1，通过 829；本地同一份代码为跳过 3、通过 827，多出的 2 项是 Windows 环境性跳过），切换后 `health=healthy`、`OOMKilled=false`、`RestartCount=0`。更早：2026-09-28 180 项通过；2026-11-06 本地精简后 193 项通过（3 项 Windows 环境性跳过）。镜像门禁与本地不一致时优先怀疑「仓库根工件没挂进镜像」，见上节。单独修改文档不需要重建生产镜像。
+最近完整候选镜像验收：2026-11-26 `tg-tgcollector:release-20261126T021425`，Python 3.12，镜像门禁 `Ran 847 tests`（共收集 847，容器内跳过 1，通过 846；本地同一份代码为跳过 5、通过 842，差额是 posix/图形环境相关的条件跳过），切换后 `health=healthy`、`OOMKilled=false`、`RestartCount=0`，`/`、`/admin/login`、`/gallery`、`/healthz` 均 200。更早：2026-11-26 `release-20261126T012459`（`Ran 830`）；2026-09-28 180 项通过；2026-11-06 本地精简后 193 项通过（3 项 Windows 环境性跳过）。
+
+镜像门禁与本地不一致时按两类排查：一是「仓库根工件没挂进镜像」（见上节），二是**本地被条件跳过的模块**——`tests/test_release_flow.py` 整类要求 `os.name == 'posix'`，Windows 上永远是跳过，改了 `release.sh` 只有镜像会真跑它（`release-20261126T020934` 就是因此红过一次）。单独核对那几行 shell 时可以直接跑片段，别指望本地全量。另外 `release.sh` 的 `model_check` 步骤没有 `--device /dev/dri`，它在验证容器里只会以 CPU 通过——**模型门禁不等于 GPU 门禁**，GPU 可用性要在运行中的容器里 `docker exec tgcollector python -c "from openvino import Core; print(Core().available_devices)"` 看。单独修改文档不需要重建生产镜像。
 
 ## 常见排障
 

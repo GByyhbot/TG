@@ -617,6 +617,20 @@ Windows 上整类跳过，**从没在本地跑过**。原因就是我加的 `CON
 **测试计数（当次真实输出）**：修复后本地全量 `Ran 847 tests in 32.906s` / `OK (skipped=5)`
 （共收集 847、通过 842、跳过 5——新增 2 项都在 posix-only 的类里，所以通过数不变）。
 
+**第二次发布成功**（`tg-tgcollector:release-20261126T021425`）：镜像门禁
+`Ran 847 tests in 29.938s` / `OK (skipped=1)`（共收集 847、容器内通过 846、跳过 1），
+`Release complete`，切换后容器 `health=healthy`、`restarts=0`、`readonly=true`、`oom=false`，
+运行镜像 ID 与候选一致；`/`、`/admin/login`、`/gallery`、`/healthz` 全部 200。
+容器内实测 `CONFIG_PATH= /app/config.yaml`、`DEFAULT= /app/config/config.yaml`、
+`exists True False`——**代码已上新、部署仍是旧布局，靠 compose 显式 `TG_CONFIG` 兜住**，
+这正是 §20 开头说的「先发布、后迁移」顺序成立的原因。`/app/config.yaml` 仍是单文件
+btrfs bind（rw），线上 compose 第 44/48 行未被发布改动。
+顺带发现两处门禁口径问题：`model_check` 步骤没带 `--device /dev/dri`，验证容器里
+`available_devices` 只剩 CPU，模型校验并不覆盖 GPU（已在 OPERATIONS 记下）；
+失败那次留下的暂存目录 `releases/20261126T020924802303Z`（113M）与
+`release-20261126T020934`/`release-20261126T021020`/`prev-20261126T021020` 三个标签
+还在（保留策略只清 switch 走通后的旧标签）。
+
 **仍未做**：NAS 侧迁移与端到端保存验证（需机主同意后才动线上 compose 与文件）；
 批次 6 的其余项（O-01/O-02/O-03、M-09 CSRF、M-28 `/images` 白名单、M-07 host key）。
 
