@@ -32,7 +32,7 @@ docker compose config -q && docker compose up -d --force-recreate tgcollector
 
 发布不会覆盖 `.env`、`.env.admin`、`config.yaml` 或 Compose。仓库根的 `config.example.yaml`、`docker-compose.yml`、`Dockerfile` 与 `docs/*.md` 会上传到发布暂存目录，并以只读方式挂进候选镜像供测试核对口径——它们既不会写回服务器源码目录，也不会替换线上 Compose。部署配置或文档变更仍需单独同步并核对，不能仅运行发布命令就认为已生效。
 
-镜像门禁跑在候选镜像里（`release.sh` 的 `docker run … python -m unittest discover -s tests -q`），所以 `tests/` 只能用镜像装得下的依赖：`requirements.txt` 未 pin 的包（如 `httpx`，它只在 fastapi 未安装的 `standard` extra 里）在本地全绿也会在镜像里 `ModuleNotFoundError`。同理，核对依赖行为要以 pin 的版本为准，不能拿本机 site-packages 当依据。护栏 `tests/test_release_readiness.py` 会把这两条钉住。
+镜像门禁跑在候选镜像里（`release.sh` 的 `docker run … python -m unittest discover -s tests -q`），所以 `tests/` 只能用镜像装得下的依赖：`requirements.txt` 未 pin 的包（如 `httpx`）在本地全绿也会在镜像里 `ModuleNotFoundError`。同理，核对依赖行为要以 pin 的版本为准，不能拿本机 site-packages 当依据。护栏 `tests/test_release_readiness.py` 会把这两条钉住。
 
 ## 频道与采集
 
@@ -168,9 +168,11 @@ python release.py --rollback
 python release.py --rollback tg-tgcollector:prev-实际时间戳
 ```
 
-发布上传 `app/`、`tests/`、构建脚本，以及 `tests/` 口径护栏要读的仓库根工件（`config.example.yaml`、`docker-compose.yml`、`Dockerfile`、`requirements.txt`、`docs/*.md`），构建候选镜像后运行完整测试、配置解析及数据库副本迁移预检，然后备份当前镜像、切换服务、检查健康与页面。镜像里只有 `/app/app`，仓库根文件必须显式挂载才能让门禁与本地读到同一份内容（`tests/test_release_readiness.py` 钉住这条对应关系）。切换后验证失败会尝试恢复原镜像；数据库与原图不会随镜像回滚恢复。以命令退出状态和最终健康结果为准。
+发布上传 `app/`、`tests/`、构建脚本，以及 `tests/` 口径护栏要读的仓库根工件（`config.example.yaml`、`docker-compose.yml`、`Dockerfile`、`requirements.txt`、`docs/*.md`），构建候选镜像后运行完整测试、配置解析及数据库副本迁移预检，然后备份当前镜像、切换服务、检查健康与页面。镜像里只有 `/app/app`，仓库根文件必须显式挂载才能让门禁与本地读到同一份内容（`tests/test_release_readiness.py` 钉住这条对应关系）。切换后验证失败会尝试恢复原镜像；数据库与原图不会随镜像回滚恢复。`release.py` 的退出码不可信，必须读取日志正文中的 validate/switch 结果、候选镜像 ID 与最终健康状态，不能只看命令是否返回 0。
 
 验收成功后同步服务器源码并删除本次发布暂存目录。脚本会生成带时间戳的发布和回滚镜像，切换成功后调用 `app/release_images.py --apply`（不带参数为 dry-run）自动保留最近 3 个 `release-*` 与 2 个 `prev-*`，保护正在运行的镜像与 `latest`，不强制删除、不做全局 prune；更早镜像需手动清理。失败暂存目录可能保留用于排障。
+
+最近完整候选镜像验收：2026-11-26 `tg-tgcollector:release-20261126T091715`（CSP 收紧、依赖 CVE pin 升级、测试隔离与 anon 内存口径）。候选门禁独立收集 1041 项，全量输出 `Ran 1041 tests in 42.777s` / `OK (skipped=1)`，失败 0，不另行推算通过数；`model_check` 四个 stage 全 `state: ok`，`model_check devices: CPU,GPU`，DB 预检 `restore_drill: passed`（`images=15436`、`processed=25913`）。切换后镜像 ID `sha256:f1876c39584d24b4b0775c8a15e8fb6def31c7c229bd5282e41eccf04e8b19e5` 与候选一致，`health=healthy`、`RestartCount=0`、`OOMKilled=false`、`user=1000:1000`；容器内 FastAPI 0.165.0 / Starlette 1.10.0 / aiohttp 3.14.5 / Pillow 13.0.0，OpenVINO 设备 `['CPU','GPU']`，`/`、`/admin/login`、`/gallery`、`/healthz`、`/trash.js` 均 200；线上登录页 CSP 实测含 `script-src 'self';`，`/admin.css` 与 `/trash.js` 的 gzip 请求均返回 `Content-Encoding: gzip`。真实 `docker compose stop` 的耗时与退出码本轮仍未复验（需要单独授权重启）。候选镜像完整 `pip-audit` 已用 OSV 服务补审通过，结果见「持续集成」节。
 
 权限侧的回滚分两层，先确认属于哪一层再动手。镜像层（非 root 的代码树读不到、uid 1000 写点报错）用 `python release.py --rollback` 回到上一个 `prev-*` 镜像即可，那批镜像仍是 root + 默认能力。Compose 层（`cap_drop: [ALL]`、`pids_limit`、`memswap_limit`、`stop_grace_period`、`user:`）不在发布同步范围内——发布只同步 `app/`、`Dockerfile`、`requirements.txt`，线上 Compose 改动要单独编辑并先留 `.bak`，回滚就是把那几行删掉后 `docker compose up -d --no-build --force-recreate tgcollector`，不需要重新构建镜像。反过来，`cap_drop`/`user` 配在新镜像还没上线时会让服务起不来（老镜像的代码树是 `000`），所以这两层必须按「先镜像、后 Compose」的顺序推进，回滚则相反。
 
@@ -188,11 +190,13 @@ python release.py --rollback tg-tgcollector:prev-实际时间戳
 
 CI **不构建生产镜像**，也构建不出来：`vendor/gpu/*.deb` 不入库（见 `.gitignore`），构建上下文缺 GPU 驱动层。它的定位是补发布门禁覆盖不到的三段——① `release.sh` 的镜像门禁要在 NAS 上真跑一次构建才有结果，CI 在 push 时跑同一句 `python -m unittest discover -s tests`；② Windows 本地永远跳过 `tests/test_release_flow.py`（整类要求 `os.name == 'posix'`），Linux runner 会让它真跑；③ lint 与 CVE 核对此前从未在任何自动化里出现过。`tests` 作业的 Python 由一条断言钉住与 `Dockerfile` 的 `FROM python:3.12-slim` 同口径，apt 装的是镜像同一批运行时库（opencv 缺 `libgl`/`libxcb` 时 import 就炸，这类失败在 Windows 上根本不会出现）。
 
-收集数下限有**两处落点、一份常量**：`tests/test_ci_collection_floor.py` 的 `MIN_COLLECTED = 950`，既作为套件里的用例跑（覆盖本地全量与候选镜像门禁），也作为独立进程跑（CI 的 `python tests/test_ci_collection_floor.py`，退出码非 0 即红）。理由是 `unittest discover` 在一个用例都没收集到时输出 `Ran 0 tests` 并返回 0——只看套件自身的断言会在 discover 坏掉的那一刻连同用例一起消失，只有套件之外的检查能报「收集为 0」。2026-11-26 实测：本地 `discover -s tests` 共收集 998 项、跳过 5、通过 993。
+收集数下限有**两处落点、一份常量**：`tests/test_ci_collection_floor.py` 的 `MIN_COLLECTED = 950`，既作为套件里的用例跑（覆盖本地全量与候选镜像门禁），也作为独立进程跑（CI 的 `python tests/test_ci_collection_floor.py`，退出码非 0 即红）。理由是 `unittest discover` 在一个用例都没收集到时输出 `Ran 0 tests` 并返回 0——只看套件自身的断言会在 discover 坏掉的那一刻连同用例一起消失，只有套件之外的检查能报「收集为 0」。2026-11-26 最新实测：Linux CI 独立进程输出「共收集 1041 项 / 导入失败 0」，全量输出 `Ran 1041 tests in 38.678s` / `OK`；Windows 本地输出 `Ran 1041 tests in 59.113s` / `OK (skipped=5)`。两种输出分开记录，不合并或推算通过数。
 
 lint 用仓库根的 `ruff.toml`，只门禁 `F`（pyflakes）+ `E9`（语法）。画像（ruff 0.17.6，2026-11-26）：全规则 2073 项，其中 `E501` 1959 项（按 `line-length = 120` 仍剩 443 项）、`F401` 16、`F841` 3、`F811` 1、`F821` 0。那 20 项 F 已在本轮清零，所以这条门禁**从第一天就是绿的**，它拦的是新引入的，不是早就在的；行长与风格类规则留待单独一轮，否则会把几个批次的安全改动混进同一个 diff。
 
-`audit` 作业**本机跑不了**，依据是实测而不是猜测：Windows + Python 3.14 下 `pip-audit -r requirements.txt` 先撞 `RuntimeError: uvloop does not support Windows at the moment`，把 uvloop 剔出清单后又撞 `onnxruntime==1.20.1` 对 3.14 无解（可选版本从 1.24.1 起）。Linux + 3.12 与生产镜像同口径，能解析（镜像本身就是同一份 pin 装出来的），因此这条核对从建立起就是「只在 CI 里成立」。首轮真实运行的结果（有没有 CVE）尚未回写——工作流自 2026-11-26 提交后还没在 GitHub 上跑过一次，四个作业的通过/失败都要等首次运行。
+`audit` 作业**本机跑不了完整清单**，依据是实测而不是猜测：Windows + Python 3.14 下 `pip-audit -r requirements.txt` 先撞 `RuntimeError: uvloop does not support Windows at the moment`，把 uvloop 剔出清单后又撞 `onnxruntime==1.20.1` 对 3.14 无解（可选版本从 1.24.1 起）。Linux + 3.12 与生产镜像同口径，能解析完整 requirements。提交 `62a7121` 的 CI run `45790080319` 已完整通过，`audit` 作业输出 `No known vulnerabilities found`；同轮 `tests` 作业 `Ran 1041 tests / OK`，`lint` 与前端竞态作业也通过。Windows 可安装子集的干净结果只作补充，不能冒充完整 Linux 证据。
+
+候选镜像另做过一次完整清单补审计（2026-11-26，`pip-audit==2.10.1`、Python 3.12）：默认 `bridge` 网络到 `pypi.org` 不可达，改用宿主网络后 PyPI 漏洞数据读取仍超时，因此最终用 `--vulnerability-service osv --timeout 30 -r /app/requirements.txt`，退出码 0 且输出 `No known vulnerabilities found`。工具安装在一次性容器的 `/tmp`，未写入生产镜像或服务器源码。
 
 ## 传输压缩
 
