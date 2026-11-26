@@ -13,7 +13,7 @@ import threading
 import time
 from pathlib import Path
 
-from .common import ADMIN_ACTIONS, DOWNLOAD_FIELD_RANGES, now_local  # M-32：文件名时间戳取 TZ 本地
+from .common import ADMIN_ACTIONS, DOWNLOAD_FIELD_RANGES, config_path, now_local  # M-32：文件名时间戳取 TZ 本地
 log = logging.getLogger("admin")
 MAX_BODY_BYTES = 128 * 1024
 MAX_GROUPS = 100
@@ -378,7 +378,7 @@ def _read_public_api_key():
     避免把从未生效的默认密钥当作可用凭据渲染出来。"""
     try:
         import yaml
-        with open(os.getenv("TG_CONFIG", "/app/config.yaml"), encoding="utf-8") as _f:
+        with open(config_path(), encoding="utf-8") as _f:
             cfg = yaml.safe_load(_f) or {}
         pub = cfg.get("public_api", {}) or {}
         return str(pub.get("api_key") or ""), bool(pub.get("enabled", False))

@@ -40,7 +40,7 @@
 项目工程质量仍处于准专业水准（事务边界、路径校验、发布回滚、文档纪律都在位），但 **2026-11-21/22 两轮快速迭代引入了 3 处「本地 280 项测试全绿、线上必挂」的确定性崩溃**——根因是现有测试对 webapi 公开路由与断线路径的覆盖为零。当前主要矛盾按优先级：
 
 1. **线上正坏着**：`/api/random`、`/api/wallpaper`（登录页/门户背景的免鉴权接口）、`/api/image` 每请求 500（限速函数每次抛 UnboundLocalError）；`/api/categories` 在有任何标签图时 500；TG 掉线期间全部管理页状态报 `status_error`——恰是最需要看状态的时刻。
-2. **可用性暗坑**：管理台 handler 同步阻塞 webapi 事件循环（快照未命中时最长 60s）；登录误锁（会话过期后开着的管理页标签 ≈75s 内把 IP 锁 5 分钟，**输对密码也被拒**）；`/healthz` 永远返回首次快照（主循环死锁 Docker 也不重启）；`config.yaml` 单文件 bind mount 上 `os.replace` 疑似 EBUSY（管理台「保存并应用」与失效频道自动清除可能在线上全部失败，需一行命令验证）。
+2. **可用性暗坑**：管理台 handler 同步阻塞 webapi 事件循环（快照未命中时最长 60s）；登录误锁（会话过期后开着的管理页标签 ≈75s 内把 IP 锁 5 分钟，**输对密码也被拒**）；`/healthz` 永远返回首次快照（主循环死锁 Docker 也不重启）；`config.yaml` 单文件 bind mount 上 `os.replace` 疑似 EBUSY（管理台「保存并应用」与失效频道自动清除可能在线上全部失败，需一行命令验证）——**后续证实**：失败在更早一步的临时文件创建，`errno=30 EROFS`；已改目录挂载修复（§19/§20）。
 3. **UI 设计系统只建了一半**：tokens.css/ui.css 底座良好（令牌齐、护栏测试在位），但 ui.css 的 27 个组件类**全站零使用**（≈290 行死代码），admin.css 仍是 440 行历史层 + 27 处 `!important` + 27 处硬编码颜色的旧体系；6 个对比度不达标项、10 套断点、3 套内容宽度、2 套主题切换 id、7 份主题切换实现。
 4. **测试与安全盲区**：10 个模块零测试（含 botproxy——fail-open 问题正因无测试而未被发现）；webapi 27/30、admin_web ~40/55 路由无测试；无 CI/lint/类型检查；容器以 root 运行、无 cap_drop；botproxy 无 token 时对全网卡 fail-open；SSH 发布无主机密钥校验。
 5. **架构债到期**：main.py 3,582 行（100 个函数）/ admin.py 2,521 行 / db.py 1,811 行持续增长，2026-11-06 起的「后续拆分」一再顺延；已出现「AST 抽取函数再 exec」这种只为绕过模块不可导入而写的测试。
@@ -76,7 +76,7 @@
 
 ### 批次 1 · 可用性与事件循环解堵（1-2 天）
 
-1. **H-04 EBUSY 验证（先做，一行）**：`docker exec tgcollector grep -c ' /app/config.yaml ' /proc/mounts`。输出 ≥1（挂载点）→ compose 改目录挂载 `./conf:/app/conf` + `TG_CONFIG=/app/conf/config.yaml`，或 `_write_config` 捕获 `EBUSY` 回退同 inode 原地写（admin.py:2117-2124）。验证后回写 OPERATIONS.md。
+1. ~~**H-04 EBUSY 验证（先做，一行）**~~ **已完成并修复（2026-11-26）**：挂载点确认存在，但失败点是 **EROFS** 而非 EBUSY（见 §19）；机主选定目录挂载方案，compose 已改 `./config:/app/config:rw` + `TG_CONFIG=/app/config/config.yaml`，`_write_config` 不动（见 §20）。原方案里的 `./conf` 目录名与 `admin.py:2117-2124` 行号均已过时。
 2. **H-06**：`main.py:939` 落盘阶段（mkdir、冲突探测、move、relative_to）合并为 `_persist_file()` 整体 `asyncio.to_thread`——跨 bind mount 的 `shutil.move` 退化为同步 copy，当前每张图都阻塞主循环（Telethon 心跳/Web/后台任务全部等待）。
 3. **H-07**：admin_web 全部同步等待主循环的 handler（`_run_async` → `future.result(60)`）改普通 `def`（FastAPI 自动进线程池）或 `to_thread`；`api_status` 等 40+ 处（admin_web.py:409-414 等）。同理修 L-04（`_status_cache` 无锁并发穿透）。
 4. **M-01**：`sequential_updates` 默认 `false`（config.example.yaml + main.py:209 + 线上 config.yaml 三处）——当前一个频道大图下载阻塞所有频道消息派发，`PROCESS_SLOTS` 并发形同虚设。**行为变更，见 §6 决策 2。**
@@ -212,7 +212,7 @@
 
 | 项 | 验证方法 | 影响 |
 | --- | --- | --- |
-| ~~H-04 config.yaml 单文件 bind mount 的 EBUSY~~ **已实测（2026-11-26，NAS）**：失败点不是 EBUSY/EXDEV 而是 **EROFS**——live 容器 `touch /app/config.yaml.tmp` 直接 `Read-only file system`，而 `_write_config`（app/admin.py:1819）正是先把临时文件写在 `/app` 再 `os.replace`；一次性容器同形态复现：`ATOMIC_RESULT fail errno=30 Read-only file system` / `INPLACE_RESULT ok`（原地写 bind 目标可行，读回一致） | `docker exec tgcollector sh -c 'touch /app/probe.tmp'`；`docker logs tgcollector \| grep -ciE 'read-only file system\|Errno 16'` = 0（保存失败沿异常上抛给 HTTP 处理，不留这条日志，未做后台端到端演练） | 决定「保存并应用」的修复路线（§6 决策 1）：目录挂载保原子写 vs 代码原地写（非原子，但有写前校验 + `config-backups` 兜底） |
+| ~~H-04 config.yaml 单文件 bind mount 的 EBUSY~~ **已实测并修复（2026-11-26，NAS；改动未上线）**：失败点不是 EBUSY/EXDEV 而是 **EROFS**——live 容器 `touch /app/config.yaml.tmp` 直接 `Read-only file system`，而 `_write_config`（app/admin.py:1819）正是先把临时文件写在 `/app` 再 `os.replace`；一次性容器同形态复现：`ATOMIC_RESULT fail errno=30 Read-only file system` / `INPLACE_RESULT ok`（原地写 bind 目标可行，读回一致） | `docker exec tgcollector sh -c 'touch /app/probe.tmp'`；`docker logs tgcollector \| grep -ciE 'read-only file system\|Errno 16'` = 0（保存失败沿异常上抛给 HTTP 处理，不留这条日志，未做后台端到端演练） | **决策 1 已定＝改目录挂载**：compose 换 `./config:/app/config:rw`，`_write_config` 的 tmp + `os.replace` 由此回到同一个可写文件系统；实施与迁移见 §20、docs/OPERATIONS.md |
 | M-10 band 召回率 ≈64% | 真实库 `EXPLAIN QUERY PLAN` + 1000 张探针统计候选行数 | 若属实优先级升高（每张新图 64% 行做 Python 汉明距离） |
 | ~~M-18 懒缩略图内存峰值~~ **已实测（2026-11-26，NAS）**：30 路并发 → `{'503': 20, '200': 10}`、2.97s（2 worker + 8 队列的闸按设计生效，超出即 503+Retry-After）；内存 baseline `current=411.8MiB` → 压测中采样峰值 `449.1MiB`（+37.3 MiB），cgroup `memory.peak` 607.1MiB 不变，离 `memory.max=1073741824` 很远。注：`memory.peak` 在容器内只读，无法清零，故以采样值口径报告 | 容器内 `python /tmp/m18_probe.py`（30 路 urllib + 0.2s 采样线程），本次生成的 10 个 webp 已删除 | OOM 边界确认：这条路径不是 OOM 主因 |
 | 前端 H4/M3/M5/M7 几何推导 | 1280×800 与 390×844 两档浏览器实测截图 | 层叠推导置信高但未实测 |
@@ -221,9 +221,9 @@
 | 依赖 CVE 状态 | `pip-audit -r requirements.txt`（本地无漏洞库，审查时未联网核对，见 ops.md §6） | 有已知高危则批次 6 优先级上调 |
 | ~~release.sh 真实 Docker 行为~~ **已实测（2026-11-26）**：一次真实发布走完（`release-20261126T012459`，门禁 `Ran 830 tests / OK (skipped=1)`，切换后 `health=healthy`），并因此暴露+修掉了「仓库根工件没挂进镜像」的缺陷（见 §18） | NAS 上按 OPERATIONS 流程做一次发布演练 | 发布链路最终验证已通过 |
 
-## 6. 需机主拍板的 6 个决策
+## 6. 需机主拍板的 6 个决策（决策 1-4 已定，2026-11-26）
 
-1. **H-04 验证结果二选一**：compose 改目录挂载（保留原子写）vs 代码回退同 inode 写（改动小、非原子）。推荐前者。
+1. ~~**H-04 验证结果二选一**~~ **已定（2026-11-26）：改目录挂载**，保留 `tmp + os.replace` 的原子语义；代价是存量安装要把 `config.yaml` 迁进 `config/` 并重建容器一次（迁移步骤在 docs/OPERATIONS.md）。
 2. **`sequential_updates=false`**（M-01）：并发提升（多频道大图不再队头阻塞）但消息处理顺序不再严格有序——去重/限速已有信号量保护，推荐改，属行为变更需知情。
 3. **ui.css 27 个零使用组件**：分页迁移（推荐，治本）vs 直接删除（承认 ui.css 只做外壳，省 3-5 天）。若选迁移，批次 3/4 合并执行更高效。
 4. **Jinja2 迁移**（M33 ②）：根治 f-string 转义/壳层重复/空行，但 14 个渲染函数全重写（≈3-4 天）+ 测试从字符串断言改为渲染断言。可先做 ①（内联脚本外移）观察一个迭代再决策。
@@ -483,6 +483,7 @@ L-13/L-14 读 `docs/OPERATIONS.md`）按仓库根读文件。7 个 error =
   `docs/` 只留顶层 `*.md`，不含 `config.yaml`/`.env`/`data/`）跑全量：
   `Ran 830 tests in 35.187s / OK (skipped=3)`；本地真实仓库同口径
   `Ran 830 tests in 37.095s / OK (skipped=3)`（共收集 830，跳过 3，通过 827）。
+  同一条 `/app` 布局里不含 `config.yaml`，正是 §20 目录挂载改动的仿真前提。
 - `python -m compileall app -q` 通过。
 
 **发布结果**（2026-11-26，`python release.py`）：候选镜像
@@ -553,4 +554,53 @@ L-13/L-14 读 `docs/OPERATIONS.md`）按仓库根读文件。7 个 error =
 
 ---
 
-*证据报告：[backend.md](docs/review/2026-11-24/backend.md) · [frontend.md](docs/review/2026-11-24/frontend.md) · [ops.md](docs/review/2026-11-24/ops.md)（H1 已标注证伪）。本方案自 2026-11-24 起按批次实施，进度见 §11-§19。*
+## 20. 2026-11-26 第十轮实施记录（§6 决策 1 落地：配置改目录挂载）
+
+机主选定「改目录挂载」保留原子写。本轮只动配置路径口径，不改 `_write_config` 的写法。
+
+**代码（消除重复默认值）**：`app/common.py` 新增 `DEFAULT_CONFIG_PATH = "/app/config/config.yaml"`
+与 `config_path()`，`CONFIG_PATH` 改为由它求值；原先五处各写一遍默认值的读取点改为调用它——
+`app/admin.py:381`、`app/botproxy.py:104` 与 `:135`、`app/webapi.py:55` 与 `:440`。
+`config_path()` 每次调用重读 `TG_CONFIG`：热更新与测试都在 import 之后改环境变量，
+模块级常量会把旧值冻住（`tests/test_config_mount.py` 有这条行为断言）。
+`botproxy._socks_proxy` 的探测列表原来只写死 `/app/config.yaml`，压根没读 `TG_CONFIG`——
+这是第 6 处漂移，一并收敛。
+
+**部署形态**：`docker-compose.yml` 的 `./config.yaml:/app/config.yaml:rw` → `./config:/app/config:rw`，
+`TG_CONFIG` → `/app/config/config.yaml`；新增 `config/.gitkeep`，`.gitignore` 用
+`config/*` + `!config/.gitkeep` 保证目录存在而真实配置不入库。镜像里 `/app` 只有
+`/app/app` 与 `/app/requirements.txt`，挂载 `/app/config` 不会遮蔽任何模块。
+
+**发布链路兼容**：`release.sh` 校验用配置改为 `CONFIG_FILE`（先 `$PROJECT_DIR/config/config.yaml`，
+回退 `$PROJECT_DIR/config.yaml`，都没有就 `exit 1`）。存在性硬失败不是洁癖：挂载源缺失时
+Docker 会建一个**空目录**挂到 `/tmp/config.yaml`，报错只剩一句 `IsADirectoryError`。
+
+**护栏**：`tests/test_config_mount.py` 5 个类 15 项——挂载目录/`TG_CONFIG`/代码默认值三者一致、
+旧单文件挂载必须消失、`app/` 里不得再有 `/app/config.yaml` 字面量、`_write_config` 真实往返
+（预置半截 `.yaml.tmp`，写完后内容正确且无残留）、release.sh 的两种布局解析。
+每类都带反证。**变异核对 9/9 CAUGHT**（退回单文件挂载、改成 `:ro`、`TG_CONFIG` 回退、默认值分叉、
+botproxy/webapi 重新写死、`_write_config` 改原地写、去掉存在性判断、release.sh 仍挂旧路径），
+逐条改红后按字节还原。
+
+**测试计数（当次真实输出）**：`python -m unittest tests.test_config_mount -q` → `Ran 15 tests / OK`；
+全量 `python -m unittest discover -s tests -q` → `Ran 845 tests in 38.278s` / `OK (skipped=3)`
+（共收集 845、通过 842、跳过 3、失败 0）；`python -m compileall app -q` 通过。
+
+**上线顺序（重要，发布不会替你做）**：发布链路只同步 `app/`、`Dockerfile`、`requirements.txt`，
+**不会覆盖线上 compose**（§18 刚为此加过护栏）。所以：
+1. 先发布代码——旧线上 compose 显式设 `TG_CONFIG=/app/config.yaml`，会盖掉新的代码默认值，
+   单文件挂载照旧工作，不会中断。
+2. 再在 NAS 上按 docs/OPERATIONS.md 迁移：`mkdir -p config && mv config.yaml config/config.yaml`，
+   手工同步 compose 的两行，`docker compose config -q && docker compose up -d --force-recreate`。
+3. 迁移后必须在管理台改一处设置并确认保存成功——§19 说的「端到端演练未做」只有这一步能补上。
+
+**回滚**：compose 两行改回 + `mv config/config.yaml config.yaml` + recreate 即可；代码默认值不必
+回退（compose 始终显式给 `TG_CONFIG`）。
+
+**仍未做**：NAS 侧迁移与端到端保存验证（需机主同意后才动线上 compose 与文件）；
+批次 6 的其余项（O-01/O-02/O-03、M-09 CSRF、M-28 `/images` 白名单、M-07 host key）。
+
+---
+---
+
+*证据报告：[backend.md](docs/review/2026-11-24/backend.md) · [frontend.md](docs/review/2026-11-24/frontend.md) · [ops.md](docs/review/2026-11-24/ops.md)（H1 已标注证伪）。本方案自 2026-11-24 起按批次实施，进度见 §11-§20。*

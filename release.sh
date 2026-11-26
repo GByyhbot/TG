@@ -52,6 +52,12 @@ validate_phase() {
   # 贴着 512M 限额会被 cgroup OOM 杀掉（docker run 退出 137，曾连续三次让发布中断）。
   # 运行时的 512M 约束仍由 Compose 强制，此处放宽只影响验证环境。
   VALIDATE_MEM=805306368
+  # H-04 之后配置随目录挂载走 $PROJECT_DIR/config/config.yaml；旧单文件布局仍兼容。
+  # 必须先确认文件真实存在：Docker 会把缺失的挂载源建成空目录，校验只会留下
+  # 一句难懂的 yaml 错误，而不是「配置文件在哪」这个真问题。
+  CONFIG_FILE="$PROJECT_DIR/config/config.yaml"
+  [ -f "$CONFIG_FILE" ] || CONFIG_FILE="$PROJECT_DIR/config.yaml"
+  [ -f "$CONFIG_FILE" ] || { echo "No config.yaml in $PROJECT_DIR (expected config/config.yaml)" >&2; exit 1; }
   docker tag "$OLD_IMAGE" "tg-tgcollector:prev-$TS"
   # GPU 驱动 deb（~112MB）不随发布包上传：从运行目录复制进构建上下文。
   # 这里容错跳过（测试环境无 vendor 目录）；Dockerfile 的 COPY vendor/gpu/*.deb
@@ -81,11 +87,11 @@ validate_phase() {
     "${ROOT_MOUNTS[@]+"${ROOT_MOUNTS[@]}"}" "$CANDIDATE" python -m unittest discover -s tests -q
   # Validate the real config read-only with the new image before changing the service.
   docker run --rm --network none --read-only --tmpfs /tmp \
-    -v "$PROJECT_DIR/config.yaml:/tmp/config.yaml:ro" "$CANDIDATE" \
+    -v "$CONFIG_FILE:/tmp/config.yaml:ro" "$CANDIDATE" \
     python -c 'import yaml; c=yaml.safe_load(open("/tmp/config.yaml")); assert isinstance(c,dict) and c'
   # Real models, read-only config/model mounts, no sessions or application database.
   docker run --rm --network none --read-only --memory "$VALIDATE_MEM" --memory-swap "$VALIDATE_MEM" --cpus 2 --tmpfs /tmp:size=64m \
-    -v "$PROJECT_DIR/config.yaml:/tmp/config.yaml:ro" -v "$PROJECT_DIR/data/model:/data/model:ro" \
+    -v "$CONFIG_FILE:/tmp/config.yaml:ro" -v "$PROJECT_DIR/data/model:/data/model:ro" \
     "$CANDIDATE" python -m app.model_check
   # Online backups are durable; migrations execute only on disposable copies.
   mkdir -p "$STAGE/database-backup"

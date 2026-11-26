@@ -44,11 +44,14 @@
       TG_AUTH_PHONE: ${TG_AUTH_PHONE:-}
       TG_AUTH_CODE: ${TG_AUTH_CODE:-}
       TG_AUTH_2FA: ${TG_AUTH_2FA:-}
-      TG_CONFIG: /app/config.yaml
+      TG_CONFIG: /app/config/config.yaml
       TG_DATA_DIR: /data
 
     volumes:
-      - ./config.yaml:/app/config.yaml:rw
+      # H-04：配置挂目录而不是单文件。rootfs 只读时，单文件 bind 的父目录 /app 不可写，
+      # admin._write_config 的临时文件建不出来（实测 errno=30），原子替换失效；挂 ./config
+      # 之后 tmp + os.replace 落在同一个可写文件系统里。存量安装迁移见 docs/OPERATIONS.md。
+      - ./config:/app/config:rw
       - ./data:/data
       - /vol2/1000/TG图库:/data/library
       - ./tgbot-token.txt:/data/tgbot-token.txt:ro

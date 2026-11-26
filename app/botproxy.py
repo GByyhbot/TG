@@ -13,6 +13,7 @@ import re
 import threading
 from pathlib import Path
 
+from .common import config_path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import Response
 
@@ -101,7 +102,7 @@ def _socks_proxy():
         import yaml
     except ImportError:
         return None
-    for path in ("/app/config.yaml", "config.yaml"):
+    for path in (config_path(), Path("config.yaml")):
         candidate = Path(path)
         if not candidate.exists():
             continue
@@ -132,7 +133,7 @@ def _proxy_auth_config():
     token = ""
     try:
         import yaml
-        with open(os.getenv("TG_CONFIG", "/app/config.yaml"), encoding="utf-8") as _f:
+        with open(config_path(), encoding="utf-8") as _f:
             cfg = yaml.safe_load(_f) or {}
         bp = cfg.get("botproxy", {}) or {}
         enabled = bool(bp.get("auth_enabled", True))

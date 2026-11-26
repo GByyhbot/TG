@@ -8,13 +8,25 @@
 | --- | --- | --- |
 | `.env` | Telegram API、宿主端口及 Compose 变量 | 修改后重建容器 |
 | `.env.admin` | 管理凭据及其他容器环境变量 | 修改后重建容器 |
-| `config.yaml` | 频道、过滤、分类、通知和维护配置 | 外部编辑后等配置监听热更新；管理后台「保存并应用」在只读 rootfs 部署下当前不可用（见下） |
+| `config/config.yaml` | 频道、过滤、分类、通知和维护配置 | 管理后台保存，或外部编辑后等配置监听热更新 |
 | `docker-compose.yml` | 资源限制、挂载、网络和端口 | 校验后重建容器 |
 | `.env.deploy` | 本地发布 SSH 参数 | 仅由本地发布工具读取，不上传 |
 
 模板为 `.env.example`、`.env.admin.example`、`config.example.yaml`。不要用模板覆盖已有安装。`config.yaml` 外部修改约每 10 秒检查一次；无效配置不会替换采集器当前运行快照。模板中的 `admin.port` 是旧配置遗留（无代码读取），当前管理台与 Web API 共用端口，不需要额外开放管理端口；监听地址仍读取 `admin.host`，端口读取 `webapi.port` / `botproxy.port`，而 Compose 把容器端口写死为 8090/8091——改端口必须同步改 Compose 映射。
 
-管理后台的「保存并应用」把临时文件写在 `/app/config.yaml.tmp` 再 `os.replace`（`app/admin.py:1817`）。Compose 把容器 rootfs 挂成只读，而 `/app/config.yaml` 是单文件 bind mount：临时文件落在只读的 `/app`，2026-11-26 在 NAS 实测为 `errno=30 Read-only file system`，原子替换走不到（后台端到端演练未做）。因此当前改配置请外部编辑 `./config.yaml` 再等热更新（约 10 秒，无效配置不会替换运行快照）；修复路线（改目录挂载保住原子写，或改为原地写 bind 目标）尚未定，定前不要依赖后台保存。
+配置以**目录**挂载：`./config:/app/config:rw` + `TG_CONFIG=/app/config/config.yaml`。这不是风格选择——容器 rootfs 只读，旧的单文件挂载 `./config.yaml:/app/config.yaml` 让 `app/admin.py:1817` 的 `_write_config` 连兄弟临时文件都建不出来（2026-11-26 NAS 实测 `errno=30 Read-only file system`，见 IMPROVEMENT_PLAN.md §19），管理台「保存并应用」与失效频道自动写回全部失效。挂目录之后临时文件与目标在同一个可写文件系统里，`os.replace` 才是原子的。三处口径（挂载目录、`TG_CONFIG`、`app/common.py` 的 `DEFAULT_CONFIG_PATH`）由 `tests/test_config_mount.py` 钉住。
+
+存量安装迁移一次即可（需要重建容器）：
+
+```bash
+mkdir -p config
+mv config.yaml config/config.yaml   # 迁移后根目录的 config.yaml 不再被读取，别留第二份
+# 同步 docker-compose.yml：TG_CONFIG 指向 /app/config/config.yaml，
+# volumes 里的 ./config.yaml:/app/config.yaml:rw 换成 ./config:/app/config:rw
+docker compose config -q && docker compose up -d --force-recreate tgcollector
+```
+
+迁移后请在管理台改一处再起作用的设置并确认保存成功。`release.sh` 的发布校验对两种布局都兼容：先找 `config/config.yaml`，没有再回退根目录 `config.yaml`，两者都不存在就直接失败——否则 Docker 会把缺失的挂载源建成**空目录**，剩下的报错只会是 `IsADirectoryError`，看不出真问题是配置搬了家。
 
 发布不会覆盖 `.env`、`.env.admin`、`config.yaml` 或 Compose。仓库根的 `config.example.yaml`、`docker-compose.yml`、`Dockerfile` 与 `docs/*.md` 会上传到发布暂存目录，并以只读方式挂进候选镜像供测试核对口径——它们既不会写回服务器源码目录，也不会替换线上 Compose。部署配置或文档变更仍需单独同步并核对，不能仅运行发布命令就认为已生效。
 

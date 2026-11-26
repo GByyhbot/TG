@@ -52,7 +52,7 @@ def _public_api_key() -> str:
     """Fail closed on disabled, absent or invalid configuration."""
     try:
         import yaml
-        path = Path(os.getenv('TG_CONFIG', '/app/config.yaml'))
+        path = config_path()
         stat = path.stat()
         signature = (str(path), stat.st_mtime_ns, stat.st_size)
         if _PUBLIC_KEY_CACHE.get('signature') == signature:
@@ -76,7 +76,7 @@ LIBRARY_DIR = Path(os.getenv("TG_LIBRARY_DIR", os.path.join(
 
 # 缩略图目录（与原图相对路径一致，文件名追加 .webp）
 # M-26：唯一口径在 common，批量预热/清理/懒生成三方指向同一目录
-from .common import THUMBS_DIR  # noqa: E402
+from .common import THUMBS_DIR, config_path  # noqa: E402
 # 会话存储目录
 SESSIONS_DIR = Path(os.getenv("TG_DATA_DIR", "/data")) / "sessions"
 # TG API 凭据
@@ -437,7 +437,7 @@ def _hidden_gallery_tags():
     """config.yaml gallery_tags.hide 隐藏标签集合（读取失败视为空）。"""
     try:
         import yaml
-        with open(os.getenv("TG_CONFIG", "/app/config.yaml"), encoding="utf-8") as _f:
+        with open(config_path(), encoding="utf-8") as _f:
             cfg = yaml.safe_load(_f) or {}
         return set(cfg.get("gallery_tags", {}).get("hide", []) or [])
     except Exception:

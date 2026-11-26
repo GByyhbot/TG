@@ -3,6 +3,9 @@
 .env.deploy
 .botproxy_auth_token.txt
 config.yaml
+# H-04：容器挂载的是 config 目录，里面只放真实配置，.gitkeep 保证目录本身在仓库里存在。
+config/*
+!config/.gitkeep
 clip_model/
 __pycache__/
 *.py[cod]

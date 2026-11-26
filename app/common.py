@@ -10,7 +10,20 @@ from zoneinfo import ZoneInfo
 import socks
 import yaml
 
-CONFIG_PATH = Path(os.getenv("TG_CONFIG", "/app/config.yaml"))
+# H-04：配置在容器里必须以「目录」挂载（compose 的 ./config:/app/config:rw）。
+# 单文件 bind mount 的父目录是只读 rootfs，admin._write_config 连同目录临时文件都建不出来
+# （2026-11-26 NAS 实测 errno=30 EROFS），原子替换根本走不到；挂目录后 tmp + os.replace
+# 落在同一个可写文件系统里才成立。默认路径与 Compose 的 TG_CONFIG 由
+# tests/test_config_mount.py 钉成同一口径。
+DEFAULT_CONFIG_PATH = "/app/config/config.yaml"
+
+
+def config_path() -> Path:
+    """配置路径的单一来源。每次调用重读 TG_CONFIG：热更新与测试都要在 import 之后改环境变量。"""
+    return Path(os.getenv("TG_CONFIG", DEFAULT_CONFIG_PATH))
+
+
+CONFIG_PATH = config_path()
 DATA_DIR = Path(os.getenv("TG_DATA_DIR", "/data"))
 LIBRARY_DIR = DATA_DIR / "library"
 TMP_DIR = DATA_DIR / "tmp"
