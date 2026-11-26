@@ -169,7 +169,7 @@
 
 ### 批次 7 · 测试与 CI（2-3 天）🧪
 
-1. **T-01（当天可做）**：`test_count_consistency.py` 6 个 pytest 风格顶层函数改包 `unittest.TestCase`（当前 `unittest discover` 收集数为 0——README/发布门禁指定的命令从未执行它们）。
+1. ~~**T-01（当天可做）**：`test_count_consistency.py` 6 个 pytest 风格顶层函数改包 `unittest.TestCase`~~ **已完成（随 `29ea14a`，2026-11-26 复核）**：该模块现在是 `CountConsistencyTests`，`python -m unittest tests.test_count_consistency` → `Ran 6 tests / OK`，已计入发布门禁的 830 项收集数。
 2. **路由级测试**：走完整 ASGI 栈（未登录 303/401、缺 CSRF 拒绝、Basic 与 Cookie 双路径——当前 admin_web 测试直调 endpoint 绕过全部中间件）；botproxy 3 组（见 O-03）；webapi 27 条未测路由中的公开面（/api/categories、/api/random、/api/wallpaper、/api/tags）。**注意（§16）**：不要用 `httpx.ASGITransport`——镜像只 pin `fastapi==0.115.12`，httpx 在未安装的 `standard` extra 里，`tests/` 引用它会让候选镜像门禁直接 `ModuleNotFoundError`；口径改用 `test_gallery_http.py` 的「uvicorn 线程 + urllib」，或先把 httpx 写进 requirements。
 3. **T-04**：AST 抽取+exec 的 3 个 main 函数迁到可导入模块（与批次 9 拆分解耦，先迁纯函数）。
 4. **CI（T-09）**：最小流水线 = `unittest discover`（断言收集数 ≥280，防再出现收集为 0）+ `ruff check` + `pip-audit -r requirements.txt` + `node tests/gallery_race.cjs`（真竞态测试已写好却不在任何自动化里）+ UI 护栏测试（批次 2 建立对比度/字号/断点/z-index/主题/品牌 6 项，批次 3 增文案一致性/灯箱与登录语义/当前页语义/焦点陷阱/innerHTML 拼接/fetch 接入 6 项，共 12 模块）。
@@ -212,14 +212,14 @@
 
 | 项 | 验证方法 | 影响 |
 | --- | --- | --- |
-| H-04 config.yaml 单文件 bind mount 的 EBUSY | `docker exec tgcollector grep -c ' /app/config.yaml ' /proc/mounts` + 查 uvicorn 日志 `[Errno 16]` | 决定「保存并应用」的修复路线（compose vs 代码回退） |
+| ~~H-04 config.yaml 单文件 bind mount 的 EBUSY~~ **已实测（2026-11-26，NAS）**：失败点不是 EBUSY/EXDEV 而是 **EROFS**——live 容器 `touch /app/config.yaml.tmp` 直接 `Read-only file system`，而 `_write_config`（app/admin.py:1819）正是先把临时文件写在 `/app` 再 `os.replace`；一次性容器同形态复现：`ATOMIC_RESULT fail errno=30 Read-only file system` / `INPLACE_RESULT ok`（原地写 bind 目标可行，读回一致） | `docker exec tgcollector sh -c 'touch /app/probe.tmp'`；`docker logs tgcollector \| grep -ciE 'read-only file system\|Errno 16'` = 0（保存失败沿异常上抛给 HTTP 处理，不留这条日志，未做后台端到端演练） | 决定「保存并应用」的修复路线（§6 决策 1）：目录挂载保原子写 vs 代码原地写（非原子，但有写前校验 + `config-backups` 兜底） |
 | M-10 band 召回率 ≈64% | 真实库 `EXPLAIN QUERY PLAN` + 1000 张探针统计候选行数 | 若属实优先级升高（每张新图 64% 行做 Python 汉明距离） |
-| M-18 懒缩略图内存峰值 | 容器内 30 路并发 curl /thumbs，观察 memory.peak | OOM 边界确认 |
+| ~~M-18 懒缩略图内存峰值~~ **已实测（2026-11-26，NAS）**：30 路并发 → `{'503': 20, '200': 10}`、2.97s（2 worker + 8 队列的闸按设计生效，超出即 503+Retry-After）；内存 baseline `current=411.8MiB` → 压测中采样峰值 `449.1MiB`（+37.3 MiB），cgroup `memory.peak` 607.1MiB 不变，离 `memory.max=1073741824` 很远。注：`memory.peak` 在容器内只读，无法清零，故以采样值口径报告 | 容器内 `python /tmp/m18_probe.py`（30 路 urllib + 0.2s 采样线程），本次生成的 10 个 webp 已删除 | OOM 边界确认：这条路径不是 OOM 主因 |
 | 前端 H4/M3/M5/M7 几何推导 | 1280×800 与 390×844 两档浏览器实测截图 | 层叠推导置信高但未实测 |
 | ~~L-29 index.json 消费者~~ **已核实并删除（2026-11-26，a2e6135）** | `grep -rn "index.json" app/ scripts/ docs/` 只剩写入方自身，webapi 全部走 DB 查询、`_media_pool` 直接枚举目录 | 每 30 分钟的全库 `GROUP BY` + 写盘任务已随批次 5 移除，`INDEXER.scan_filesystem` 仍在统计路径上使用 |
-| O-01 非 root 的 GPU 访问 | NAS 上临时 `docker run --user 1000 ... model_check` | 决定批次 6 是否可执行 |
+| ~~O-01 非 root 的 GPU 访问~~ **已实测可行（2026-11-26，NAS）**：一次性容器 `--user 1000:1000 --group-add 44 --group-add 105 --device /dev/dri/{card0,renderD128}` → `devices ['CPU','GPU']`、`gpu_name Intel(R) UHD Graphics (iGPU)`；实写测试 uid 1000 对 `/data/tmp`、`/data/thumbs`、`/data/config-backups` 全部 `WRITE_OK`（探针文件已建已删）。**注意**：`ls -ld` 显示这些目录是 `d---------`（000），但 ZFS ACL 与 mode 位不一致，`os.access` 和真实写入都放行——非 root 判定必须以实测写为准，不能看 mode 位。唯一附加要求是 `HOME` 指到可写目录（否则 OpenVINO 报 `Failed to create openvino_telemetry file ... allow write access to /`） | `docker run --rm --user 1000:1000 --group-add 44 --group-add 105 --device ... --entrypoint python tg-tgcollector:latest -c "from openvino import Core; print(Core().available_devices)"` | 批次 6 的 O-01 **可以执行**，不再有设备权限阻断 |
 | 依赖 CVE 状态 | `pip-audit -r requirements.txt`（本地无漏洞库，审查时未联网核对，见 ops.md §6） | 有已知高危则批次 6 优先级上调 |
-| release.sh 真实 Docker 行为 | NAS 上按 OPERATIONS 流程做一次发布演练（本地测试用假 docker 且 Windows 跳过，见 ops.md §6） | 发布链路最终验证 |
+| ~~release.sh 真实 Docker 行为~~ **已实测（2026-11-26）**：一次真实发布走完（`release-20261126T012459`，门禁 `Ran 830 tests / OK (skipped=1)`，切换后 `health=healthy`），并因此暴露+修掉了「仓库根工件没挂进镜像」的缺陷（见 §18） | NAS 上按 OPERATIONS 流程做一次发布演练 | 发布链路最终验证已通过 |
 
 ## 6. 需机主拍板的 6 个决策
 
@@ -501,6 +501,56 @@ L-13/L-14 读 `docs/OPERATIONS.md`）按仓库根读文件。7 个 error =
 
 ---
 
+## 19. 2026-11-26 第九轮实施记录（NAS 侧清 §5 待验证项）
+
+本轮不动生产代码，只把 §5 里能在 NAS 上实测的项做出结论。全部为当次命令输出。
+
+**H-04（配置原子写）— 结论：失败点与计划里的猜测不同。**
+- live 容器 `touch /app/h04-probe.tmp` → `Read-only file system`；`docker inspect` 确认
+  `readonly=true`、`mem=1073741824`、`memswap=2147483648`、`capdrop=[]`、`user=`（空=root）。
+- `/proc/mounts` 里 `/app/config.yaml` 确实是单文件 bind（btrfs rw），compose 第 48 行
+  `./config.yaml:/app/config.yaml:rw`。
+- 一次性容器复现（挂的是本地造的无凭据副本，真实 config.yaml 未参与）：
+  `ATOMIC_RESULT fail errno=30 Read-only file system` / `INPLACE_RESULT ok, readback='inplace: yes'`。
+- 即 `_write_config`（app/admin.py:1819）的 `config_path.with_suffix(".yaml.tmp")` 落在只读的
+  `/app`，**在创建临时文件这一步就 EROFS**，原计划担心的 `os.replace` EBUSY/EXDEV 根本没走到。
+  `docker logs | grep -ciE 'read-only file system|Errno 30|Errno 16|Errno 18'` = 0——
+  失败沿异常抛给 HTTP 处理，不会以这条形式留日志。**未做**后台端到端保存演练（要动生产配置），
+  所以「保存并应用在今天必然失败」是机制级推断，不是端到端实测。
+- 因此 §6 决策 1 的两个选项事实已清楚：目录挂载（保住原子写，需一次性迁移宿主文件）
+  vs 原地写 bind 目标（实测可用，非原子，但写前已有 `yaml.safe_load` 校验 + `config-backups` 兜底）。
+
+**M-18（懒缩略图并发内存峰值）— 结论：这条路径不是 OOM 主因。**
+- 容器内 30 路并发取未缓存原图的 `/thumbs/<rel>.webp`（签名链接，绕开 key）：
+  `elapsed=2.97s status={'503': 20, '200': 10}`，`lane: workers=2 queue=8 timeout=20.0s`。
+- 内存：`baseline current=411.8MiB` → 压测中采样峰值 `449.1MiB`（+37.3 MiB）；
+  `memory.peak=607.1MiB` 不变。cgroup v2（`cgroup2fs`）里 `memory.peak` 只读，
+  不能写 0 清零，所以增量按 0.2s 采样线程的 `memory.current` 最大值口径报。
+- 探针自己生成的 10 个 webp 已删除（`cleanup: removed 10/30`），其余 20 个从未开工。
+- 过程踩坑两次，都是探针自身缺陷而非产品缺陷：URL 未做百分号编码（中文文件名
+  `UnicodeEncodeError` ×30）、漏掉 `.webp` 后缀（路由判非法路径 404 ×30）。
+
+**O-01（非 root GPU）— 结论：可行，批次 6 不再有设备权限阻断。**
+- `docker run --rm --user 1000:1000 --group-add 44 --group-add 105 --device /dev/dri/renderD128
+  --device /dev/dri/card0 ... --entrypoint python tg-tgcollector:latest -c "from openvino import Core"`
+  → `devices ['CPU', 'GPU']`、`gpu_name Intel(R) UHD Graphics (iGPU)`。
+- 唯一附加要求：`HOME` 要指向可写目录，否则 OpenVINO 警告
+  `Failed to create openvino_telemetry file. Please allow write access to the following directory: /`。
+- 实写测试（一次性容器挂生产 `/data`，只写探针文件并即删）：uid 1000 groups `[44, 105, 1000]`
+  → `/data/tmp`、`/data/thumbs`、`/data/config-backups` 全 `WRITE_OK`。
+- **坑（值得单列）**：`ls -ld` 显示这些目录是 `d---------`（000，且 `/data/thumbs` 属 root:root），
+  按 mode 位推断「非 root 必挂」会得出相反结论——ZFS 的 SMB ACL 与 POSIX mode 位不一致，
+  判定必须以实测写为准。
+
+**§5 剩余未清**：M-10 band 召回率（要 1000 张探针统计）、前端 H4/M3/M5/M7 两档视口几何实测、
+`pip-audit` CVE 联网核对。已勾掉：L-29（批次 5）、H-04、M-18、O-01、release.sh 真实 Docker 行为。
+
+**顺带修正**：§3 批次 7 第 1 项 T-01 原文写「当前 `unittest discover` 收集数为 0」，实际已随
+`29ea14a` 完成——`python -m unittest tests.test_count_consistency` → `Ran 6 tests / OK`。
+
+**下一批建议**：批次 6 可以开工（O-01 已解除前置条件），但 §6 决策 1（H-04 走 compose 目录挂载
+还是代码原地写）和决策 5（是否非 root 化）需先拍板；本轮结论已把两条的代价写清。
+
 ---
 
-*证据报告：[backend.md](docs/review/2026-11-24/backend.md) · [frontend.md](docs/review/2026-11-24/frontend.md) · [ops.md](docs/review/2026-11-24/ops.md)（H1 已标注证伪）。本方案自 2026-11-24 起按批次实施，进度见 §11-§18。*
+*证据报告：[backend.md](docs/review/2026-11-24/backend.md) · [frontend.md](docs/review/2026-11-24/frontend.md) · [ops.md](docs/review/2026-11-24/ops.md)（H1 已标注证伪）。本方案自 2026-11-24 起按批次实施，进度见 §11-§19。*

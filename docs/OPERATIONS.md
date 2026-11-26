@@ -8,11 +8,13 @@
 | --- | --- | --- |
 | `.env` | Telegram API、宿主端口及 Compose 变量 | 修改后重建容器 |
 | `.env.admin` | 管理凭据及其他容器环境变量 | 修改后重建容器 |
-| `config.yaml` | 频道、过滤、分类、通知和维护配置 | 管理后台保存或配置监听热更新 |
+| `config.yaml` | 频道、过滤、分类、通知和维护配置 | 外部编辑后等配置监听热更新；管理后台「保存并应用」在只读 rootfs 部署下当前不可用（见下） |
 | `docker-compose.yml` | 资源限制、挂载、网络和端口 | 校验后重建容器 |
 | `.env.deploy` | 本地发布 SSH 参数 | 仅由本地发布工具读取，不上传 |
 
 模板为 `.env.example`、`.env.admin.example`、`config.example.yaml`。不要用模板覆盖已有安装。`config.yaml` 外部修改约每 10 秒检查一次；无效配置不会替换采集器当前运行快照。模板中的 `admin.port` 是旧配置遗留（无代码读取），当前管理台与 Web API 共用端口，不需要额外开放管理端口；监听地址仍读取 `admin.host`，端口读取 `webapi.port` / `botproxy.port`，而 Compose 把容器端口写死为 8090/8091——改端口必须同步改 Compose 映射。
+
+管理后台的「保存并应用」把临时文件写在 `/app/config.yaml.tmp` 再 `os.replace`（`app/admin.py:1817`）。Compose 把容器 rootfs 挂成只读，而 `/app/config.yaml` 是单文件 bind mount：临时文件落在只读的 `/app`，2026-11-26 在 NAS 实测为 `errno=30 Read-only file system`，原子替换走不到（后台端到端演练未做）。因此当前改配置请外部编辑 `./config.yaml` 再等热更新（约 10 秒，无效配置不会替换运行快照）；修复路线（改目录挂载保住原子写，或改为原地写 bind 目标）尚未定，定前不要依赖后台保存。
 
 发布不会覆盖 `.env`、`.env.admin`、`config.yaml` 或 Compose。仓库根的 `config.example.yaml`、`docker-compose.yml`、`Dockerfile` 与 `docs/*.md` 会上传到发布暂存目录，并以只读方式挂进候选镜像供测试核对口径——它们既不会写回服务器源码目录，也不会替换线上 Compose。部署配置或文档变更仍需单独同步并核对，不能仅运行发布命令就认为已生效。
 
