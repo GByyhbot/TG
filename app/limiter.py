@@ -109,3 +109,49 @@ class DownloadLimiter:
                 "limit": self.limits.get(name, 0),
             }
         return usage
+
+# T-04（批次 7）：闸本身原来住在 main.py，测试只能 AST 抽出来 exec。移到这里的唯一
+# 理由是可真实 import；与同文件 DownloadLimiter 一样只依赖 asyncio/stdlib，不带 main 的配置副作用。
+class SlotLimiter:
+    """并发闸：限额可在运行期改，改的是同一个对象而不是换一个 Semaphore（L-03）。
+
+    换 `asyncio.Semaphore` 的坏处是已持锁的任务继续用旧闸、新任务用新闸，
+    两批并发短暂叠加（把并发从 2 调到 4 的瞬间可能跑 6 个下载）。
+    这里以「活跃数 vs 当前限额」判定，调大立即放行更多、调小不强行抢占。
+    """
+
+    def __init__(self, limit):
+        self._limit = max(1, int(limit))
+        self._active = 0
+        self._cond = asyncio.Condition()
+
+    @property
+    def limit(self):
+        return self._limit
+
+    @property
+    def active(self):
+        return self._active
+
+    async def acquire(self):
+        async with self._cond:
+            while self._active >= self._limit:
+                await self._cond.wait()
+            self._active += 1
+
+    async def release(self):
+        async with self._cond:
+            self._active = max(0, self._active - 1)
+            self._cond.notify()
+
+    async def reconfigure(self, limit):
+        async with self._cond:
+            self._limit = max(1, int(limit))
+            self._cond.notify_all()
+
+    async def __aenter__(self):
+        await self.acquire()
+        return self
+
+    async def __aexit__(self, *exc_info):
+        await self.release()

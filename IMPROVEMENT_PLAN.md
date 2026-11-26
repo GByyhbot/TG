@@ -43,7 +43,7 @@
 2. **可用性暗坑**：管理台 handler 同步阻塞 webapi 事件循环（快照未命中时最长 60s）；登录误锁（会话过期后开着的管理页标签 ≈75s 内把 IP 锁 5 分钟，**输对密码也被拒**）；`/healthz` 永远返回首次快照（主循环死锁 Docker 也不重启）；`config.yaml` 单文件 bind mount 上 `os.replace` 疑似 EBUSY（管理台「保存并应用」与失效频道自动清除可能在线上全部失败，需一行命令验证）——**后续证实**：失败在更早一步的临时文件创建，`errno=30 EROFS`；已改目录挂载修复（§19/§20）。
 3. **UI 设计系统只建了一半**：tokens.css/ui.css 底座良好（令牌齐、护栏测试在位），但 ui.css 的 27 个组件类**全站零使用**（≈290 行死代码），admin.css 仍是 440 行历史层 + 27 处 `!important` + 27 处硬编码颜色的旧体系；6 个对比度不达标项、10 套断点、3 套内容宽度、2 套主题切换 id、7 份主题切换实现。
 4. **测试与安全盲区**：10 个模块零测试（含 botproxy——fail-open 问题正因无测试而未被发现）；webapi 27/30、admin_web ~40/55 路由无测试；无 CI/lint/类型检查；容器以 root 运行、无 cap_drop；botproxy 无 token 时对全网卡 fail-open；SSH 发布无主机密钥校验。
-5. **架构债到期**：main.py 3,582 行（100 个函数）/ admin.py 2,521 行 / db.py 1,811 行持续增长，2026-11-06 起的「后续拆分」一再顺延；已出现「AST 抽取函数再 exec」这种只为绕过模块不可导入而写的测试。
+5. **架构债到期**：main.py 3,582 行（100 个函数）/ admin.py 2,521 行 / db.py 1,811 行持续增长，2026-11-06 起的「后续拆分」一再顺延；已出现「AST 抽取函数再 exec」这种只为绕过模块不可导入而写的测试。**2026-11-26 复核**：main.py 3,740 行 / 99 个函数、admin.py 2,229 行 / 78 个、db.py 1,943 行 / 78 个——admin 因批次 5 的收口变薄，db 仍在长；exec 型测试从「新出现的怪事」变成有棘轮盯着的存量欠债（14 → 11，§28）。
 
 ## 2. 发现全景
 
@@ -174,7 +174,7 @@
 
 1. ~~**T-01（当天可做）**：`test_count_consistency.py` 6 个 pytest 风格顶层函数改包 `unittest.TestCase`~~ **已完成（随 `29ea14a`，2026-11-26 复核）**：该模块现在是 `CountConsistencyTests`，`python -m unittest tests.test_count_consistency` → `Ran 6 tests / OK`，已计入发布门禁的 830 项收集数。
 2. **路由级测试**：走完整 ASGI 栈（未登录 303/401、缺 CSRF 拒绝、Basic 与 Cookie 双路径——当前 admin_web 测试直调 endpoint 绕过全部中间件）；botproxy 3 组（见 O-03）；webapi 27 条未测路由中的公开面（/api/categories、/api/random、/api/wallpaper、/api/tags）。**注意（§16）**：不要用 `httpx.ASGITransport`——镜像只 pin `fastapi==0.115.12`，httpx 在未安装的 `standard` extra 里，`tests/` 引用它会让候选镜像门禁直接 `ModuleNotFoundError`；口径改用 `test_gallery_http.py` 的「uvicorn 线程 + urllib」，或先把 httpx 写进 requirements。→ ✅ 2026-11-26 完成（实施记录见 §25；botproxy 三组已随批次 6 的 `tests/test_botproxy_auth.py` 覆盖，本项补的是管理台与公开面）。
-3. **T-04**：AST 抽取+exec 的 3 个 main 函数迁到可导入模块（与批次 9 拆分解耦，先迁纯函数）。
+3. ~~**T-04**：AST 抽取+exec 的 3 个 main 函数迁到可导入模块（与批次 9 拆分解耦，先迁纯函数）。~~ → ✅ 2026-11-26 完成（实施记录见 §28。实际迁出 **4 个对象**——3 个函数外加同处的 `SlotLimiter` 类；`tests/` 的 AST+exec 站点 14 → 11，并新增棘轮把 11 钉成上限）。
 4. **CI（T-09）**：最小流水线 = `unittest discover`（断言收集数 ≥280，防再出现收集为 0）+ `ruff check` + `pip-audit -r requirements.txt` + `node tests/gallery_race.cjs`（真竞态测试已写好却不在任何自动化里）+ UI 护栏测试（批次 2 建立对比度/字号/断点/z-index/主题/品牌 6 项，批次 3 增文案一致性/灯箱与登录语义/当前页语义/焦点陷阱/innerHTML 拼接/fetch 接入 6 项，共 12 模块）。→ ✅ 2026-11-26 完成（实施记录见 §26；阈值按当轮真实数字定为 950，不是原文写的 280）。
 5. **测试质量**：T-06/T-07 全局路由表与缓存状态改 patch；29 个钉文本用例在文档标注「结构护栏」属性（T-05）。
 6. **L14 传输压缩重做（批次 4 撤回，见 §16）**：两条可选路径——(a) 升 `fastapi`/`starlette` pin 到排除表含 image/video/audio/font 的版本；(b) 自写 content-type 白名单中间件（`text/*`、`application/javascript`、`application/json`、`image/svg+xml`），不依赖 Starlette 内部表。无论哪条，都必须**在候选镜像内**测 `image/jpeg` 响应无 `content-encoding`，而不是拿本机 site-packages 当依据。→ ✅ 2026-11-26 走 (b)（实施记录见 §27）。镜像内复验仍未做（本机无 docker），替代证据是用 uv 现建一份**与镜像同 pin 的 3.12 环境**（fastapi 0.115.12 / starlette 0.46.2 / uvicorn 0.34.2）跑通 `tests/test_http_compress.py` 21 项与全量 1020 项，并在该环境里实测出「`GZipMiddleware` 会把 2.25MB JPEG 压成 2.247MB 且耗时 145ms vs 白名单 52ms」——§16 当年只能读 wheel 源码，现在有真实 HTTP 对照。
@@ -982,6 +982,45 @@ UnboundLocalError: cannot access local variable 'pool' where it is not associate
 **批次 7 下一项**：#71 T-04——AST 抽取+exec 的 3 个 main 函数迁可导入模块（顺带清 `release.sh` 的死变量 `MEMORY` 与 `model_check` 缺的 `--device /dev/dri`）。批次 7 剩余：第 5 项测试质量（T-05/T-06/T-07）、第 7 项起的其他条目，以及上面 3 条边界里的镜像内复验（随下一次发布授权一起做）。
 
 
+## 28. 批次 7 第 3 项 · T-04：AST 抽取+exec 迁到可导入模块（2026-11-26）
+
+**病根不是「代码没拆」，是测试测的是副本。** `app/main.py` 在 import 期就 `load_config()` + `ensure_dirs()`（Windows 下 CONFIG_PATH 还解析到仓库外），测试进不去，只能 `ast` 抽出函数节点、`exec(compile(ast.Module(...)))` 造一份源码副本再喂假全局。这种用例的通病是**对「main 到底调没调它」完全失明**：把 `download_media_with_retry` 的调用整行删掉、签名改错、甚至让它退回一份本地实现，那 3 个 exec 站点照样绿。迁移动机就这一句，所以本项的产出必须是「真实 import + 真实调用点断言」，否则等于换个地方继续自欺。
+
+**迁了 4 个对象（计划原文写「3 个函数」，`SlotLimiter` 是同一段的第五个 exec 站点宿主，一并带走）**
+
+| 去处 | 对象 | main 侧改动 |
+| --- | --- | --- |
+| `app/limiter.py`（+46 行） | `SlotLimiter` | 只留 `from .limiter import DownloadLimiter, SlotLimiter` |
+| `app/download_retry.py`（新增 78 行） | `cleanup_message_temp`、`download_media_with_retry` | 调用点补 `tmp_dir=TMP_DIR, limiter=DOWNLOAD_LIMITER, backup_session=_backup_duplicated_session, logger=log`；删掉随迁移失效的 `from telethon.errors import AuthKeyDuplicatedError`（ruff `F401`） |
+| `app/runtime_utils.py`（+35 行） | `wait_for_background_resources` | 保留**同名薄封装**绑定三份全局状态：`jobs=BACKGROUND_JOBS, inflight=PROCESS_INFLIGHT, persist=_persist_background_jobs` |
+
+main.py **3,828 → 3,740 行**（−88），函数定义 99 个。协作者一律显式注入（`tmp_dir`/`limiter`/`backup_session`/`logger`、`jobs`/`inflight`/`persist`/`cancelled`/`sleep_seconds`），沿用 `limiter.py` 既有的 `clock`/`sleep`/`uniform` 约定——新模块纯 `import` 无副作用，测试直接 `from app.download_retry import ...`。
+
+**三条口径迁移前后一字未改，且各配一条行为用例**：`asyncio.CancelledError` 先原样重抛（§24 优雅停机依赖这点，停机取消不得被当成下载失败去清半成品）；`AuthKeyDuplicatedError` → 备份 session 一次 → `break` → 返回 `None`（调用方按「session 失效待重登」处理，不进退避重试）；临时清理只删 `base` 与 `base.*`，`c_1` 不得误伤 `c_10`/`c2_1`。另补 `retry_attempts=0` 的用例——`max(1, x or 1)` 两层兜底任写坏一层，管理台留空重试数就会变成「一次都不下」的静默不采集。
+
+**新增三个测试类，各自带反证**
+
+- `MainWiringTests`（`tests/test_resource_recovery.py`，4 项）：AST 找真实 `ast.Call` 节点与关键字参数，钉住 main 的接线（下载调用点、清理首参 `TMP_DIR`、闸门绑定）。`test_scanner_is_not_vacuous` 证明 `pass  # download_media_with_retry(...)` 这种注释掉判 0，并反向断言 main.py 里**不得再留** `class SlotLimiter` / `def cleanup_message_temp` / `async def download_media_with_retry` 任何一份副本。
+- `MainExecRatchetTests`（`tests/test_single_source_and_dead_code.py`，4 项）：`CEILING = 11` 把 AST+exec 站点数往下钉死（**真实欠债 14 → 11**；扫描排除棘轮模块自身那条反证夹具，否则计数虚高且它自己会先红）。另两条断言被迁对象的 `__module__` 归属，以及「tests/ 里不许再用 exec 抽这四个对象」。
+- `ReleaseShellHygieneTests`（`tests/test_release_readiness.py`，3 项）：见下节 shell 改动；`dead_assignments()` 先剥行内注释再匹配 `[{$]NAME\b`，`test_scanner_is_not_vacuous` 要求样例脚本如实报出 `['GONE','MEMORY']`。
+
+**顺带清掉的两处 `release.sh`**：删掉 `MEMORY=$(compose config --format json)` 这条死赋值（`set -u` 下从未被读，纯噪音）；`model_check` 补上 GPU 直通与留痕——宿主有 `/dev/dri/renderD128` 时带 `--device /dev/dri/renderD128 --device /dev/dri/card0 --group-add 44 --group-add 105 -e HOME=/tmp`（OpenVINO 非 root 需要 video/render 组与可写 `$HOME`），并用同一组 flags 再跑一次 `Core().available_devices` 打进 `model_check devices:` 日志，探针失败只降级留痕（`|| GPU_PROBE="probe failed: ..."`）不中断发布。`set -Eeuo pipefail` 下空数组必须写 `${GPU_FLAGS[@]+"${GPU_FLAGS[@]}"}`——直接展开在 bash 4.4 以下会炸，这条本地实测过（空 → `empty: [|]`，非空 → `filled: [--device|x|--group-add|44|]`，探针失败 → `probe failed`）。`bash -n release.sh` 通过。
+
+**变异核对 16/17 CAUGHT**（`.zwork/mutate_t04.py`：逐条施加 → 只跑相关测试类 → 按原始字节还原并比对，收尾 `restore: ALL BYTE-IDENTICAL`）：M1-M3 闸与副本、M4-M7 下载语义、M8-M9 闸门顺序与落账、M10-M12 main 接线、M13 exec 复活、M14-M17 shell。唯一 MISSED 是 **M5（删掉 `except asyncio.CancelledError: raise`），属同义反复变异**：Python 3.8+ 起该异常继承 `BaseException`，下面的 `except Exception` 本来就接不住它，所以删与不删行为一致——施加 M5 后那 18 项照旧 `OK` 正是这一点的实证。这一行按「写明意图」保留，不当成护栏失效，也不为它编一条假断言。
+
+harness 本身被这轮改坏两次、都已修：一是 M9 的原始变异让 `test_ingestion_blocks_and_records_the_reason` 死循环，我把整轮门禁拖到只能杀子进程，而**被杀不算「抓住」**（首轮那个 CAUGHT 是假阳性）——改成用例自带轮数上限（`cancelled()` 第 5 轮返回 True）+ harness `timeout=150` 报 `HUNG`；二是杀掉子进程后 `app/main.py` 残留 M10 的 `inflight=set(),`（第二轮 originals 读的是脏文件），由 `MainWiringTests` 立刻判红暴露出来，恢复后再核对锚点确认无残留。M7 首轮 MISSED 也是真缺口，补了上面那条 `retry_attempts=0` 用例后本轮 CAUGHT。
+
+**套件与 lint**：本机 `python -m unittest tests.test_resource_recovery tests.test_concurrency_and_sql tests.test_single_source_and_dead_code tests.test_release_readiness -q` → `Ran 96 tests in 5.771s / OK`（共收集 96、跳过 0、失败 0）。全量 `python -m unittest discover -s tests -q` → `Ran 1037 tests in 74.205s / OK (skipped=5)`，即 **共收集 1037 / 通过 1032 / 跳过 5 / 失败 0**，较 §27 的 1020 净增 17，逐条对得上（AST 逐文件比对 HEAD：新增 17、删除或改名 0）——`MainWiringTests` 4、`MainExecRatchetTests` 4、`ReleaseShellHygieneTests` 3、`RecoveryTests` 下载语义 3（AuthKeyDuplicated / Cancelled / `retry_attempts=0`）、`ResourcePolicyTests` 闸门口径 2、`SlotLimiterTests` 的「main 只导入不重定义」1。`ruff 0.17.6 check .` → `All checks passed!`（`ruff format` 不是门禁，仓库整体本就不 format-clean，未引入）。
+
+**明确未做 / 边界**：
+1. **`app.main` 依旧不可导入**，接线类断言只能是 AST 结构护栏（钉「调用点存在 + 关键字参数正确」，不钉运行时真发生）；真实行为由被迁模块自己的用例覆盖。彻底解开要等批次 9 把 import 期副作用挪进显式 `main()`。
+2. **剩余 11 处 exec 站点未清**，明细：`test_logic_audit.py` 2、`test_maintenance_schedule.py` 2、`test_admin_cookie_flags.py`、`test_background_control.py`、`test_concurrency_and_sql.py`、`test_silent_failures.py`、`test_similar_review.py`、`test_similar_scan_scope.py`、`test_tag_rule_apply.py` 各 1。棘轮只保证不再增长，削减要和批次 9 的拆分一起走。
+3. **NAS 上 `model_check` 的 GPU 首跑没有证据**：本机无 `docker`，上面只有 shell 层实测与 `bash -n`。真结果要看下一次发布的 `model_check devices:` 那行——包括「768 MiB 上限内、无 `/data/ov_cache` 挂载的 GPU 无缓存 JIT 编译到底吃多少内存」这个只有实测才知道的问题。发布需单独授权。
+4. `release.sh` 那 5 行 shell 在本机 posix 分支之外没有自动化覆盖（`test_release_flow.py` 要求 `os.name == 'posix'`，Windows 恒跳过），CI 的 Linux runner 才是它第一次真跑的地方。
+
+**批次 7 下一项**：#72 测试质量余项（T-05/T-06/T-07：全局路由表与缓存状态改 patch、29 个钉文本用例标注「结构护栏」属性），以及 M-09 的 CSP 去 `unsafe-inline`。批次 7 还欠的镜像内/线上复验（L14 压缩、SIGTERM 停机、本轮 GPU `model_check` 首跑）都随下一次发布授权一起做。
+
+
 ---
 
-*证据报告：[backend.md](docs/review/2026-11-24/backend.md) · [frontend.md](docs/review/2026-11-24/frontend.md) · [ops.md](docs/review/2026-11-24/ops.md)（H1 已标注证伪）。本方案自 2026-11-24 起按批次实施，进度见 §11-§27。*
+*证据报告：[backend.md](docs/review/2026-11-24/backend.md) · [frontend.md](docs/review/2026-11-24/frontend.md) · [ops.md](docs/review/2026-11-24/ops.md)（H1 已标注证伪）。本方案自 2026-11-24 起按批次实施，进度见 §11-§28。*

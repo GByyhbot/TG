@@ -1,4 +1,10 @@
-"""Small runtime measurements and human-readable formatting."""
+"""Small runtime measurements and human-readable formatting.
+
+T-04（批次 7）：`wait_for_background_resources` 也从 `app/main.py` 搬了进来。它在 import 期
+没有任何副作用（不读配置、不建目录），所以测试可以直接 import 被测函数，不必再
+AST 抽节点 exec；main 侧只保留把任务表/在途集合/落盘函数绑定进来的那层调用。
+"""
+import asyncio
 from pathlib import Path
 
 
@@ -67,3 +73,30 @@ def memory_limit_bytes():
         except (OSError, ValueError):
             pass
     return None
+
+
+async def wait_for_background_resources(label=None, *, jobs, inflight, persist,
+                                        cancelled=lambda: False, sleep_seconds=5):
+    """重任务开跑前等资源：内存吃紧或正在采集就等，并把排队原因写回任务表。
+
+    `jobs` / `inflight` / `persist` 由调用方注入（main 的任务表、在途消息集合、落盘函数），
+    本模块因此不认识 main.py。`release_all` 用延迟 import：它属于 model_runtime，
+    模块级 import 会让「测资源闸门」连带把推理运行时拉起来。
+    """
+    from .model_runtime import release_all
+    while True:
+        if cancelled():
+            return
+        reason = background_block_reason(bool(inflight), working_memory_bytes(), memory_limit_bytes())
+        if not reason:
+            if label in jobs and jobs[label].get('state') == 'queued':
+                jobs[label].update(state='running', detail='正在执行')
+                persist()
+            return
+        if label in jobs:
+            previous = jobs[label]
+            if previous.get('detail') != reason:
+                previous.update(state='queued', detail=reason)
+                persist()
+        await asyncio.to_thread(release_all)
+        await asyncio.sleep(sleep_seconds)

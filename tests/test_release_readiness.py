@@ -351,5 +351,61 @@ class RequirementPinTests(unittest.TestCase):
         self.assertNotIn("httpx", pins, "httpx 已进 pin，护栏可回到 ASGITransport 口径")
 
 
+class ReleaseShellHygieneTests(unittest.TestCase):
+    """release.sh 的口径：变量得真被用到，模型门禁得摸到核显。
+
+    本地全量测不出这类问题——`tests/test_release_flow.py` 只在 posix 跑（镜像里才真跑脚本），
+    Windows 上永远跳过（§20 那次发布中断就是这么漏的），所以判定放成纯文本扫描。
+    - `MEMORY` 从写进脚本那天起没被引用过，真正生效的是 `VALIDATE_MEM`。
+    - `model_check` 以前不带 `--device /dev/dri`，验证容器里永远只能以 CPU 通过，
+      「模型门禁绿」被当成「核显可用」。
+    """
+
+    SCRIPT = None
+
+    @classmethod
+    def setUpClass(cls):
+        cls.SCRIPT = _text(os.path.join(ROOT, "release.sh"))
+
+    def model_check_block(self):
+        start = self.SCRIPT.index('  # Real models, read-only')
+        end = self.SCRIPT.index('  # Online backups are durable')
+        return self.SCRIPT[start:end]
+
+    def dead_assignments(self, script):
+        """大写下划线赋值里，之后从未被 `$X`/`${X}` 引用的那些（注释提一句不算引用）。"""
+        body = '\n'.join(line.split('#', 1)[0] for line in script.splitlines())
+        names = {m.group(1) for m in re.finditer(r'^\s*([A-Z][A-Z0-9_]*)=', body, re.M)}
+        return sorted(name for name in names if not re.search(r'[{$]%s\b' % name, body))
+
+    def test_no_dead_variable_left_in_the_script(self):
+        self.assertEqual([], self.dead_assignments(self.SCRIPT),
+                         'release.sh 里有赋值后从未被引用的变量（批次 7 之前是 MEMORY）')
+        self.assertIn('VALIDATE_MEM', self.SCRIPT,
+                      '删死变量时别把真正生效的校验限额一起删了')
+
+    def test_model_check_reaches_the_gpu_and_leaves_a_trace(self):
+        block = self.model_check_block()
+        self.assertIn('if [ -e /dev/dri/renderD128 ]; then', block,
+                      '直通设备必须先探宿主有没有 /dev/dri，否则 docker run 直接报错中断发布')
+        self.assertIn('--device /dev/dri/renderD128 --device /dev/dri/card0', block)
+        self.assertIn('--group-add 44 --group-add 105', block,
+                      '镜像已是非 root（O-01），少了 video/render 组就摸不到核显')
+        self.assertIn('-e HOME=/tmp', block, 'OpenVINO 要写 $HOME/intel telemetry，只读根下必须指到 tmpfs')
+        self.assertIn('${GPU_FLAGS[@]+"${GPU_FLAGS[@]}"}', block,
+                      'set -u 下空数组直接展开会炸，必须用 ${A[@]+"${A[@]}"} 写法')
+        self.assertIn('echo "model_check devices:', block,
+                      '设备清单要进发布日志，否则又回到「CPU 通过 = 一切正常」')
+        self.assertIn('|| GPU_PROBE=', block,
+                      '探针故障不该卡住一次代码发布，但要留下原因')
+
+    def test_scanner_is_not_vacuous(self):
+        sample = ('  MEMORY=$(compose config)\n  FOO=2\n  bar "$FOO"\n  baz ${FOO}x\n'
+                  '  # 这里只是提一句 GONE，不算引用\n  GONE=3\n')
+        self.assertEqual(['GONE', 'MEMORY'], self.dead_assignments(sample))
+        self.assertIn('model_check', self.model_check_block(),
+                      '取块逻辑失效的话上面几条断言全是空转')
+
+
 if __name__ == "__main__":
     unittest.main()

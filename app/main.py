@@ -20,7 +20,6 @@ from pathlib import Path
 from PIL import Image, UnidentifiedImageError
 
 from telethon import TelegramClient, events
-from telethon.errors import AuthKeyDuplicatedError
 
 from .common import (
     CONFIG_PATH,
@@ -49,14 +48,16 @@ from .webapi import mount_admin_router, start_webapi
 from .thumbs import configure_lazy_lane  # noqa: E402  M-18：懒缩略图专用通道
 from .botproxy import start_botproxy
 from .db import Database
-from .limiter import DownloadLimiter
+from .limiter import DownloadLimiter, SlotLimiter
 from . import redis_conn
 from . import channel_guard
 from .notify import TelegramNotify, BotNotifier
 from .indexer import LibraryIndexer
 from .phash import difference_hash, perceptual_hash, similar_hash_pairs
 from .media_utils import ext_from_message, image_meta, is_image_message, sha256_file
+from .download_retry import cleanup_message_temp, download_media_with_retry
 from .runtime_utils import format_duration, format_size, current_memory_bytes, memory_limit_bytes
+from . import runtime_utils
 
 
 # =========================================================
@@ -241,50 +242,6 @@ PROCESS_SLOT_LIMIT = max(
     1,
     int((CFG.get("download", {}) or {}).get("concurrency", 2) or 2),
 )
-class SlotLimiter:
-    """并发闸：限额可在运行期改，改的是同一个对象而不是换一个 Semaphore（L-03）。
-
-    换 `asyncio.Semaphore` 的坏处是已持锁的任务继续用旧闸、新任务用新闸，
-    两批并发短暂叠加（把并发从 2 调到 4 的瞬间可能跑 6 个下载）。
-    这里以「活跃数 vs 当前限额」判定，调大立即放行更多、调小不强行抢占。
-    """
-
-    def __init__(self, limit):
-        self._limit = max(1, int(limit))
-        self._active = 0
-        self._cond = asyncio.Condition()
-
-    @property
-    def limit(self):
-        return self._limit
-
-    @property
-    def active(self):
-        return self._active
-
-    async def acquire(self):
-        async with self._cond:
-            while self._active >= self._limit:
-                await self._cond.wait()
-            self._active += 1
-
-    async def release(self):
-        async with self._cond:
-            self._active = max(0, self._active - 1)
-            self._cond.notify()
-
-    async def reconfigure(self, limit):
-        async with self._cond:
-            self._limit = max(1, int(limit))
-            self._cond.notify_all()
-
-    async def __aenter__(self):
-        await self.acquire()
-        return self
-
-    async def __aexit__(self, *exc_info):
-        await self.release()
-
 
 PROCESS_SLOTS = SlotLimiter(PROCESS_SLOT_LIMIT)
 
@@ -405,24 +362,18 @@ STARTED_MONOTONIC = time.monotonic()
 
 
 async def wait_for_background_resources(label=None, cancelled=lambda: False):
-    from .runtime_utils import background_block_reason, working_memory_bytes, memory_limit_bytes
-    from .model_runtime import release_all
-    while True:
-        if cancelled():
-            return
-        reason = background_block_reason(bool(PROCESS_INFLIGHT), working_memory_bytes(), memory_limit_bytes())
-        if not reason:
-            if label in BACKGROUND_JOBS and BACKGROUND_JOBS[label].get('state') == 'queued':
-                BACKGROUND_JOBS[label].update(state='running', detail='正在执行')
-                _persist_background_jobs()
-            return
-        if label in BACKGROUND_JOBS:
-            previous = BACKGROUND_JOBS[label]
-            if previous.get('detail') != reason:
-                previous.update(state='queued', detail=reason)
-                _persist_background_jobs()
-        await asyncio.to_thread(release_all)
-        await asyncio.sleep(5)
+    """等资源闸门的可导入实现住在 `runtime_utils`（T-04），这里只绑定 main 的三份状态。
+
+    保持同名同签名是因为四个调用点（`start_background`、AI 自动分类、维护、频道重检）
+    都在传 label/cancelled；把 jobs/inflight/persist 显式交出去，测试才不用 exec 源码。
+    """
+    return await runtime_utils.wait_for_background_resources(
+        label,
+        cancelled=cancelled,
+        jobs=BACKGROUND_JOBS,
+        inflight=PROCESS_INFLIGHT,
+        persist=_persist_background_jobs,
+    )
 
 
 def start_background(coroutine, label=None, heavy=False, cancel_hook=None):
@@ -667,50 +618,6 @@ def output_filename(message, info, digest, ext, hash_length=12):
     return f'{base}_{message.id}_{digest[:hash_length]}{ext}'
 
 
-def cleanup_message_temp(channel_key, message_id):
-    base = f'{safe_slug(channel_key)}_{message_id}'
-    for path in TMP_DIR.glob(base + '*'):
-        if path.name != base and not path.name.startswith(base + '.'):
-            continue
-        try:
-            path.unlink()
-        except OSError:
-            pass
-
-
-async def download_media_with_retry(message, tmp_base, channel_key, cfg):
-    attempts = max(1, int(cfg.get('retry_attempts', 3) or 1))
-    backoff = max(0.0, float(cfg.get('retry_backoff_seconds', 3) or 0))
-
-    for attempt in range(1, attempts + 1):
-        await DOWNLOAD_LIMITER.wait()
-        try:
-            return await message.download_media(file=str(tmp_base))
-        except asyncio.CancelledError:
-            raise
-        except AuthKeyDuplicatedError:
-            log.error(
-                "采集器 session 因被多个 IP 同时使用，已被 Telegram 判定失效（AuthKeyDuplicated）。"
-                "旧 session 已自动备份，请到 Web API 的 /tg/login 页面重新登录新账号。"
-            )
-            _backup_duplicated_session()
-            # 退出重试，走下方“未授权”引导登录流程，避免无限重试
-            break
-        except Exception:
-            cleanup_message_temp(channel_key, message.id)
-            if attempt >= attempts:
-                raise
-            delay = backoff * (2 ** (attempt - 1))
-            log.warning(
-                '下载失败，将在 %.1f 秒后重试 (%s/%s)',
-                delay,
-                attempt,
-                attempts,
-            )
-            if delay:
-                await asyncio.sleep(delay)
-
-
 # =========================================================
 # 获取图片信息
 # =========================================================
@@ -807,6 +714,10 @@ async def process_message(
                 tmp_base,
                 channel_key,
                 download_cfg,
+                tmp_dir=TMP_DIR,
+                limiter=DOWNLOAD_LIMITER,
+                backup_session=_backup_duplicated_session,
+                logger=log,
             )
 
             if not downloaded:
@@ -1204,6 +1115,7 @@ async def process_message(
             # ---------------------------------------------
 
             cleanup_message_temp(
+                TMP_DIR,
                 channel_key,
                 message.id,
             )

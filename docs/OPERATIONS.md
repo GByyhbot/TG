@@ -176,7 +176,9 @@ python release.py --rollback tg-tgcollector:prev-实际时间戳
 
 最近完整候选镜像验收：2026-11-26 `tg-tgcollector:release-20261126T034103`（O-01/O-02 容器加固），镜像门禁 `Ran 948 tests`（共收集 948，容器内跳过 1，通过 947；本地同一份代码为共收集 948、跳过 5、通过 943，差额是 posix/图形环境相关的条件跳过），切换后 `user=1000:1000`、`CapEff=0000000000000000`、`NoNewPrivs=1`、`pids.max=256`、`memory.max=1073741824` 且 `memory.swap.max=1073741824`（合计 2 GiB）、`health=healthy`、`OOMKilled=false`、`RestartCount=0`，容器内 `available_devices=['CPU','GPU']`，`/`、`/admin/login`、`/gallery`、`/healthz` 均 200。停机实测：`docker compose stop` 0.643s、退出码 143（SIGTERM 默认处置，应用没有优雅停机处理器，30s 宽限期目前用不满），`--force-recreate` 全程 1.006s。更早：2026-11-26 `release-20261126T021425`（`Ran 847`，共收集 847、跳过 1、通过 846）；2026-11-26 `release-20261126T012459`（`Ran 830`）；2026-09-28 180 项通过；2026-11-06 本地精简后 193 项通过（3 项 Windows 环境性跳过）。
 
-镜像门禁与本地不一致时按两类排查：一是「仓库根工件没挂进镜像」（见上节），二是**本地被条件跳过的模块**——`tests/test_release_flow.py` 整类要求 `os.name == 'posix'`，Windows 上永远是跳过，改了 `release.sh` 只有镜像会真跑它（`release-20261126T020934` 就是因此红过一次）。单独核对那几行 shell 时可以直接跑片段，别指望本地全量。另外 `release.sh` 的 `model_check` 步骤没有 `--device /dev/dri`，它在验证容器里只会以 CPU 通过——**模型门禁不等于 GPU 门禁**，GPU 可用性要在运行中的容器里 `docker exec tgcollector python -c "from openvino import Core; print(Core().available_devices)"` 看。单独修改文档不需要重建生产镜像。
+镜像门禁与本地不一致时按两类排查：一是「仓库根工件没挂进镜像」（见上节），二是**本地被条件跳过的模块**——`tests/test_release_flow.py` 整类要求 `os.name == 'posix'`，Windows 上永远是跳过，改了 `release.sh` 只有镜像会真跑它（`release-20261126T020934` 就是因此红过一次）。单独核对那几行 shell 时可以直接跑片段，别指望本地全量。
+
+`model_check` 步骤自 2026-11-26 起直通核显（T-04 附带修掉 §20 记的 GPU 盲区）：宿主存在 `/dev/dri/renderD128` 时带上 `--device /dev/dri/renderD128 --device /dev/dri/card0 --group-add 44 --group-add 105 -e HOME=/tmp`，紧跟着再用同一组 flags 跑一次 `openvino.Core().available_devices` 并把结果打进日志（`model_check devices: CPU,GPU`）。**这行日志是判断「这次验收到底摸到 GPU 没有」的唯一依据**——宿主没有 `/dev/dri` 时 flags 是空数组，步骤照旧以 CPU 通过，静默回到旧行为。它仍然不等于生产 GPU 门禁：验证容器 `--read-only`、没挂 `/data/ov_cache`，OpenVINO 拿不到可写缓存目录会降级成无缓存 JIT 编译（`model_runtime._ov_cache_props` 的既定行为），且整步受 `--memory 768m --cpus 2` 约束，与线上进程的资源形状不同。运行中容器的核对口径不变：`docker exec tgcollector python -c "from openvino import Core; print(Core().available_devices)"`。单独修改文档不需要重建生产镜像。
 
 ## 持续集成
 

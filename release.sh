@@ -47,7 +47,6 @@ validate_phase() {
   compose config -q
   # Back up the RUNNING image before building, not the latest tag after building.
   OLD_IMAGE=$(docker inspect -f '{{.Image}}' tgcollector)
-  MEMORY=$(compose config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["tgcollector"].get("mem_limit") or 536870912)')
   # 验证容器内存放宽到 768m：隔离测试与 model_check 的 Python 进程 RSS ~500-520MB，
   # 贴着限额会被 cgroup OOM 杀掉（docker run 退出 137，曾连续三次让发布中断）。
   # 这里的 768m 与不给 swap 只影响验证环境；运行时是 mem_limit 1g + memswap_limit 2g，
@@ -97,9 +96,24 @@ validate_phase() {
     -v "$CONFIG_FILE:/tmp/config.yaml:ro" "$CANDIDATE" \
     python -c 'import yaml; c=yaml.safe_load(open("/tmp/config.yaml")); assert isinstance(c,dict) and c'
   # Real models, read-only config/model mounts, no sessions or application database.
+  # T-04 附带修 §20 记的 GPU 盲区：这一步以前不带 /dev/dri，model_check 在验证容器里永远
+  # 只能以 CPU 通过，「模型门禁绿」被当成「核显可用」。宿主有设备就直通（组 44/105 与
+  # compose 一致，HOME 指到可写 tmpfs，否则 OpenVINO 写 telemetry 失败）；没有就退回 CPU，
+  # 但下一行的设备清单会进发布日志，不再出现「过了 = GPU 没问题」的误读。
+  GPU_FLAGS=()
+  if [ -e /dev/dri/renderD128 ]; then
+    GPU_FLAGS=(--device /dev/dri/renderD128 --device /dev/dri/card0 --group-add 44 --group-add 105 -e HOME=/tmp)
+  fi
   docker run --rm --network none --read-only --memory "$VALIDATE_MEM" --memory-swap "$VALIDATE_MEM" --cpus 2 --tmpfs /tmp:size=64m \
     -v "$CONFIG_FILE:/tmp/config.yaml:ro" -v "$PROJECT_DIR/data/model:/data/model:ro" \
-    "$CANDIDATE" python -m app.model_check
+    ${GPU_FLAGS[@]+"${GPU_FLAGS[@]}"} "$CANDIDATE" python -m app.model_check
+  # 探针不当发布阻塞项：核显故障（驱动、冷却）该单独排障，而不是把一次代码发布卡死；
+  # 但结果必须出现在日志里，否则又回到「CPU 通过 = 一切正常」。
+  GPU_PROBE=$(docker run --rm --network none --read-only --tmpfs /tmp:size=64m \
+    ${GPU_FLAGS[@]+"${GPU_FLAGS[@]}"} --entrypoint python "$CANDIDATE" \
+    -c 'from openvino import Core; print(",".join(Core().available_devices))' 2>&1) \
+    || GPU_PROBE="probe failed: $(printf '%s' "$GPU_PROBE" | tail -1)"
+  echo "model_check devices: ${GPU_PROBE:-empty}"
   # Online backups are durable; migrations execute only on disposable copies.
   mkdir -p "$STAGE/database-backup"
   docker run --rm --network none --read-only --tmpfs /tmp \

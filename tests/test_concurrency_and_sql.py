@@ -31,6 +31,7 @@ from app import notify
 from app import tag_rules
 from app import webapi
 from app.db import Database, configure_conn
+from app.limiter import SlotLimiter
 
 ROOT = Path(__file__).resolve().parents[1]
 MAIN_SRC = (ROOT / 'app' / 'main.py').read_text(encoding='utf-8-sig')
@@ -257,10 +258,13 @@ class GuardLedgerTests(unittest.TestCase):
 # ---------------------------------------------------------------
 
 class SlotLimiterTests(unittest.IsolatedAsyncioTestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.env = _exec([_node(_tree(MAIN_SRC), 'SlotLimiter', (ast.ClassDef,))])
-        cls.limiter_cls = cls.env['SlotLimiter']
+    # T-04：闸类已迁到 app/limiter.py，这里走真实 import，不再 AST 抽出来 exec。
+    limiter_cls = SlotLimiter
+
+    def test_main_imports_the_gate_instead_of_redefining_it(self):
+        # 反向对照：main.py 一旦再写一份同名类，热更新就会改到另一个对象（L-03 的病根）。
+        self.assertNotIn('class SlotLimiter', MAIN_SRC)
+        self.assertIn('from .limiter import DownloadLimiter, SlotLimiter', MAIN_SRC)
 
     async def _run(self, limiter, workers, hold=0.02):
         live = {'now': 0, 'max': 0}

@@ -9,6 +9,10 @@
   真实中止阈值改为 ai_jobs 的具名常量并被行为验证。
 - L-10 download 数值范围表：表单层与配置层共用 common 的一份。
 - L-27 session 备份时间戳取一次。
+
+批次 7 T-04 追加：`MainExecRatchetTests` 把「tests/ 里 AST 抽 main.py 节点再 exec」的
+站点数往下钉死——每个 exec 站点测的都是源码副本，main.py 改了签名或不再调用被测函数时
+它照样绿，所以只许减少、不许增加。
 """
 import ast
 import asyncio
@@ -299,6 +303,81 @@ class SessionBackupStampTests(unittest.TestCase):
         self.assertFalse([n for n in ast.walk(fn) if isinstance(n, ast.Import)
                           and any(a.name == 'time' for a in n.names)],
                          'L-27：模块顶部已导入 time，函数内不应再导入')
+
+
+class MainExecRatchetTests(unittest.TestCase):
+    """T-04 的棘轮：tests/ 用 `exec(compile(ast.Module(...)))` 抽 main.py 代码的站点只减不增。
+
+    这类站点的通病是「测的是源码副本」：函数迁走、签名改了、甚至 main.py 根本不再调用它，
+    用例都照绿——`app.main` 因为 import 期就读配置才被迫这么写，所以迁到可导入模块之后
+    必须换成真实 import（本批迁出的四个对象见 MIGRATED）。计数往下钉，新增站点就得先
+    说明为什么不能 import，而不是顺手再抄一份 exec。
+    """
+
+    CEILING = 11
+    MIGRATED = ('SlotLimiter', 'cleanup_message_temp', 'download_media_with_retry',
+                'wait_for_background_resources')
+
+    def exec_lines(self, source):
+        """AST 里真实的 exec(ast.Module…) 调用行号；注释或字符串里的同样写法不算。"""
+        return [node.lineno for node in ast.walk(ast.parse(source))
+                if isinstance(node, ast.Call) and ast.unparse(node.func) == 'exec'
+                and node.args and 'ast.Module' in ast.unparse(node.args[0])]
+
+    def extracted_names(self, source):
+        """每个 exec 站点所在函数里出现的字符串常量——被抽的 main.py 对象名就在其中。"""
+        tree = ast.parse(source)
+        out = set()
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            if not self.exec_lines(ast.unparse(node)):
+                continue
+            out.update(x.value for x in ast.walk(node)
+                       if isinstance(x, ast.Constant) and isinstance(x.value, str))
+        return out
+
+    def test_exec_sites_do_not_grow(self):
+        # 本模块自己那条反证也算 exec 站点，扫掉它计数才等于「真实欠债数」。
+        sites = {path.name: len(self.exec_lines(path.read_text(encoding='utf-8-sig')))
+                 for path in sorted((ROOT / 'tests').glob('*.py'))
+                 if path.name != Path(__file__).name}
+        total = sum(sites.values())
+        self.assertLessEqual(total, self.CEILING,
+                             f'AST+exec 站点涨到 {total} 个（上限 {self.CEILING}，明细 {sites}）：'
+                             '要么把被测函数迁成可 import 的纯模块，要么在 IMPROVEMENT_PLAN 里说明理由')
+        self.assertGreater(total, 0, '计数为 0 说明扫描器空转，这条棘轮没有意义')
+
+    def test_migrated_objects_are_imported_not_extracted(self):
+        offenders = {}
+        for path in sorted((ROOT / 'tests').glob('*.py')):
+            grabbed = self.extracted_names(path.read_text(encoding='utf-8-sig')) & set(self.MIGRATED)
+            if grabbed:
+                offenders[path.name] = sorted(grabbed)
+        self.assertEqual({}, offenders,
+                         '这些对象已迁到 app/limiter.py、app/download_retry.py、app/runtime_utils.py，'
+                         '必须真实 import 测试')
+
+    def test_migrated_objects_live_outside_main(self):
+        """迁移不是「换个地方继续写死」：对象必须真能被 import，且不属于 app.main。"""
+        import app.download_retry as download_retry
+        import app.limiter as limiter
+        import app.runtime_utils as runtime_utils
+        self.assertEqual('app.limiter', limiter.SlotLimiter.__module__ or '')
+        self.assertEqual('app.download_retry', download_retry.cleanup_message_temp.__module__)
+        self.assertEqual('app.download_retry', download_retry.download_media_with_retry.__module__)
+        self.assertEqual('app.runtime_utils', runtime_utils.wait_for_background_resources.__module__)
+
+    def test_scanner_is_not_vacuous(self):
+        wired = "exec(compile(ast.Module(body=[], type_ignores=[]), 'main.py', 'exec'), env)"
+        self.assertEqual([1], self.exec_lines(wired))
+        self.assertEqual([], self.exec_lines("# " + wired))
+        self.assertEqual([], self.exec_lines("print('ast.Module')\n"))
+        scope = ("def f():\n"
+                 "    nodes = [n for n in tree.body if n.name == 'SlotLimiter']\n"
+                 "    " + wired.replace('body=[]', 'body=nodes') + "\n")
+        self.assertIn('SlotLimiter', self.extracted_names(scope))
+        self.assertEqual(set(), self.extracted_names("def g():\n    return SlotLimiter\n"))
 
 
 if __name__ == '__main__':

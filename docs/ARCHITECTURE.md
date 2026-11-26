@@ -50,8 +50,9 @@ flowchart LR
 - `main.py`：实时监听、历史补采、失败重试、任务调度、连接监控和进程生命周期。
 - `auth.py`：首次 Telegram 授权。
 - `common.py`：配置、代理和路径等公共读取逻辑。
-- `limiter.py`：分钟、小时、每日配额及随机延迟。
-- `runtime_utils.py`：运行时通用工具。
+- `limiter.py`：分钟、小时、每日配额及随机延迟；另含 `SlotLimiter` 并发闸（T-04 从 `main.py` 迁来，为的是测试能真实 import 而不是 AST 抽副本）。
+- `download_retry.py`：单条消息的下载重试、退避与半成品清理（T-04 从 `main.py` 迁来）。协作者全部显式注入：`tmp_dir`、`limiter`、`backup_session`、`logger`，模块自身不读配置、不碰全局状态。
+- `runtime_utils.py`：运行时通用工具，含后台重任务的资源闸门 `wait_for_background_resources`（T-04 从 `main.py` 迁来，`main.py` 只保留把 `BACKGROUND_JOBS`/`PROCESS_INFLIGHT`/`_persist_background_jobs` 绑进去的同名薄封装）。
 - `media_utils.py`：文件扩展名、图片元数据等媒体工具。
 
 ### 4.2 数据与图片处理
