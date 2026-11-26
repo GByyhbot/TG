@@ -629,7 +629,11 @@ btrfs bind（rw），线上 compose 第 44/48 行未被发布改动。
 `available_devices` 只剩 CPU，模型校验并不覆盖 GPU（已在 OPERATIONS 记下）；
 失败那次留下的暂存目录 `releases/20261126T020924802303Z`（113M）与
 `release-20261126T020934`/`release-20261126T021020`/`prev-20261126T021020` 三个标签
-还在（保留策略只清 switch 走通后的旧标签）。
+已在确认后删除（2026-11-26）：删前核对过暂存目录只有 `Dockerfile docs release.py release.sh
+requirements.txt tests vendor`、不含任何 `config.yaml`/`.env*`，且 `prev-20261126T021020`
+与 `prev-20261126T021425` 同为 `f65ca03b678f`——只解标签、不动镜像，回滚目标仍在。
+删除后 `releases/` 为 0，镜像表剩 `latest`+`release-20261126T021425`（`ff51a4790faf`，运行中）
+与 `prev-20261126T021425`，容器 `health=healthy`、`/healthz` 与 `/gallery` 均 200。
 
 **仍未做**：NAS 侧迁移与端到端保存验证（需机主同意后才动线上 compose 与文件）；
 批次 6 的其余项（O-01/O-02/O-03、M-09 CSRF、M-28 `/images` 白名单、M-07 host key）。
