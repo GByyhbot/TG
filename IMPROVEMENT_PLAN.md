@@ -494,8 +494,10 @@ L-13/L-14 读 `docs/OPERATIONS.md`）按仓库根读文件。7 个 error =
 `requirements.txt`）。**本机无 docker 的镜像内仿真与真实门禁结果一致**，说明
 「复刻 /app 挂载集再跑全量」这条对拍路子可用。
 
-**遗留**：上一次失败的暂存目录 `/vol1/1000/TG/releases/20261126T010123386144Z`
-仍在服务器上（发布成功只清理本次暂存目录），等确认后手动删除。
+**遗留**：无。上一次失败的暂存目录 `/vol1/1000/TG/releases/20261126T010123386144Z`
+（112M，含 stage 里的 `vendor/gpu` deb）已在确认后删除，`releases/` 现为空；线上
+`config.yaml`、`docker-compose.yml`、`tgbot-token.txt` 与 `data/` 均未被动过，容器
+删除后复查仍 `health=healthy`、`RestartCount=0`。
 
 ---
 
