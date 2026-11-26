@@ -88,6 +88,20 @@ class InputZoomGuardTests(unittest.TestCase):
         self.assertIn(".gallery-search input{height:36px;font-size:var(--fs-16)}", GALLERY_PY)
 
 
+class GalleryHeaderAlignmentTests(unittest.TestCase):
+    """结构护栏：头部控件共用高度，搜索组不能继承独立工具栏的下边距。"""
+
+    def test_header_controls_share_one_height(self):
+        self.assertIn("--gallery-control-h:38px", GALLERY_PY)
+        heights = re.findall(r"height:var\(--gallery-control-h(?:,38px)?\)", GALLERY_PY)
+        self.assertEqual(len(heights), 5)
+
+    def test_search_tools_have_no_toolbar_margin(self):
+        rule = re.search(r"^\.gallery-tools\{([^}]*)\}", GALLERY_PY, re.M)
+        self.assertIsNotNone(rule)
+        self.assertNotIn("margin-bottom", rule.group(1))
+
+
 class ScriptPlacementTests(unittest.TestCase):
     """L10：共享库同步脚本留在 head 会阻塞首帧，其它页都在 `</body>` 前。"""
 
