@@ -450,14 +450,51 @@ function currentFilters(){var f={category:currentCat};var q=currentSearch.trim()
 function updateFilterCount(){var f=currentFilters();var n=0;['q','channel','min_width','max_width','min_height','max_height','ratio','date_from','date_to','favorite','untagged','tag'].forEach(function(k){if(f[k])n++;});activeFilterCount=n;if(n>0){filterBadge.hidden=false;filterBadge.textContent=n;filterToggle.classList.add('active');}else{filterBadge.hidden=true;filterToggle.classList.remove('active');}renderActiveChips();}
 function renderActiveChips(){var f=currentFilters();var chips=[];if(f.q)chips.push({label:'搜索: '+f.q,key:'q'});if(f.channel)chips.push({label:'频道: '+f.channel,key:'channel'});var dims=[];if(f.min_width)dims.push('宽≥'+f.min_width);if(f.max_width)dims.push('宽≤'+f.max_width);if(f.min_height)dims.push('高≥'+f.min_height);if(f.max_height)dims.push('高≤'+f.max_height);if(dims.length)chips.push({label:dims.join(' '),key:'dims'});var ratios={landscape:'横图',portrait:'竖图',square:'方形'};if(f.ratio)chips.push({label:'比例: '+(ratios[f.ratio]||f.ratio),key:'ratio'});var dates=[];if(f.date_from)dates.push('从 '+f.date_from);if(f.date_to)dates.push('至 '+f.date_to);if(dates.length)chips.push({label:dates.join(' '),key:'dates'});if(f.tag)chips.push({label:'标签: '+f.tag,key:'tag'});activeFilters.replaceChildren();if(!chips.length){activeFilters.hidden=true;return;}activeFilters.hidden=false;chips.forEach(function(c){var chip=document.createElement('span');chip.className='filter-chip';chip.textContent=c.label;var btn=document.createElement('button');btn.type='button';btn.innerHTML='&times;';btn.title='移除该条件';btn.onclick=function(){removeChip(c.key);};chip.append(btn);activeFilters.append(chip);});if(chips.length){var clearAll=document.createElement('button');clearAll.type='button';clearAll.className='filter-chip ui-clear-all';clearAll.textContent='清除全部';clearAll.title='一键清除全部筛选条件';clearAll.onclick=function(){filterReset.click();};activeFilters.append(clearAll);}}
 function removeChip(key){if(key==='q'){currentSearch='';gallerySearch.value='';gallerySearchClear.hidden=true;}else if(key==='channel'){filterChannel.value='';}else if(key==='dims'){filterMinW.value='';filterMaxW.value='';filterMinH.value='';filterMaxH.value='';}else if(key==='ratio'){filterRatio.value='';}else if(key==='dates'){filterDateFrom.value='';filterDateTo.value='';}else if(key==='tag'){currentTags=[];if(typeof buildTagTabs==='function')buildTagTabs(tagList);}updateFilterCount();syncUrl();loadImages(true);}
+var MEDIA_RETRY_BASE_MS=2000,MEDIA_RETRY_LIMIT=2;
+function mediaUrl(value){if(!value)return '';try{var u=new URL(value,location.href);return u.pathname+u.search+u.hash;}catch(_){return value;}}
+function setImageSource(img,src){img._mediaToken=(img._mediaToken||0)+1;img.src=mediaUrl(src);}
+function imageLoaded(card,img,item){card.classList.remove('loading','img-error');correctRatio(card,img,item);}
+function imageFailed(card,img){card.classList.remove('loading');card.classList.add('img-error');queueMasonryLayout();}
+function mediaDelay(attempt){return Math.round(MEDIA_RETRY_BASE_MS*Math.pow(2,attempt)*(.75+Math.random()*.5));}
+function waitForImage(img,token){return new Promise(function(resolve){
+  var previousLoad=img.onload,previousError=img.onerror,done=false;
+  function finish(ok){if(done)return;done=true;img.onload=previousLoad;img.onerror=previousError;if(ok&&previousLoad)previousLoad();resolve(ok);}
+  img.onload=function(){if(token===img._mediaToken)finish(true);};
+  img.onerror=function(){if(token===img._mediaToken)finish(false);};
+});}
+async function refreshGalleryMedia(item){var d=await api('/api/gallery/media',{id:item.id});if(d.data){item.url=d.data.url;item.thumbnail_url=d.data.thumbnail_url;}}
+async function recoverImage(card,img,item){
+  if(img._mediaRecovering)return;
+  img._mediaRecovering=true;card.classList.remove('img-error');card.classList.add('loading');
+  try{
+    for(var attempt=0;attempt<MEDIA_RETRY_LIMIT;attempt++){
+      await new Promise(function(resolve){setTimeout(resolve,mediaDelay(attempt));});
+      if(card.isConnected===false)return;
+      if(attempt===1){try{await refreshGalleryMedia(item);}catch(_){}}
+      setImageSource(img,item.thumbnail_url||item.url);
+      var loaded=await waitForImage(img,img._mediaToken);
+      if(loaded)return;
+      if(card.isConnected===false)return;
+    }
+    try{await refreshGalleryMedia(item);}catch(_){}
+    if(card.isConnected===false)return;
+    setImageSource(img,item.url);
+    if(await waitForImage(img,img._mediaToken))return;
+  }catch(_){}
+  finally{img._mediaRecovering=false;}
+  imageFailed(card,img);
+}
+function retryImage(card,img,item){return recoverImage(card,img,item);}
 function renderItems(items){if(!items.length)return;items.forEach(function(item){
   var card=document.createElement('div');card.className='image-card loading'+(item.favorite?' faved':'');
   // 瀑布流：按原始宽高比预留空间；DB 缺失时回退 4/5，图片加载后校正
   var ratio=(item.width&&item.height)?(item.width/item.height):(4/5);
   card.style.aspectRatio=String(ratio);
-  var img=document.createElement('img');img.loading='lazy';img.src=item.thumbnail_url||item.url;img.alt=item.filename||'';
-  img.onload=function(){card.classList.remove('loading');correctRatio(card,img,item);};
-  img.onerror=function(){card.classList.remove('loading');card.classList.add('img-error');queueMasonryLayout();};
+  var img=document.createElement('img');img.loading='lazy';img.alt=item.filename||'';
+  var mediaToken=(img._mediaToken||0)+1;img._mediaToken=mediaToken;
+  img.onload=function(){imageLoaded(card,img,item);};
+  img.onerror=function(){if(img._mediaToken!==mediaToken)return;recoverImage(card,img,item);};
+  img.src=mediaUrl(item.thumbnail_url||item.url);
   card.dataset.id=String(item.id);card._item=item;card.tabIndex=0;card.setAttribute('role','button');
   card.setAttribute('aria-label',(item.filename||'图片')+(item.favorite?'（已收藏）':''));
   card.onclick=function(){if(card.classList.contains('img-error')){retryImage(card,img,item);return;}if(selMode){toggleSel(item,card);}else{openLightbox(allItems.indexOf(item));}};
@@ -516,7 +553,6 @@ function buildTagModal(){
 }
 document.addEventListener('keydown',function(ev){if(ev.key==='Escape')closeTagModal();});
 function refreshCardTags(card,item){var box=card.querySelector('.card-tags');if(!box)return;box.replaceChildren();if(!item.tags)return;item.tags.split(',').forEach(function(t){if(!t)return;var s=document.createElement('span');s.className='card-tag';s.textContent=t;s.onclick=function(ev){ev.stopPropagation();gallerySearch.value=t;applySearch();};box.append(s);});}
-function retryImage(card,img,item){card.classList.remove('img-error');card.classList.add('loading');img.src='';img.src=item.thumbnail_url||item.url;}
 /* ---------- 瀑布流布局（保序 grid row-span 方案） ---------- */
 /* M16：每帧最多排一次。以前每张图 onload 都会「同步排一遍 + rAF 一次 + 200ms 一次」，
    一页 60 张就是 180 次全量遍历，读到的是同一份容器尺寸，写的却是全部卡片。
@@ -609,7 +645,7 @@ if(selDelete)selDelete.addEventListener('click',async function(){
     else{notify('删除失败','error');}
   }).catch(function(e){selDelete.disabled=false;selDelete.textContent='删除选中';notify('操作失败: '+e.message,'error');});
 });
-function renderAlbums(groups){albumGrid.replaceChildren();grid.hidden=true;albumGrid.hidden=false;if(!groups.length){albumGrid.innerHTML='<p class="grid-empty">没有匹配的相册</p>';return;}groups.forEach(function(g){var card=document.createElement('div');card.className='album-card';card.onclick=function(){enterAlbum(g);};var cover=document.createElement('div');cover.className='album-cover';var img=document.createElement('img');img.loading='lazy';img.src=g.cover;img.alt=g.name;img.onerror=function(){cover.innerHTML='<div class="no-cover">无封面</div>';};cover.append(img);var badge=document.createElement('span');badge.className='count-badge';badge.textContent=g.count+' 张';cover.append(badge);var info=document.createElement('div');info.className='album-info';var name=document.createElement('strong');name.textContent=g.name;var sub=document.createElement('small');sub.textContent=g.group_by==='date'?'按日期':'来源频道';info.append(name,sub);card.append(cover,info);albumGrid.append(card);});}
+function renderAlbums(groups){albumGrid.replaceChildren();grid.hidden=true;albumGrid.hidden=false;if(!groups.length){albumGrid.innerHTML='<p class="grid-empty">没有匹配的相册</p>';return;}groups.forEach(function(g){var card=document.createElement('div');card.className='album-card';card.onclick=function(){enterAlbum(g);};var cover=document.createElement('div');cover.className='album-cover';var img=document.createElement('img');img.loading='lazy';img.src=mediaUrl(g.cover);img.alt=g.name;img.onerror=function(){cover.innerHTML='<div class="no-cover">无封面</div>';};cover.append(img);var badge=document.createElement('span');badge.className='count-badge';badge.textContent=g.count+' 张';cover.append(badge);var info=document.createElement('div');info.className='album-info';var name=document.createElement('strong');name.textContent=g.name;var sub=document.createElement('small');sub.textContent=g.group_by==='date'?'按日期':'来源频道';info.append(name,sub);card.append(cover,info);albumGrid.append(card);});}
 function enterAlbum(g){if(g.group_by==='date'){filterDateFrom.value=g.key;filterDateTo.value=g.key;}else{filterChannel.value=g.key;}updateFilterCount();setView('grid');loadImages(true);}
 function setView(v){currentView=v;if(v==='album'){viewGridBtn.classList.remove('active');viewAlbumBtn.classList.add('active');viewGridBtn.setAttribute('aria-pressed','false');viewAlbumBtn.setAttribute('aria-pressed','true');loadAlbums();}else{viewAlbumBtn.classList.remove('active');viewGridBtn.classList.add('active');viewAlbumBtn.setAttribute('aria-pressed','false');viewGridBtn.setAttribute('aria-pressed','true');albumGrid.hidden=true;grid.hidden=false;loadImages(true);}}
 var albumRequestId=0,albumAbort=null;
@@ -655,7 +691,7 @@ function loadNext(){if(!loading&&!noMore)loadImages(false);}
 function switchCategory(cat){currentCat=cat;updateActiveTab(cat);updateFilterMeta();syncUrl();if(favOnly){loadImages(true);}else if(currentView==='album'){loadAlbums();}else{loadImages(true);}}
 var metaRequestId=0;
 async function updateFilterMeta(){var requestId=++metaRequestId;try{var d=await api('/api/gallery/meta',{category:currentCat});if(requestId!==metaRequestId)return;var prev=filterChannel.value;filterChannel.replaceChildren();var o0=document.createElement('option');o0.value='';o0.textContent='全部频道';filterChannel.append(o0);(d.channels||[]).forEach(function(c){var o=document.createElement('option');o.value=c.key;o.textContent=c.name+' ('+c.count+')';filterChannel.append(o);});if(prev)filterChannel.value=prev;if(d.date_min){filterDateFrom.min=d.date_min;filterDateFrom.max=d.date_max;filterDateTo.min=d.date_min;filterDateTo.max=d.date_max;}}catch(_){}}
-function openLightbox(idx){lightboxIdx=idx;var item=allItems[idx];if(!item)return;lbImg.src=item.url;lbImg.alt=(item.filename||item.file_path||'图片')+'，'+(item.width||'?')+'×'+(item.height||'?');lb.setAttribute('aria-label','图片查看：第 '+(idx+1)+' / '+allItems.length+' 张');lbInfo.replaceChildren();var lbT1=document.createElement('b');lbT1.textContent=item.filename||item.file_path||'';lbInfo.append(lbT1);var lbT2=document.createElement('span');lbT2.className='lb-meta';lbT2.textContent=[item.category,item.channel,item.created_at?String(item.created_at).slice(0,16):''].filter(Boolean).join(' · ');lbInfo.append(lbT2);var lbTagBox=document.createElement('span');lbTagBox.className='lb-tags';String(item.tags||'').split(',').forEach(function(tg){tg=tg.trim();if(!tg)return;var c=document.createElement('span');c.className='ui-chip lb-tag';c.textContent=tg;lbTagBox.append(c);});if(lbTagBox.childNodes.length)lbInfo.append(lbTagBox);lbInfo.title=item.filename||item.file_path||'';lbCounter.textContent=(idx+1)+' / '+allItems.length;updateLightboxFav();lb.hidden=false;lbPrev.style.visibility=idx>0?'visible':'hidden';lbNext.style.visibility=idx<allItems.length-1?'visible':'hidden';document.body.style.overflow='hidden';lb._returnFocus=document.activeElement;lb._trap=window.uiTrapFocus(lb,{restore:false});var c=lb.querySelector('.lightbox-close');if(c)c.focus();if(autoplay)startAutoplay();}
+function openLightbox(idx){lightboxIdx=idx;var item=allItems[idx];if(!item)return;lbImg.src=mediaUrl(item.url);lbImg.alt=(item.filename||item.file_path||'图片')+'，'+(item.width||'?')+'×'+(item.height||'?');lb.setAttribute('aria-label','图片查看：第 '+(idx+1)+' / '+allItems.length+' 张');lbInfo.replaceChildren();var lbT1=document.createElement('b');lbT1.textContent=item.filename||item.file_path||'';lbInfo.append(lbT1);var lbT2=document.createElement('span');lbT2.className='lb-meta';lbT2.textContent=[item.category,item.channel,item.created_at?String(item.created_at).slice(0,16):''].filter(Boolean).join(' · ');lbInfo.append(lbT2);var lbTagBox=document.createElement('span');lbTagBox.className='lb-tags';String(item.tags||'').split(',').forEach(function(tg){tg=tg.trim();if(!tg)return;var c=document.createElement('span');c.className='ui-chip lb-tag';c.textContent=tg;lbTagBox.append(c);});if(lbTagBox.childNodes.length)lbInfo.append(lbTagBox);lbInfo.title=item.filename||item.file_path||'';lbCounter.textContent=(idx+1)+' / '+allItems.length;updateLightboxFav();lb.hidden=false;lbPrev.style.visibility=idx>0?'visible':'hidden';lbNext.style.visibility=idx<allItems.length-1?'visible':'hidden';document.body.style.overflow='hidden';lb._returnFocus=document.activeElement;lb._trap=window.uiTrapFocus(lb,{restore:false});var c=lb.querySelector('.lightbox-close');if(c)c.focus();if(autoplay)startAutoplay();}
 function closeLightbox(){lb.hidden=true;lbImg.src='';lbImg.alt='';lbInfo.textContent='';lbCounter.textContent='';lightboxIdx=-1;document.body.style.overflow='';stopAutoplay();lbPlay.textContent='\u25B6';if(lb._trap){lb._trap();lb._trap=null;}var rf=lb._returnFocus;if(rf&&document.contains(rf)){try{rf.focus();}catch(_){}}lb._returnFocus=null;}
 function navLightbox(dir){var n=lightboxIdx+dir;if(n>=0&&n<allItems.length)openLightbox(n);}
 function startAutoplay(){stopAutoplay();if(autoplay&&allItems.length>1)autoplayTimer=setTimeout(function(){navLightbox(1);},4000);}
@@ -683,7 +719,7 @@ filterReset.addEventListener('click',function(){filterChannel.value='';filterMin
 viewGridBtn.addEventListener('click',function(){if(currentView!=='grid')setView('grid');});
 viewAlbumBtn.addEventListener('click',function(){if(currentView!=='album')setView('album');});
 function setBgMsg(t,k){bgMsg.textContent=t;bgMsg.className='hint '+(k||'');}
-async function randomBg(show){if(!bgCat.value){if(show)setBgMsg('请先选择背景分类','error');return;}bgBtn.disabled=true;if(show)setBgMsg('正在更换...');try{var d=await api('/api/image',{type:bgCat.value});var pre=new Image();await new Promise(function(ok,fail){pre.onload=ok;pre.onerror=function(){fail(new Error('加载失败'));};pre.src=d.data.url;});pageBackdrop.style.backgroundImage='url("'+d.data.url.replaceAll('"','%22')+'")';pageBackdrop.classList.add('visible');sessionStorage.setItem('gallery-bg-cat',bgCat.value);if(show)setBgMsg('已更换','success');}catch(e){if(show)setBgMsg(e.message,'error');}finally{bgBtn.disabled=false;scheduleBg();}}
+async function randomBg(show){if(!bgCat.value){if(show)setBgMsg('请先选择背景分类','error');return;}bgBtn.disabled=true;if(show)setBgMsg('正在更换...');try{var d=await api('/api/image',{type:bgCat.value});var bgUrl=mediaUrl(d.data.url);var pre=new Image();await new Promise(function(ok,fail){pre.onload=ok;pre.onerror=function(){fail(new Error('加载失败'));};pre.src=bgUrl;});pageBackdrop.style.backgroundImage='url("'+bgUrl.replaceAll('"','%22')+'")';pageBackdrop.classList.add('visible');sessionStorage.setItem('gallery-bg-cat',bgCat.value);if(show)setBgMsg('已更换','success');}catch(e){if(show)setBgMsg(e.message,'error');}finally{bgBtn.disabled=false;scheduleBg();}}
 var bgTimer=null;
 function scheduleBg(){clearTimeout(bgTimer);if(!bgCat.value||bgPaused)return;bgTimer=setTimeout(function(){if(document.hidden){scheduleBg();return;}randomBg(false);},15000+Math.random()*15000);}
 function updateBgPause(){bgPauseBtn.textContent=bgPaused?'\u25B6':'\u275A\u275A';bgPauseBtn.title=bgPaused?'继续自动切换':'暂停自动切换';bgAutoNote.textContent=bgPaused?'已暂停自动切换（点击 ▶ 继续）':'背景每 15-30 秒自动切换';if(!bgPaused)scheduleBg();}

@@ -359,6 +359,15 @@ def _signed_media_url(url):
     return f'{url}?expires={expires}&sig={_media_signature(path, expires)}'
 
 
+def _gallery_media_urls(base_url, category, file_path):
+    sub = _media_sub(category, file_path)
+    quoted = quote(sub, safe='/')
+    return (
+        _signed_media_url(f"{base_url}/images/{quoted}"),
+        _signed_media_url(f"{base_url}/thumbs/{quoted}.webp"),
+    )
+
+
 def _media_sub(category, file_path):
     """file_path 归一化为 /images、/thumbs 使用的相对路径：
     含 / 时直接使用（库内已是 category/xxx.jpg 形式），否则按 category/文件名 拼接（各段 URL 编码）。"""
@@ -1001,11 +1010,10 @@ async def api_gallery(
     pages = max(1, (total + page_size - 1) // page_size) if total else 0
     out_items = []
     for it in items:
-        sub = _media_sub(it["category"], it["file_path"])
-        url = _signed_media_url(f"{base_url}/images/{quote(sub, safe='/')}")
+        url, thumbnail_url = _gallery_media_urls(base_url, it["category"], it["file_path"])
         out_items.append({
             "id": it["id"],
-            "file_id": sub,
+            "file_id": _media_sub(it["category"], it["file_path"]),
             "category": it["category"],
             "channel": it["channel"],
             "channel_key": it["channel_key"],
@@ -1016,7 +1024,7 @@ async def api_gallery(
             "height": it["height"],
             "size": it["size"],
             "url": url,
-            "thumbnail_url": _signed_media_url(f"{base_url}/thumbs/{quote(sub, safe='/')}.webp"),
+            "thumbnail_url": thumbnail_url,
             "favorite": it["favorite"],
             "tags": it["tags"],
         })
@@ -1027,6 +1035,31 @@ async def api_gallery(
         "page_size": page_size,
         "pages": pages,
     })
+
+
+@web_app.get("/api/gallery/media")
+async def api_gallery_media(
+    id: int = Query(..., ge=1),
+    request: Request = None,
+):
+    """刷新单张图片的签名地址，供停留过久的画廊页面恢复加载。"""
+    _check_auth("", request)
+
+    def _query():
+        conn = _db_conn()
+        try:
+            return conn.execute(
+                "SELECT category, file_path FROM images WHERE id=?", (id,)
+            ).fetchone()
+        finally:
+            conn.close()
+
+    row = await asyncio.to_thread(_query)
+    if row is None:
+        raise HTTPException(status_code=404, detail="图片不存在")
+    base_url = str(request.base_url).rstrip("/") if request else ""
+    url, thumbnail_url = _gallery_media_urls(base_url, row["category"], row["file_path"])
+    return JSONResponse({"code": 200, "data": {"url": url, "thumbnail_url": thumbnail_url}})
 
 
 @web_app.post("/api/gallery/favorite")

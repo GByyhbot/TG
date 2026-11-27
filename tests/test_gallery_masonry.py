@@ -92,7 +92,8 @@ class MasonryCallSiteTests(unittest.TestCase):
         self.assertIn("});queueMasonryLayout(true);}", GALLERY_PY)
 
     def test_per_image_calls_stay_coalesced(self):
-        self.assertIn("img.onerror=function(){card.classList.remove('loading');card.classList.add('img-error');queueMasonryLayout();};", GALLERY_PY)
+        self.assertIn("img.onerror=function(){if(img._mediaToken!==mediaToken)return;recoverImage(card,img,item);};", GALLERY_PY)
+        self.assertIn("img.onload=function(){imageLoaded(card,img,item);};", GALLERY_PY)
         resize = re.search(r"window\.addEventListener\('resize',[^\n]*", GALLERY_PY).group(0)
         self.assertNotIn("queueMasonryLayout(true)", resize)
         self.assertNotIn("window.addEventListener('resize',queueMasonryLayout)", GALLERY_PY)

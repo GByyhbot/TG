@@ -1,7 +1,12 @@
 """图库模板契约：属性为结构护栏（非浏览器行为测试），不证明交互实际可用。"""
+import shutil
+import subprocess
 import unittest
+from pathlib import Path
 
 from app.gallery_html import GALLERY_HTML
+
+ROOT = Path(__file__).resolve().parent.parent
 
 
 class GalleryLayoutTests(unittest.TestCase):
@@ -26,3 +31,24 @@ class GalleryLayoutTests(unittest.TestCase):
         self.assertNotIn('overflow-y', frame_rule)
         self.assertIn('.image-card{', GALLERY_HTML)
         self.assertIn('object-fit:cover', GALLERY_HTML)
+
+
+class GalleryMediaRecoveryTests(unittest.TestCase):
+    def test_node_harness_exercises_retry_refresh_and_fallback(self):
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('环境里没有 node')
+        proc = subprocess.run(
+            [node, str(ROOT / 'tests' / 'gallery_media_recovery.cjs')],
+            cwd=ROOT, capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn('gallery media recovery: ok', proc.stdout)
+
+    def test_all_gallery_media_sources_use_the_page_origin(self):
+        self.assertIn('img.src=mediaUrl(item.thumbnail_url||item.url)', GALLERY_HTML)
+        self.assertIn('img.src=mediaUrl(g.cover)', GALLERY_HTML)
+        self.assertIn('lbImg.src=mediaUrl(item.url)', GALLERY_HTML)
+        self.assertIn('var bgUrl=mediaUrl(d.data.url)', GALLERY_HTML)
+        self.assertIn('recoverImage(card,img,item)', GALLERY_HTML)
+        self.assertIn("api('/api/gallery/media',{id:item.id})", GALLERY_HTML)

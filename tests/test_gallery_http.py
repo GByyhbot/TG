@@ -57,8 +57,9 @@ class GalleryHTTPTests(unittest.TestCase):
                     while not server.started:
                         self.assertLess(time.monotonic(), deadline)
                         time.sleep(.01)
-                    def get(url):
-                        with urllib.request.urlopen(url, timeout=3) as response:
+                    def get(url, headers=None):
+                        request = urllib.request.Request(url, headers=headers or {})
+                        with urllib.request.urlopen(request, timeout=3) as response:
                             return response.read(), response.headers
                     data, _ = get(base + '/api/gallery?key=reader')
                     meta_raw, _ = get(base + '/api/gallery/meta?key=reader')
@@ -68,6 +69,23 @@ class GalleryHTTPTests(unittest.TestCase):
                     self.assertEqual(meta['channels'][0]['count'], 1)
                     self.assertTrue(meta['date_min'] and meta['date_max'])
                     item = json.loads(data)['items'][0]
+                    media_raw, _ = get(base + '/api/gallery/media?id=1',
+                                       {'X-API-Key': 'reader'})
+                    media = json.loads(media_raw)['data']
+                    self.assertIn('/thumbs/cat/photo.jpg.webp?', media['thumbnail_url'])
+                    self.assertIn('/images/cat/photo.jpg?', media['url'])
+                    refreshed_body, refreshed_headers = get(media['thumbnail_url'])
+                    self.assertTrue(refreshed_body)
+                    self.assertEqual(refreshed_headers['Cache-Control'], 'private, max-age=3600')
+                    with self.assertRaises(urllib.error.HTTPError) as error:
+                        get(base + '/api/gallery/media?id=1')
+                    self.assertEqual(error.exception.code, 403)
+                    error.exception.close()
+                    with self.assertRaises(urllib.error.HTTPError) as error:
+                        get(base + '/api/gallery/media?id=999999',
+                            {'X-API-Key': 'reader'})
+                    self.assertEqual(error.exception.code, 404)
+                    error.exception.close()
                     self.assertIn('sig=', item['url'])
                     body, headers = get(item['url'])
                     self.assertTrue(body)
@@ -94,7 +112,7 @@ class GalleryHTTPTests(unittest.TestCase):
                     request.add_header('X-Requested-With', 'XMLHttpRequest')
                     with urllib.request.urlopen(request, timeout=3) as response:
                         self.assertEqual(json.load(response)['data']['ok'], [1])
-                    self.assertFalse((library / 'cat/photo.jpg').exists())
+                    self.assertFalse((library / 'cat' / 'photo.jpg').exists())
                     self.assertTrue((root / 'recycle-bin/1/original').is_file())
                     # A valid signature cannot serve a removed original or cached thumb.
                     with self.assertRaises(urllib.error.HTTPError) as error:
