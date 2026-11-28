@@ -153,23 +153,34 @@ function updateDashboard(data) {
   const fbCount = Number(data.inference_fallback_count || 0);
   const gpuReady = !!data.inference_gpu_available;
   const gpuName = data.inference_gpu_name || '';
-  let inferMain, inferDetail;
+  const gpuCooldown = Number(data.inference_cooldown_seconds || 0);
+  let inferMain, inferDetail, inferTitle;
   if (fbCount > 0) {
     inferMain = backendText[backend] || (backend ? '未知' : '核显 GPU 就绪');
     inferDetail = 'GPU 回退 ' + fbCount + ' 次 · CLIP·NudeNet · OCR：CPU';
+    inferTitle = 'GPU 回退 ' + fbCount + ' 次 · CLIP·NudeNet · OCR：CPU（设计固定）'
+      + (data.inference_last_fallback ? ('，最近 ' + data.inference_last_fallback) : '')
+      + (data.inference_last_error ? ('；最近错误：' + data.inference_last_error) : '')
+      + (gpuCooldown > 0 ? ('；冷却剩余 ' + gpuCooldown + ' 秒') : '');
   } else if (!backend && gpuReady) {
     inferMain = '核显 GPU 就绪';
     inferDetail = '空闲待机 · CLIP·NudeNet · OCR：CPU';
+    inferTitle = gpuName ? ('核显就绪（' + gpuName + '）· 空闲待机 · CLIP·NudeNet 懒加载后走 OpenVINO GPU · OCR：CPU') : inferDetail;
   } else {
     inferMain = backendText[backend] || (backend ? '未知' : '尚未加载模型');
     inferDetail = (backend === 'ov-gpu' && gpuName) ? gpuName + ' · CLIP·NudeNet · OCR：CPU' : 'CLIP·NudeNet · OCR：CPU（设计固定）';
+    inferTitle = (backend === 'ov-gpu' && gpuName) ? ('核显（' + gpuName + '）· CLIP·NudeNet 走 OpenVINO GPU · OCR：CPU（设计固定）') : inferDetail;
   }
   setMetric('inference_backend', inferMain, inferDetail);
   // §5.3.2：重探按钮随回退/冷却状态出现或隐藏（服务端首渲染 + 轮询两侧都管）
   const inferCard = document.querySelector('[data-metric="inference_backend"]');
   if (inferCard) {
+    // 复审 P2：诊断细节（最近错误/冷却倒计时）随轮询刷新进 title，不只服务端首渲染。
+    const inferSmall = inferCard.querySelector('small');
+    if (inferSmall) inferSmall.title = inferTitle;
     let retryBtn = inferCard.querySelector('[data-gpu-retry]');
-    if (fbCount > 0 || Number(data.inference_cooldown_seconds || 0) > 0) {
+    // 按钮口径与服务端 dashboard.py 同步：回退/冷却/「GPU 未就绪且当前非 ov-gpu」都可见
+    if (fbCount > 0 || gpuCooldown > 0 || (!gpuReady && backend !== 'ov-gpu')) {
       if (!retryBtn) {
         retryBtn = document.createElement('button');
         retryBtn.type = 'button';
@@ -300,32 +311,9 @@ function bindCardClicks() {
   });
 }
 bindCardClicks();
-// Phase 3 §5.3.2：「重新探测 GPU」——事件委托，服务端渲染与轮询新增的按钮都能接住
-document.addEventListener('click', async (ev) => {
-  const btn = ev.target.closest('[data-gpu-retry]');
-  if (!btn) return;
-  ev.preventDefault();
-  btn.disabled = true;
-  const original = btn.textContent;
-  btn.textContent = '探测中...';
-  try {
-    const csrfInput = document.querySelector('input[name="csrf"]');
-    const body = new URLSearchParams();
-    if (csrfInput) body.set('csrf', csrfInput.value);
-    await tgFetch('/admin/gpu/retry', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Requested-With': 'XMLHttpRequest' },
-      body: body.toString(),
-      admin: true,
-    });
-    btn.textContent = original;
-    btn.disabled = false;
-    await refreshStatus(true);
-  } catch (e) {
-    btn.textContent = '重探失败';
-    setTimeout(() => { btn.textContent = original; btn.disabled = false; }, 3000);
-  }
-});
+// Phase 3 §5.3.2 + 复审 P1：「重新探测 GPU」委托收敛到 ui-http.js 的共享助手
+// （AI 分类页不加载 admin.js，监听必须两页同源）；概览页成功后刷新状态快照。
+tgBindGpuRetry(async () => { await refreshStatus(true); });
 const refreshButton = document.getElementById('refresh-status');
 const refreshLabel = document.getElementById('refresh-label');
 const refreshInterval = 15000;

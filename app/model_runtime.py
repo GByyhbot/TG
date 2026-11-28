@@ -210,6 +210,15 @@ def _ort_cpu_session(path):
     options.add_session_config_entry("session.intra_op.allow_spinning", "0")
     options.add_session_config_entry("session.inter_op.allow_spinning", "0")
     _LAST_BACKEND.update(backend="ort-cpu", path=str(path))
+    # 复审 P1 修复：CPU 会话也登记后端；冷却中的条目保持原状（不覆盖冷却与错误）。
+    _key = _model_key(path)
+    _state = _MODEL_COOLDOWN.get(_key)
+    if _state is None or _state.get("cooldown_until", 0.0) <= time.monotonic():
+        _MODEL_COOLDOWN[_key] = {
+            "cooldown_until": 0.0,
+            "last_error": (_state or {}).get("last_error", ""),
+            "backend": "ort-cpu",
+        }
     return ort.InferenceSession(path, sess_options=options, providers=["CPUExecutionProvider"])
 
 
@@ -313,9 +322,18 @@ def _ov_gpu_session(path):
     except Exception as exc:
         _gpu_fail("%s: %s" % (type(exc).__name__, exc), model_key=key)
         return None
-    _MODEL_COOLDOWN.pop(key, None)
+    # 复审 P1 修复：成功也登记（cooldown_until=0 表示「已就绪」而非冷却中），
+    # 否则 _diagnostics() 的 models 恒为空，AI 页会一直显示「推理模型尚未加载」。
+    _MODEL_COOLDOWN[key] = {"cooldown_until": 0.0, "last_error": "", "backend": "ov-gpu"}
     _GPU_STATE["cooldown_until"] = 0.0
     _GPU_STATE["last_error"] = ""
+    _GPU_STATE["devices"] = list(devices)
+    _GPU_STATE["gpu_available"] = True
+    if not _GPU_STATE.get("gpu_name"):
+        try:
+            _GPU_STATE["gpu_name"] = str(_OV_CORE.get_property("GPU", "FULL_DEVICE_NAME"))
+        except Exception:
+            pass
     _LAST_BACKEND.update(backend="ov-gpu", path=str(path))
     log.info("OpenVINO GPU 会话就绪：%s", path)
     return OVSession(compiled)

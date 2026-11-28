@@ -44,7 +44,8 @@
         if (!next) throw new Error('登录状态或页面已过期，请刷新页面。');
         section.replaceWith(next);
         bindAiValidation();
-        return response.ok;
+        /* 复审 P0 修复：tgFetch 化后不再有 response 变量，片段替换成功即返回 true。 */
+        return true;
       } catch (error) {
         section.classList.remove('is-loading');
         section.removeAttribute('aria-busy');
@@ -57,7 +58,7 @@
       section.classList.add('is-loading');
       section.setAttribute('aria-busy', 'true');
       try {
-        var csrfData = await tgFetch('/admin/csrf', {headers: {'Accept':'application/json'}});
+        var csrfData = await tgFetch('/admin/csrf', {headers: {'Accept':'application/json'}, admin: true});
         var csrfInput = form.querySelector('input[name="csrf"]');
         if (!csrfInput || !csrfData.csrf) throw new Error('无法获取最新页面令牌，请刷新后重试。');
         csrfInput.value = csrfData.csrf;
@@ -114,4 +115,7 @@
     if (event.key === '2') document.getElementById('review-negative')?.click();
     if (event.key.toLowerCase() === 's') document.getElementById('review-skip')?.click();
   });
+// 复审 P1：AI 分类页 include_admin_js=False（不加载 admin.js），重探按钮监听
+// 从 ui-http.js 的共享委托接入；成功后整页刷新，取回最新的各模型后端诊断。
+tgBindGpuRetry(function () { location.reload(); });
 })();

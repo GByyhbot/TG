@@ -154,9 +154,10 @@ def _render_dashboard(status, csrf_token, backups=None):
             inference_title += '；最近错误：' + _infer_err
         if _infer_cd:
             inference_title += '；冷却剩余 %d 秒' % _infer_cd
-    # §5.3.2：「重新探测 GPU」按钮（POST /admin/gpu/retry），回退或冷却期可见
+    # §5.3.2 + 复审 P2：「重新探测 GPU」按钮口径与 admin.js 轮询侧同步——
+    # 回退 / 冷却 / 「GPU 未就绪且当前非 ov-gpu」（如启动探测失败）都可见。
     gpu_retry = ''
-    if _fb > 0 or _infer_cd > 0:
+    if _fb > 0 or _infer_cd > 0 or (_bk != 'ov-gpu' and not _gpu_ready):
         gpu_retry = ('<button type="button" class="btn secondary gpu-retry" data-gpu-retry '
                      'title="清空冷却并重建 OpenVINO Core 后立即重探">重新探测 GPU</button>')
     backup_options = "".join(

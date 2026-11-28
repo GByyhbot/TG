@@ -44,6 +44,7 @@ RUN apt-get update -qq && apt-get install -y --no-install-recommends -qq \
     && dpkg -i /tmp/gpu-debs/*.deb \
     && dpkg --audit \
     && ldconfig \
+    && test -f /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1 \
     && ! ldd /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1 | grep -q "not found" \
     && rm -rf /var/lib/apt/lists/* /tmp/gpu-debs
 

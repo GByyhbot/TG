@@ -128,6 +128,41 @@
     };
   }
 
+  // 复审 P1 修复：「重新探测 GPU」的共享委托（概览页与 AI 分类页两处按钮同源；
+  // AI 页 include_admin_js=False，不加载 admin.js，因此监听必须放在两页共有的 ui-http.js）。
+  // onSuccess 由各页注入：概览页传 refreshStatus，AI 页传整页刷新。
+  var gpuRetryBound = false;
+
+  function tgBindGpuRetry(onSuccess) {
+    if (gpuRetryBound) return;
+    gpuRetryBound = true;
+    document.addEventListener('click', function (ev) {
+      var btn = ev.target.closest('[data-gpu-retry]');
+      if (!btn) return;
+      ev.preventDefault();
+      btn.disabled = true;
+      var original = btn.textContent;
+      btn.textContent = '探测中...';
+      var csrfInput = document.querySelector('input[name="csrf"]');
+      var body = new URLSearchParams();
+      if (csrfInput) body.set('csrf', csrfInput.value);
+      tgFetch('/admin/gpu/retry', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Requested-With': 'XMLHttpRequest' },
+        body: body.toString(),
+        admin: true
+      }).then(function () {
+        btn.textContent = original;
+        btn.disabled = false;
+        if (typeof onSuccess === 'function') onSuccess();
+      }, function () {
+        btn.textContent = '重探失败';
+        setTimeout(function () { btn.textContent = original; btn.disabled = false; }, 3000);
+      });
+    });
+  }
+
   window.tgFetch = tgFetch;
   window.tgPolling = tgPolling;
+  window.tgBindGpuRetry = tgBindGpuRetry;
 })();

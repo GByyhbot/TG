@@ -917,6 +917,7 @@ def build_admin_router(server):
                 metrics24=_ai_metrics.summary(server.data_dir),
                 redis_status=_redis.status(),
                 inference_backend=(server._status() or {}).get('inference_backend'),
+                inference_models=(server._status() or {}).get('inference_models'),
             )))
         except Exception as error:
             log.exception("单图 AI 诊断失败")

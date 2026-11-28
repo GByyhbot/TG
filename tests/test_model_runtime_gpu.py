@@ -27,6 +27,8 @@ from app import model_runtime
 from app import nude_detect
 
 PASSWORD = "gpu-retry-test-password"
+# _fresh_state 会把 _ort_cpu_session patch 成哨兵；登记测试用真实实现，先在导入期捕获。
+_REAL_ORT_CPU_SESSION = model_runtime._ort_cpu_session
 CREDENTIAL = "Basic " + base64.b64encode(("admin:%s" % PASSWORD).encode()).decode("ascii")
 
 
@@ -106,7 +108,10 @@ class ModelIsolationTests(unittest.TestCase):
         second = model_runtime.create_cpu_session("/data/model/cn_clip_visual.onnx")
         self.assertIsInstance(second, model_runtime.OVSession)
         self.assertEqual("ov-gpu", model_runtime.backend_info()["backend"])
-        self.assertNotIn("cn_clip_visual.onnx", model_runtime._MODEL_COOLDOWN)
+        # 复审 P1 修复：成功也登记（cooldown_until=0），models 诊断不再恒为空
+        visual_state = model_runtime._MODEL_COOLDOWN["cn_clip_visual.onnx"]
+        self.assertEqual("ov-gpu", visual_state["backend"])
+        self.assertEqual(0.0, visual_state["cooldown_until"])
         self.assertEqual("320n.onnx", model_runtime.backend_info()["last_error_model"])
 
     def test_cooldown_remaining_is_reported_per_model(self):
@@ -124,6 +129,74 @@ class ModelIsolationTests(unittest.TestCase):
         self.assertEqual(("ort-cpu-sentinel", "/data/model/320n.onnx"), again)
         self.assertIsInstance(model_runtime.create_cpu_session("/data/model/cn_clip_visual.onnx"),
                               model_runtime.OVSession)
+
+
+class BackendRegistrationTests(unittest.TestCase):
+    """复审 P1：GPU 成功与 CPU 回退都必须登记进 models 诊断。"""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        _reset_fake_hardware()
+        self.addCleanup(_install_fake_openvino().stop)
+        for stop in _fresh_state():
+            stop.start()
+            self.addCleanup(stop.stop)
+
+    def test_gpu_success_reports_model_with_ov_gpu_backend(self):
+        model_runtime.create_cpu_session("/data/model/cn_clip_visual.onnx")
+        info = model_runtime.backend_info()
+        self.assertIn("cn_clip_visual.onnx", info["models"])
+        self.assertEqual("ov-gpu", info["models"]["cn_clip_visual.onnx"]["backend"])
+        self.assertEqual(0, info["models"]["cn_clip_visual.onnx"]["cooldown_remaining"])
+        self.assertTrue(info["gpu_available"], "GPU 编译成功后 devices/gpu_available 必须如实更新")
+
+    def test_cpu_fallback_registers_ort_cpu_backend(self):
+        """GPU 失败回退 CPU 后，该模型的 models 条目是 ort-cpu（冷却结束后仍保留登记）。"""
+        import types
+        _CORE_CONFIG["fail_models"] = {"320n.onnx"}
+        fake_ort = types.ModuleType("onnxruntime")
+
+        class _FakeSessionOptions:
+            intra_op_num_threads = 0
+            inter_op_num_threads = 0
+
+            def add_session_config_entry(self, key, value):
+                pass
+
+        fake_ort.SessionOptions = _FakeSessionOptions
+        fake_ort.InferenceSession = lambda path, sess_options=None, providers=None: object()
+        with patch.dict(sys.modules, {"onnxruntime": fake_ort}):
+            # 强制 CPU 路径并恢复真实 _ort_cpu_session（_fresh_state 把它换成了哨兵）
+            with patch.object(model_runtime, "_ort_cpu_session", _REAL_ORT_CPU_SESSION), \
+                 patch.object(model_runtime, "_inference_device", lambda: "cpu"):
+                model_runtime.create_cpu_session("/data/model/320n.onnx")
+        info = model_runtime.backend_info()
+        self.assertEqual("ort-cpu", info["models"]["320n.onnx"]["backend"])
+
+    def test_cooling_entry_is_not_overwritten_by_cpu_registration(self):
+        """冷却中的失败条目不得被 CPU 登记覆盖（冷却期与错误信息要保留）。"""
+        import types
+        _CORE_CONFIG["fail_models"] = {"320n.onnx"}
+        fake_ort = types.ModuleType("onnxruntime")
+
+        class _FakeSessionOptions:
+            intra_op_num_threads = 0
+            inter_op_num_threads = 0
+
+            def add_session_config_entry(self, key, value):
+                pass
+
+        fake_ort.SessionOptions = _FakeSessionOptions
+        fake_ort.InferenceSession = lambda path, sess_options=None, providers=None: object()
+        with patch.dict(sys.modules, {"onnxruntime": fake_ort}):
+            with patch.object(model_runtime, "_ort_cpu_session", _REAL_ORT_CPU_SESSION), \
+                 patch.object(model_runtime, "_inference_device", lambda: "auto"):
+                model_runtime.create_cpu_session("/data/model/320n.onnx")
+        state = model_runtime._MODEL_COOLDOWN["320n.onnx"]
+        self.assertGreater(state["cooldown_until"], 0.0, "冷却截止被 CPU 登记清掉了")
+        self.assertIn("模拟编译失败", state["last_error"])
+        self.assertEqual("ort-cpu", state["backend"])
 
 
 class DeviceFailureTests(unittest.TestCase):
