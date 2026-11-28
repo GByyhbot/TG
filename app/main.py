@@ -1829,6 +1829,7 @@ async def send_daily_report():
 async def admin_status_snapshot():
     from .ai_jobs import queue_summary
     from .model_runtime import backend_info
+    _gpu_diag = backend_info()  # Phase 1：一次取齐 GPU 诊断，快照内多个字段共享同一读数
     database_ok = False
     library_stats = {
         "total": {
@@ -2025,9 +2026,16 @@ async def admin_status_snapshot():
             DB, paused=ai_classify_paused() or not get_ai_classify_cfg().get('enabled', True),
             reason=BACKGROUND_JOBS.get('AI 自动分类', {}).get('detail', '')
             if BACKGROUND_JOBS.get('AI 自动分类', {}).get('state') == 'queued' else '') if database_ok else {}),
-        "inference_backend": backend_info().get("backend"),
-        "inference_fallback_count": backend_info().get("fallback_count", 0),
-        "inference_last_fallback": backend_info().get("last_fallback_at", ""),
+        "inference_backend": _gpu_diag.get("backend"),
+        "inference_fallback_count": _gpu_diag.get("fallback_count", 0),
+        "inference_last_fallback": _gpu_diag.get("last_fallback_at", ""),
+        # Phase 1 GPU 诊断透出（只读字段）：设备枚举 / 就绪态 / 最近错误 / 冷却倒计时。
+        "inference_devices": _gpu_diag.get("available_devices", []),
+        "inference_gpu_available": bool(_gpu_diag.get("gpu_available")),
+        "inference_gpu_name": _gpu_diag.get("gpu_name", ""),
+        "inference_last_error": _gpu_diag.get("last_error", ""),
+        "inference_cooldown_seconds": int(_gpu_diag.get("cooldown_remaining", 0)),
+        "inference_models": _gpu_diag.get("models", {}),
         "quota": {
             "today_downloads": _today_downloads,
             "daily_limit": DOWNLOAD_LIMITER.limits.get("day", 0),
@@ -3430,6 +3438,17 @@ async def main():
     # 进入「保持运行」之前还会再装一次，因为 webapi/botproxy 的 uvicorn 与
     # telethon 在此期间可能被拉起，谁最后登记谁生效。
     install_shutdown_handlers(main_loop)
+
+    # Phase 1：开机空闲态也准确知道 GPU 是否就绪。后台线程轻量探测（Core 构造 +
+    # 设备枚举，不加载模型），失败只写诊断字段，绝不影响启动。
+    def _probe_gpu_once():
+        try:
+            from .model_runtime import probe_gpu_status
+            probe_gpu_status()
+        except Exception:
+            log.warning("启动期 GPU 探测失败（不影响运行）", exc_info=True)
+
+    threading.Thread(target=_probe_gpu_once, name="gpu-probe", daemon=True).start()
 
     if admin_server is not None:
         ADMIN_SERVER = admin_server

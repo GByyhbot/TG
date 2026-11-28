@@ -5,7 +5,10 @@ ENV PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     MALLOC_ARENA_MAX=2 \
     MALLOC_TRIM_THRESHOLD_=131072 \
-    TZ=Asia/Shanghai
+    TZ=Asia/Shanghai \
+    XDG_CACHE_HOME=/data/ov_cache/xdg \
+    NEO_CACHE_DIR=/data/ov_cache/neo \
+    NEO_CACHE_PERSISTENT=1
 
 # opencv-python（rapidocr OCR 依赖）与 OpenVINO Runtime 所需的系统运行库；apt 源切清华镜像加速
 RUN sed -i 's|deb.debian.org|mirrors.tuna.tsinghua.edu.cn|g; s|security.debian.org|mirrors.tuna.tsinghua.edu.cn/debian-security|g' /etc/apt/sources.list.d/debian.sources 2>/dev/null || true; \
@@ -33,10 +36,16 @@ COPY app /app/app
 # deb 来源 https://github.com/intel/compute-runtime/releases/tag/26.35.39758.10，sha256 已核对；
 # 重新拉取/校验用 scripts/fetch_gpu_debs.sh（URL + sha256 清单，含 ghfast.top 镜像回退）。
 COPY vendor/gpu/*.deb /tmp/gpu-debs/
+# GPU deb 安装层：&& 串联 + 不静默吞错（原分号写法会让 apt/dpkg 失败被静默跳过，
+# 镜像里只剩一套残缺驱动，运行期才发现）。安装后自检：dpkg --audit 无半装包、
+# libze_intel_gpu.so.1 依赖全部可解析——驱动残缺时构建立即失败。
 RUN apt-get update -qq && apt-get install -y --no-install-recommends -qq \
-      libze1 ocl-icd-libopencl1 >/dev/null 2>&1; \
-    dpkg -i /tmp/gpu-debs/*.deb >/dev/null 2>&1; \
-    ldconfig && rm -rf /var/lib/apt/lists/* /tmp/gpu-debs
+      libze1 ocl-icd-libopencl1 \
+    && dpkg -i /tmp/gpu-debs/*.deb \
+    && dpkg --audit \
+    && ldconfig \
+    && ! ldd /usr/lib/x86_64-linux-gnu/libze_intel_gpu.so.1 | grep -q "not found" \
+    && rm -rf /var/lib/apt/lists/* /tmp/gpu-debs
 
 # read_only 根文件系统下运行时 /root 不可写：预置 OpenVINO telemetry opt-out 文件
 # （内容 0 = DECLINED），消除 “Failed to create openvino_telemetry file” 告警并关闭遥测。

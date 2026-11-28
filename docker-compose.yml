@@ -64,6 +64,12 @@
       TG_AUTH_2FA: ${TG_AUTH_2FA:-}
       TG_CONFIG: /app/config/config.yaml
       TG_DATA_DIR: /data
+      # Intel NEO/OpenCL 编译缓存：只读根文件系统下 HOME=/home/tgapp 不可写，
+      # 显式指到持久数据卷；model_runtime._prepare_neo_cache 会在运行期校验
+      # 真实可写性，不可写时进程内降级 /tmp，不让缓存问题变成 GPU 故障。
+      XDG_CACHE_HOME: /data/ov_cache/xdg
+      NEO_CACHE_DIR: /data/ov_cache/neo
+      NEO_CACHE_PERSISTENT: "1"
 
     volumes:
       # H-04：配置挂目录而不是单文件。rootfs 只读时，单文件 bind 的父目录 /app 不可写，

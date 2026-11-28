@@ -9,8 +9,12 @@
 性能：N100 CPU 单张约 30-65ms；模型懒加载、会话复用。
 """
 
+import logging
+
 import numpy as np
 from PIL import Image
+
+log = logging.getLogger("nude_detect")
 
 CLASSES = [
     "FEMALE_GENITALIA_EXPOSED", "FEMALE_GENITALIA_COVERED", "MALE_GENITALIA_EXPOSED",
@@ -82,4 +86,7 @@ def _detect_nude(path, model_path, floor):
                 result[CLASSES[ci]] = m
         return result
     except Exception:
+        # 不再静默吞错：GPU/推理异常（设备丢失、会话失效、前处理崩溃）必须留痕，
+        # 否则「标签没打出来」永远查不到原因。
+        log.warning("NudeNet 推理失败（%s）", model_path, exc_info=True)
         return {}

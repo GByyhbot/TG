@@ -23,7 +23,7 @@ import html
 import logging
 import os
 import time
-from urllib.parse import parse_qs, quote, urlencode
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -469,6 +469,31 @@ def build_admin_router(server):
         except LoginRequired:
             return _secured(JSONResponse(content={"error": "需要登录"}, status_code=401))
         return _secured(JSONResponse(content=server._status()))
+
+    @router.post("/admin/gpu/retry")
+    async def admin_gpu_retry(request: Request):
+        """Phase 1：重新探测 GPU（清空冷却 + 重建 Core + 立即重探），返回诊断字典。
+
+        管理会话鉴权 + CSRF 校验 + 同源校验（Origin 存在时必须与 Host 一致）；
+        探测走线程池，不阻塞事件循环。"""
+        try:
+            _require_auth(request)
+        except LoginRequired:
+            return _secured(JSONResponse(content={"error": "需要登录"}, status_code=401))
+        origin = request.headers.get("origin", "")
+        if origin:
+            origin_host = urlsplit(origin).netloc
+            if origin_host and origin_host != request.headers.get("host", ""):
+                return _secured(JSONResponse(content={"error": "跨源请求被拒绝"}, status_code=403))
+        try:
+            form = await _handle_post(request)
+            _check_csrf(form, request)
+        except Exception as error:
+            return _secured(JSONResponse(
+                content={"error": str(error) or "CSRF 校验失败"}, status_code=403))
+        from . import model_runtime
+        diag = await asyncio.to_thread(model_runtime.reset_gpu_cooldown)
+        return _secured(JSONResponse(content={"ok": True, "gpu": diag}))
 
     @router.get("/admin/categories")
     def admin_categories_page(request: Request):
