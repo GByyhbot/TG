@@ -305,6 +305,16 @@ for name in ('cn_clip_visual.onnx', '320n.onnx', 'cn_clip_text.onnx'):
 "
 ```
 
+> **勘误（2026-11-28 首次实跑后补）**：上面的探针对**动态维度**喂 1
+> （`d.get_length() if d.is_static else 1`）。320n.onnx 的输入是全动态
+> `[batch,3,height,width]`，喂 `[1,3,1,1]` 时 5 层 FPN 的 Resize/Concat 必然崩
+> （OpenVINO GPU/CPU 与 onnxruntime 三路全部报形状错误）——**动态形状模型的
+> 「GPU FAILED」是探针伪影，不构成结论**。判读规则：compile 过、infer 挂的模型，
+> 必须再用该模型的真实输入形状复测（NudeNet 为 [1,3,320,320]）才能定论。
+> 真实尺寸复测结果：OpenVINO GPU 仍失败（"to_shape was called on a dynamic
+> shape"，GPU 插件不吃这个动态形状图），OpenVINO CPU 318ms OK、onnxruntime CPU
+> 169ms OK → 结论为 GPU 插件特有缺陷，按 `_GPU_EXCLUDED_MODELS` 排除走 CPU。
+
 ### 6.2 发布上线后验收（在 fnOS 项目目录 `/vol1/1000/TG` 执行）
 
 ```bash

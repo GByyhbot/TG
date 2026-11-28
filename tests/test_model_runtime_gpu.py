@@ -92,16 +92,16 @@ class ModelIsolationTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        _reset_fake_hardware(fail_models={"320n.onnx"})
+        _reset_fake_hardware(fail_models={"cn_clip_text.onnx"})
         self.addCleanup(_install_fake_openvino().stop)
         for stop in _fresh_state():
             stop.start()
             self.addCleanup(stop.stop)
 
     def test_single_model_failure_cools_only_itself(self):
-        first = model_runtime.create_cpu_session("/data/model/320n.onnx")
-        self.assertEqual(("ort-cpu-sentinel", "/data/model/320n.onnx"), first)
-        self.assertIn("320n.onnx", model_runtime._MODEL_COOLDOWN)
+        first = model_runtime.create_cpu_session("/data/model/cn_clip_text.onnx")
+        self.assertEqual(("ort-cpu-sentinel", "/data/model/cn_clip_text.onnx"), first)
+        self.assertIn("cn_clip_text.onnx", model_runtime._MODEL_COOLDOWN)
         self.assertEqual(1, model_runtime.backend_info()["fallback_count"])
 
         # 同一进程、同一设备：另一个模型不受连坐，直接拿到 GPU 会话。
@@ -112,21 +112,21 @@ class ModelIsolationTests(unittest.TestCase):
         visual_state = model_runtime._MODEL_COOLDOWN["cn_clip_visual.onnx"]
         self.assertEqual("ov-gpu", visual_state["backend"])
         self.assertEqual(0.0, visual_state["cooldown_until"])
-        self.assertEqual("320n.onnx", model_runtime.backend_info()["last_error_model"])
+        self.assertEqual("cn_clip_text.onnx", model_runtime.backend_info()["last_error_model"])
 
     def test_cooldown_remaining_is_reported_per_model(self):
-        model_runtime.create_cpu_session("/data/model/320n.onnx")
+        model_runtime.create_cpu_session("/data/model/cn_clip_text.onnx")
         info = model_runtime.backend_info()
-        self.assertIn("320n.onnx", info["models"])
-        self.assertGreaterEqual(info["models"]["320n.onnx"]["cooldown_remaining"],
+        self.assertIn("cn_clip_text.onnx", info["models"])
+        self.assertGreaterEqual(info["models"]["cn_clip_text.onnx"]["cooldown_remaining"],
                                 model_runtime.GPU_COOLDOWN_SECONDS - 5)
-        self.assertEqual("ort-cpu", info["models"]["320n.onnx"]["backend"])
+        self.assertEqual("ort-cpu", info["models"]["cn_clip_text.onnx"]["backend"])
 
     def test_model_cooldown_blocks_only_that_model(self):
-        model_runtime.create_cpu_session("/data/model/320n.onnx")
-        # 冷却期内：320n 直接走 CPU，不再尝试编译；visual 依旧 GPU。
-        again = model_runtime.create_cpu_session("/data/model/320n.onnx")
-        self.assertEqual(("ort-cpu-sentinel", "/data/model/320n.onnx"), again)
+        model_runtime.create_cpu_session("/data/model/cn_clip_text.onnx")
+        # 冷却期内：该模型直接走 CPU，不再尝试编译；visual 依旧 GPU。
+        again = model_runtime.create_cpu_session("/data/model/cn_clip_text.onnx")
+        self.assertEqual(("ort-cpu-sentinel", "/data/model/cn_clip_text.onnx"), again)
         self.assertIsInstance(model_runtime.create_cpu_session("/data/model/cn_clip_visual.onnx"),
                               model_runtime.OVSession)
 
@@ -154,7 +154,7 @@ class BackendRegistrationTests(unittest.TestCase):
     def test_cpu_fallback_registers_ort_cpu_backend(self):
         """GPU 失败回退 CPU 后，该模型的 models 条目是 ort-cpu（冷却结束后仍保留登记）。"""
         import types
-        _CORE_CONFIG["fail_models"] = {"320n.onnx"}
+        _CORE_CONFIG["fail_models"] = {"cn_clip_text.onnx"}
         fake_ort = types.ModuleType("onnxruntime")
 
         class _FakeSessionOptions:
@@ -170,14 +170,14 @@ class BackendRegistrationTests(unittest.TestCase):
             # 强制 CPU 路径并恢复真实 _ort_cpu_session（_fresh_state 把它换成了哨兵）
             with patch.object(model_runtime, "_ort_cpu_session", _REAL_ORT_CPU_SESSION), \
                  patch.object(model_runtime, "_inference_device", lambda: "cpu"):
-                model_runtime.create_cpu_session("/data/model/320n.onnx")
+                model_runtime.create_cpu_session("/data/model/cn_clip_text.onnx")
         info = model_runtime.backend_info()
-        self.assertEqual("ort-cpu", info["models"]["320n.onnx"]["backend"])
+        self.assertEqual("ort-cpu", info["models"]["cn_clip_text.onnx"]["backend"])
 
     def test_cooling_entry_is_not_overwritten_by_cpu_registration(self):
         """冷却中的失败条目不得被 CPU 登记覆盖（冷却期与错误信息要保留）。"""
         import types
-        _CORE_CONFIG["fail_models"] = {"320n.onnx"}
+        _CORE_CONFIG["fail_models"] = {"cn_clip_text.onnx"}
         fake_ort = types.ModuleType("onnxruntime")
 
         class _FakeSessionOptions:
@@ -192,11 +192,37 @@ class BackendRegistrationTests(unittest.TestCase):
         with patch.dict(sys.modules, {"onnxruntime": fake_ort}):
             with patch.object(model_runtime, "_ort_cpu_session", _REAL_ORT_CPU_SESSION), \
                  patch.object(model_runtime, "_inference_device", lambda: "auto"):
-                model_runtime.create_cpu_session("/data/model/320n.onnx")
-        state = model_runtime._MODEL_COOLDOWN["320n.onnx"]
+                model_runtime.create_cpu_session("/data/model/cn_clip_text.onnx")
+        state = model_runtime._MODEL_COOLDOWN["cn_clip_text.onnx"]
         self.assertGreater(state["cooldown_until"], 0.0, "冷却截止被 CPU 登记清掉了")
         self.assertIn("模拟编译失败", state["last_error"])
         self.assertEqual("ort-cpu", state["backend"])
+
+
+class GpuExclusionTests(unittest.TestCase):
+    """§6.1 采样发现（2026-11-28 fnOS）：320n 动态形状模型在 OpenVINO GPU run 期
+    必炸（"to_shape was called on a dynamic shape"），且崩溃不经过会话创建路径、
+    冷却机制兜不住。排除名单让它固定走 onnxruntime CPU 回退。"""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        _reset_fake_hardware()  # GPU 健康、无失败名单——排除必须独立于冷却生效
+        self.addCleanup(_install_fake_openvino().stop)
+        for stop in _fresh_state():
+            stop.start()
+            self.addCleanup(stop.stop)
+
+    def test_excluded_model_never_touches_gpu(self):
+        sess = model_runtime.create_cpu_session("/data/model/320n.onnx")
+        self.assertEqual(("ort-cpu-sentinel", "/data/model/320n.onnx"), sess)
+        self.assertEqual([], _FakeCore.instances, "被排除的模型不应触发任何 GPU 会话创建")
+
+    def test_exclusion_does_not_affect_other_models(self):
+        self.assertIsInstance(
+            model_runtime.create_cpu_session("/data/model/cn_clip_visual.onnx"),
+            model_runtime.OVSession)
+        self.assertEqual("ov-gpu", model_runtime.backend_info()["backend"])
 
 
 class DeviceFailureTests(unittest.TestCase):

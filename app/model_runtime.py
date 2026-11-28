@@ -22,6 +22,16 @@ _GPU_STATE = {"cooldown_until": 0.0, "last_error": "", "fallback_count": 0, "las
 # 按模型的独立冷却：单模型（如 cn_clip_text.onnx）编译失败只冷却它自己，
 # 不再连坐其它模型（原单桶设计的核心缺陷）。
 _MODEL_COOLDOWN = {}
+
+# GPU 排除名单（2026-11-28 fnOS 实测，REFACTOR_AND_GPU_PLAN §6.1 采样）：
+# 320n.onnx（YOLO-NAS）输入全动态 [batch,3,height,width]，OpenVINO GPU 在真实
+# 输入 [1,3,320,320] 推断时报 "to_shape was called on a dynamic shape"
+#（compile 能过、run 必炸，且崩溃发生在 run 期——不经过会话创建路径，冷却机制
+# 兜不住）；同机实测 OpenVINO CPU（318ms）与 onnxruntime CPU（169ms）均正常。
+# 生产 inference_device: gpu 下 NudeNet 自 2026-11-21 起每次 GPU 推断都在 run
+# 时崩溃、被 _detect_nude 静默吞掉（融合标签已静默失效）。GPU 会话创建处直接
+# 排除，让 320n 固定走 onnxruntime CPU——等价于既有「GPU 不可用」回退路径。
+_GPU_EXCLUDED_MODELS = frozenset({"320n.onnx"})
 _OV_CORE = None
 _LAST_BACKEND = {"backend": None, "path": None}
 _DEVICE_CFG_CACHE = {"value": None, "at": 0.0}
@@ -289,6 +299,8 @@ def _ov_gpu_session(path):
     GPU）才全模型冷却并重置 _OV_CORE，冷却到期后重建全新 Core。
     缓存目录不可写只降级为无缓存编译，不会当作 GPU 故障。"""
     key = _model_key(path)
+    if key in _GPU_EXCLUDED_MODELS:
+        return None
     now = time.monotonic()
     if now < _GPU_STATE.get("cooldown_until", 0.0) or _model_cooldown_remaining(key, now) > 0.0:
         return None
