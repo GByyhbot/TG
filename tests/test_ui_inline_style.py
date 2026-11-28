@@ -81,6 +81,9 @@ def sources():
 
 
 SRC = sources()
+# Phase 3 视图层拆分：admin 渲染源在 views/，合并进 admin.py 槽位
+SRC["app/admin.py"] = SRC["app/admin.py"] + chr(10).join(
+    p.read_text(encoding="utf-8") for p in sorted((ROOT / "app" / "views").glob("*.py")))
 UI_CSS = read("app/static/ui.css")
 ADMIN_CSS = read("app/static/admin.css")
 
@@ -163,12 +166,12 @@ class TableWidthTests(unittest.TestCase):
         self.assertIn("table-layout:fixed", rules_of(".export-table", ADMIN_CSS)[0])
         for n, width in ((1, "45%"), (2, "25%"), (3, "30%")):
             body = rules_of(f".export-table th:nth-child({n})", ADMIN_CSS)
-            self.assertEqual([b.strip() for b in body], [f"width:{width}"])
+            self.assertEqual([b.strip().rstrip(chr(59)) for b in body], [f"width:{width}"])
 
     def test_label_editor_widths_do_not_leak_to_the_evaluation_table(self):
         self.assertIn('<table class="ai-label-table ai-label-editor">', SRC["app/admin.py"])
         for n, width in ((1, "18%"), (2, "52%"), (3, "14%"), (4, "16%")):
-            self.assertEqual([b.strip() for b in rules_of(f".ai-label-editor th:nth-child({n})", ADMIN_CSS)],
+            self.assertEqual([b.strip().rstrip(chr(59)) for b in rules_of(f".ai-label-editor th:nth-child({n})", ADMIN_CSS)],
                              [f"width:{width}"])
         self.assertEqual(rules_of(".ai-label-table th:nth-child(1)", ADMIN_CSS), [],
                          "列宽写成 .ai-label-table 会污染 7 列的评估表")

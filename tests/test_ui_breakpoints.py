@@ -9,7 +9,11 @@
 `--shell-topbar-h/--shell-subtabs-h`（可在媒体查询内重定义）。
 """
 import re
+import sys
 import unittest
+
+sys.path.insert(0, str(__import__('pathlib').Path(__file__).resolve().parent))
+from _css import iter_rules
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -63,7 +67,10 @@ class UiBreakpointTests(unittest.TestCase):
         self.assertIn('@media (max-width: 760px)', tokens)
         admin = (ROOT / 'app' / 'static' / 'admin.css').read_text(encoding='utf-8')
         self.assertNotIn('scroll-margin-top:72px', admin)
-        self.assertIn('.toolbar { position:sticky; top:calc(var(--shell-h)', admin)
+        # Phase 3 §5.2：结构化断言（多行格式化后不再匹配单行字面量）
+        self.assertTrue(any('position:sticky' in d and any(x.startswith('top:calc(var(--shell-h)') for x in d)
+                            for ctx, sel, d in iter_rules(admin) if sel == '.toolbar'),
+                            '.toolbar 吸顶偏移未走壳层高度变量')
 
 
 if __name__ == '__main__':

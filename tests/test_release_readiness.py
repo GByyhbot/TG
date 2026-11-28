@@ -76,7 +76,7 @@ class TestSuiteDependencyTests(unittest.TestCase):
                 for match in re.finditer(r'-v "\$STAGE/([\w.]+\.py):/app/\1:ro"', script)}
 
     def test_tests_import_only_image_dependencies(self):
-        local = {"app", "tests"} | self.mounted_root_modules()
+        local = {"app", "tests", "_css"} | self.mounted_root_modules()  # _css：tests/ 内本地助手（纯 stdlib）
         offenders = {}
         for name in sorted(os.listdir(TESTS_DIR)):
             if not name.endswith(".py"):

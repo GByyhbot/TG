@@ -10,7 +10,11 @@
 """
 
 import re
+import sys
 import unittest
+
+sys.path.insert(0, str(__import__('pathlib').Path(__file__).resolve().parent))
+from _css import iter_rules, rules_of
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -87,7 +91,9 @@ class MappingTests(unittest.TestCase):
 
     def test_switch_knob_uses_text_main(self):
         self.assertIn(".switch i::after {", ADMIN_CSS)
-        self.assertIn("background:var(--text-main); box-shadow:var(--shadow-1)", ADMIN_CSS)
+        self.assertTrue(any("background:var(--text-main)" in d and "box-shadow:var(--shadow-1)" in d
+                            for ctx, sel, d in iter_rules(ADMIN_CSS) if sel == ".switch i::after"),
+                        ".switch i::after 的底色/投影声明缺失")
 
     def test_shadows_use_the_three_step_scale(self):
         for selector in (".export-card:hover", ".junk-card", ".rule-row", ".picker-panel",
@@ -98,15 +104,21 @@ class MappingTests(unittest.TestCase):
 
     def test_junk_lightbox_is_themed(self):
         """灯箱以前是「深色字面量孤岛」，浅色主题下白图标压浅底根本看不见。"""
-        self.assertIn(".junk-lightbox{", ADMIN_CSS)
-        self.assertIn("background:color-mix(in srgb,var(--bg-base) 92%,transparent)", ADMIN_CSS)
-        self.assertIn("border:1px solid var(--border-strong);background:var(--bg-raised);"
-                      "color:var(--text-main)", ADMIN_CSS)
-        self.assertIn(".junk-lightbox .jl-cap{color:var(--text-sub)", ADMIN_CSS)
+        # Phase 3 §5.2：多行格式化后改结构化断言（口径不变）
+        self.assertTrue(rules_of(".junk-lightbox", ADMIN_CSS), ".junk-lightbox 规则缺失")
+        self.assertTrue(any("background:color-mix(in srgb,var(--bg-base) 92%,transparent)" in d
+                            for ctx, sel, d in iter_rules(ADMIN_CSS) if sel == ".junk-lightbox"))
+        self.assertTrue(any("border:1px solid var(--border-strong)" in d
+                            and "background:var(--bg-raised)" in d and "color:var(--text-main)" in d
+                            for ctx, sel, d in iter_rules(ADMIN_CSS)
+                            if sel.startswith(".junk-lightbox") and "border-strong" in chr(59).join(d)))
+        self.assertTrue(any("color:var(--text-sub)" in d
+                            for ctx, sel, d in iter_rules(ADMIN_CSS) if sel == ".junk-lightbox .jl-cap"))
 
     def test_detection_review_button_has_no_dark_fallback(self):
-        self.assertIn(".detection-actions .detection-review{color:var(--text);"
-                      "background:var(--primary-soft)}", ADMIN_CSS)
+        self.assertEqual(
+            [["color:var(--text)", "background:var(--primary-soft)"]],
+            rules_of(".detection-actions .detection-review", ADMIN_CSS))
 
 
 if __name__ == "__main__":

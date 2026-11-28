@@ -38,6 +38,8 @@ PORTAL_JS = (STATIC_DIR / "portal.js").read_text(encoding="utf-8")
 TG_LOGIN_JS = (STATIC_DIR / "tg-login.js").read_text(encoding="utf-8")
 # M11：图库检测页的脚本外移成静态文件，行为断言跟着换来源（封装层要求不变）。
 ADMIN_JUNK_JS = (STATIC_DIR / "admin-junk.js").read_text(encoding="utf-8")
+ADMIN_STATS_JS = (STATIC_DIR / "admin-stats.js").read_text(encoding="utf-8")
+ADMIN_AI_JS = (STATIC_DIR / "admin-ai.js").read_text(encoding="utf-8")
 
 # 静态页写死 `<script src="/ui-http.js">`，Python 模块串在导入时被改写成 `?v=xxxxxxxx`
 SCRIPT_TAG = re.compile(r'<script src="/ui-http\.js(\?v=[0-9a-f]{8})?"></script>')
@@ -101,7 +103,7 @@ class PageWiringTests(unittest.TestCase):
 
     def test_ui_http_is_part_of_admin_shell_bundle(self):
         self.assertIn("UI_HTTP_JS_VERSION = _static_rev(\"ui-http.js\")",
-                      (ROOT / "app" / "admin.py").read_text(encoding="utf-8"))
+                      (ROOT / "app" / "views" / "shell.py").read_text(encoding="utf-8"))
 
 
 class NoBareFetchTests(unittest.TestCase):
@@ -113,6 +115,12 @@ class NoBareFetchTests(unittest.TestCase):
 
 
 class PollingTests(unittest.TestCase):
+    def test_stats_and_ai_scripts_use_tgfetch(self):
+        """Phase 3 §5.3.1：admin-stats / admin-ai 的自写 fetch 收口到 window.tgFetch。"""
+        for name, src in (("admin-stats.js", ADMIN_STATS_JS), ("admin-ai.js", ADMIN_AI_JS)):
+            self.assertNotIn("fetch(", src, f"{name} 仍有裸 fetch（应收口 tgFetch）")
+            self.assertIn("tgFetch(", src, f"{name} 未接入 tgFetch")
+
     def test_no_hand_rolled_set_interval_polling(self):
         for name, src in (("图库检测", JUNK_HTML), ("TG 登录", LOGIN_HTML + TG_LOGIN_JS),
                           ("门户", INDEX_HTML + PORTAL_JS), ("回收站", TRASH_HTML),

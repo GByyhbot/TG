@@ -154,3 +154,43 @@ M18 已把 admin.css 的控件规则全部锚定成 `:where(form,.ui-form) input
 「uvicorn 线程 + `urllib.request`」：镜像只 pin `fastapi==0.115.12`，`httpx` 在未安装的
 `standard` extra 里，顶层 `import httpx` 会让候选镜像门禁直接 `ModuleNotFoundError`。口径与
 `test_gallery_http.py` 一致，断言内容（200、字节与磁盘相同、`no-cache`、`Service-Worker-Allowed: /`）不变。
+
+## 8. Phase 3 口径（2026-11-28 · REFACTOR_AND_GPU_PLAN §5）
+
+### 8.1 admin.css 分节格式化
+
+43 行单行多规则压缩残余与历史 4 空格缩进统一为 2 空格多行结构（每条声明一行、声明文本逐字保留），
+按地标选择器插入九个分节横幅（Shell / Dashboard Cards / GPU Status / Forms & Categories / Tables /
+AI & Validation / Stats Charts / Junk & Lightbox / Responsive）。语义等价以双口径对拍钉住：
+格式化前后解析出的「(选择器, 声明多重集合)」逐条相等（唯一刻意差异：`.hour-cell i` 补 `flex:none`，
+修复柱高被 flex 压平的历史缺陷，§5.2.2）。假设旧单行写法的护栏全部升级为
+`tests/_css.py` 的结构化断言（`iter_rules` / `rules_of` / `media_rules_of`）。
+
+### 8.2 表格基座收敛的评估结论（未采纳）
+
+§5.2.2 建议管理台表格统一采用 ui.css `.ui-table-wrap`/`.ui-table` 基座。评估后**暂不执行**：
+ui.css 的 th/td 内边距（`var(--space-3)`）与 admin 既有 `10px 8px` 不同，直接套基座会改像素（违反红线 4）；
+逐表覆写又退化成「类名仪式 + 零清理」。且 admin.css 的表格基线来自裸元素规则 `table{}`/`th,td{}`，
+被概览页未收敛的表格共用，无法局部摘除。维持现状，待批次 9 拆层时一并处理。
+
+### 8.3 tgFetch 收口
+
+`admin-stats.js` 与 `admin-ai.js` 的自写 fetch 迁入 `window.tgFetch`（admin.js 的状态轮询保持既有三段
+文本契约不动）。admin-ai 的片段加载用 `raw: true` 取 HTML、`admin: true` 让 401 统一跳登录页；
+`cache:'no-store'` 不再由 fetch 侧传，admin 响应头本身是 no-store。护栏：`test_ui_http_wiring.py`
+新增两文件「零裸 fetch + 必用 tgFetch」断言；`test_admin.py` 的 analytics 契约同步换 tgFetch 版本。
+
+### 8.4 GPU 诊断 UI 契约
+
+概览「推理设备」卡三态：`ov-gpu` 主值带型号进 title；`backend 为空且 inference_gpu_available` 显示
+「核显 GPU 就绪 · 空闲待机」（消除「尚未加载模型」误判）；回退状态保留既有契约文案
+`GPU 回退 %d 次 · CLIP·NudeNet · OCR：CPU`，title 追加最近错误与冷却倒计时，卡片内出现
+「重新探测 GPU」按钮（服务端渲染 + admin.js 轮询两侧同步出现/隐藏）。AI 分类页新增各模型实时后端
+（`status.inference_models`）与同款重探入口；图库检测页标注「OCR 固定使用 CPU 子进程」；
+门户推理行支持空闲待机文案。护栏：`tests/test_gpu_diagnostics_ui.py` 12 项。
+
+### 8.5 auth.css 双 scope
+
+TG 登录页（`body.tg-auth`）与控制台登录页（`body.admin-login`）共用 `auth.css`：两页逐字相同的规则
+（box-sizing、@keyframes ui-shake、品牌光晕背景）共享一份，`.brand`/`.field`/h1/输入高度等原值不同的
+规则按页面 scope，零视觉变化；两页页内 `<style>` 均摘除，占位符（`__ERROR__` 等）不动。

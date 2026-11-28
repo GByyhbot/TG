@@ -29,11 +29,15 @@
       section.setAttribute('aria-busy', 'true');
       try {
         options = options || {};
-        options.credentials = 'same-origin';
-        options.cache = 'no-store';
-        options.headers = Object.assign({'Accept':'text/html','X-TG-Fragment':'ai-validation'}, options.headers || {});
-        var response = await fetch(url, options);
-        var text = await response.text();
+        /* Phase 3 §5.3.1：收口 tgFetch（raw 取 HTML 片段；401 统一跳登录页；
+           片段新鲜度由服务端 admin 页的 no-store 头兜底，不再传 fetch cache）。 */
+        var text = await tgFetch(url, {
+          method: options.method || 'GET',
+          headers: Object.assign({'Accept':'text/html','X-TG-Fragment':'ai-validation'}, options.headers || {}),
+          body: options.body,
+          raw: true,
+          admin: true
+        });
         var template = document.createElement('template');
         template.innerHTML = text.trim();
         var next = template.content.querySelector('#ai-validation');
@@ -53,11 +57,7 @@
       section.classList.add('is-loading');
       section.setAttribute('aria-busy', 'true');
       try {
-        var csrfResponse = await fetch('/admin/csrf', {
-          headers: {'Accept':'application/json'}, credentials:'same-origin', cache:'no-store'
-        });
-        if (!csrfResponse.ok) throw new Error('登录状态已过期，请刷新页面。');
-        var csrfData = await csrfResponse.json();
+        var csrfData = await tgFetch('/admin/csrf', {headers: {'Accept':'application/json'}});
         var csrfInput = form.querySelector('input[name="csrf"]');
         if (!csrfInput || !csrfData.csrf) throw new Error('无法获取最新页面令牌，请刷新后重试。');
         csrfInput.value = csrfData.csrf;

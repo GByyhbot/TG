@@ -78,7 +78,10 @@ flowchart LR
 
 - `webapi.py`：API 和页面路由，以及资源访问控制。
 - `gallery_html.py`、`index_html.py`、`login_html.py`：页面模板。
-- `admin_web.py`、`admin.py`：管理路由与页面渲染。
+- `admin_web.py`：管理路由与页面渲染。
+- `admin.py`：管理台业务层（AdminServer、表单解析、配置读写）；HTML 渲染函数自 2026-11-28 拆至 `views/` 包（`shell` 外壳与转义助手 / `dashboard` 概览与页面分发 / `categories` 分类配置 / `ai` AI 分类评估 / `tools` 统计·API·导出·标签规则·图库检测），并从 admin.py re-export 保持既有 import 面貌。
+- `views/shell.py` 的 `esc()`：视图层插值转义唯一入口（html.escape(value, quote=True) 直通包装）。
+- `model_runtime.py`：会话工厂之外含 GPU 诊断接口 `probe_gpu_status` / `reset_gpu_cooldown`（按模型隔离冷却 + 设备级冷却两级），`POST /admin/gpu/retry` 为管理台重探入口。
 - `notify.py`：启动、恢复、错误和日报通知。
 - `healthcheck.py`：Docker 健康检查入口。
 - `preflight.py`：发布前数据库副本迁移检查。
@@ -217,7 +220,7 @@ AI 队列保留：持久化新图片分类、失败重试及分类版本状态�
 - SQLite 适合当前单进程规模；没有并发写入或跨主机需求时无需迁移 PostgreSQL。
 - 相似图全库扫描仍随图库规模增长，应在规模明显上升后再引入经过穷举校验的分段索引。
 - AI 阈值应以独立人工留出集评估；没有足够正负样本时保持保守阈值。
-- `main.py`（约 3,600 行）与 `admin.py`（约 2,200 行）仍较大；2026-11 已完成死代码清除与重复逻辑合并（2026-11-06 精简后 main.py 3394 行 / admin.py 2462 行 / db.py 1754 行；2026-11-26 批次 4 后实测 main.py 3628 行 / admin.py 2228 行 / db.py 1810 行 / webapi.py 1429 行——admin.py 的行数下降来自内联脚本外移与死 CSS 清理，页面渲染本身仍在增长），后续拆分按 [IMPROVEMENT_PLAN.md](../IMPROVEMENT_PLAN.md) 批次 9 与 docs/review/2026-11-24/backend.md §3 的蓝图进行，并保持现有接口和回归测试。
+- `main.py`（3,759 行）仍较大；`admin.py` 已于 2026-11-28 完成视图层拆分（业务层 689 行 + `views/` 包约 1,630 行，REFACTOR_AND_GPU_PLAN.md Phase 3 §5.1）。当前实测：main.py 3759 / admin.py 689 / db.py 1943 / webapi.py 1689 / admin_web.py 1554。main.py 的拆分仍按 [IMPROVEMENT_PLAN.md](../IMPROVEMENT_PLAN.md) 批次 9 与 docs/review/2026-11-24/backend.md §3 的蓝图进行，并保持现有接口和回归测试。
 
 ## 10. 维护原则
 

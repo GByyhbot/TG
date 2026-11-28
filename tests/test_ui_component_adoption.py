@@ -48,6 +48,7 @@ def _merged(*paths):
     return chr(10).join(path.read_text(encoding="utf-8") for path in paths)
 
 
+SRC["admin.py"] = _merged(APP / "admin.py", *sorted((APP / "views").glob("*.py")))
 SRC["admin_web.py"] = _merged(APP / "admin_web.py", APP / "static" / "auth.css")
 SRC["index_html.py"] = _merged(APP / "index_html.py", APP / "static" / "portal.css",
                                APP / "static" / "portal.js")

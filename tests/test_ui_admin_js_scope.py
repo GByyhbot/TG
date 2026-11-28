@@ -20,7 +20,9 @@ ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / "app"
 STATIC = APP / "static"
 
-ADMIN_PY = (APP / "admin.py").read_text(encoding="utf-8")
+# Phase 3 视图层拆分：合并 admin.py 与 views/ 渲染源
+ADMIN_PY = chr(10).join(p.read_text(encoding="utf-8") for p in
+                      [(APP / "admin.py"), *sorted((APP / "views").glob("*.py"))])
 ADMIN_WEB_PY = (APP / "admin_web.py").read_text(encoding="utf-8")
 WEBAPI_PY = (APP / "webapi.py").read_text(encoding="utf-8")
 ADMIN_JS = (STATIC / "admin.js").read_text(encoding="utf-8")

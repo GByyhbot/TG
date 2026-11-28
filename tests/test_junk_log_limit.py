@@ -7,14 +7,20 @@
 `junk_detect.LOG_LIMIT`，并且只要发生了截断，页面就必须写明「共 N 条」。
 """
 
+import sys
 import unittest
+
+sys.path.insert(0, str(__import__('pathlib').Path(__file__).resolve().parent))
+from _css import iter_rules, rules_of
 from pathlib import Path
 
 from app.admin import render_junk_page
 from app.junk_detect import LOG_LIMIT, junk_log_lines, junk_log_view
 
 ROOT = Path(__file__).resolve().parent.parent
-ADMIN_PY = (ROOT / "app" / "admin.py").read_text(encoding="utf-8")
+# Phase 3 视图层拆分：合并 admin.py 与 views/ 渲染源
+ADMIN_PY = chr(10).join(p.read_text(encoding="utf-8") for p in
+                      [(ROOT / "app" / "admin.py"), *sorted((ROOT / "app" / "views").glob("*.py"))])
 ADMIN_WEB_PY = (ROOT / "app" / "admin_web.py").read_text(encoding="utf-8")
 ADMIN_CSS = (ROOT / "app" / "static" / "admin.css").read_text(encoding="utf-8")
 # M11：轮询文案的 JS 从 admin.py 的 f-string 外移成静态文件。
@@ -77,10 +83,13 @@ class TruncationIsVisibleTests(unittest.TestCase):
         self.assertIn('"log_total": log_total', ADMIN_WEB_PY)
 
     def test_note_style_is_tokenized_and_collapses_when_empty(self):
-        rule = ADMIN_CSS.split(".log-note{", 1)[1].split("}", 1)[0]
+        # Phase 3 §5.2：多行格式化后按结构取 .log-note 声明
+        rule = chr(59).join(rules_of(".log-note", ADMIN_CSS)[0])
         self.assertIn("var(--text-weak)", rule)
         self.assertIn("var(--fs-12)", rule)
-        self.assertIn(".log-note:empty{display:none}", ADMIN_CSS)
+        self.assertTrue(any("display:none" in d
+                            for ctx, sel, d in iter_rules(ADMIN_CSS) if sel == ".log-note:empty"),
+                        ".log-note:empty 折叠规则缺失")
 
 
 if __name__ == "__main__":

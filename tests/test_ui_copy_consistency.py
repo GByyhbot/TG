@@ -22,6 +22,7 @@ ADMIN_JUNK_JS = ROOT / 'app' / 'static' / 'admin-junk.js'
 
 # 参与术语扫描的页面/接口源（含后端返回给用户的文案）
 COPY_SOURCES = [
+    *sorted(p for p in (ROOT / 'app' / 'views').glob('*.py') if p.name != '__init__.py'),
     ROOT / 'app' / 'admin.py',
     ROOT / 'app' / 'admin_web.py',
     ROOT / 'app' / 'gallery_html.py',
@@ -67,7 +68,7 @@ class CopyConsistencyTests(unittest.TestCase):
     def test_junk_delete_wording_matches_actual_behavior(self):
         # M11 之后「移入回收站（N）」的拼接在 admin-junk.js，按钮初值仍在 admin.py：
         # 两段合起来才是这套文案的完整口径。
-        text = ADMIN_PY.read_text(encoding='utf-8') + ADMIN_JUNK_JS.read_text(encoding='utf-8')
+        text = chr(10).join(p.read_text(encoding='utf-8') for p in [ADMIN_PY, *sorted(p for p in (ROOT / 'app' / 'views').glob('*.py') if p.name != '__init__.py')]) + ADMIN_JUNK_JS.read_text(encoding='utf-8')
         self.assertIn('移入回收站（0）', text)
         self.assertIn("'移入回收站（' + n + '）'", text)
         self.assertIn('将勾选的图片移入回收站，7 天内可在回收站恢复。确定继续？', text)
@@ -77,7 +78,7 @@ class CopyConsistencyTests(unittest.TestCase):
 
     def test_inference_backend_label_has_one_mapping(self):
         """M30：概览与 AI 页共用 backend_text()，页面里不再出现硬编码设备名。"""
-        text = ADMIN_PY.read_text(encoding='utf-8')
+        text = chr(10).join(p.read_text(encoding='utf-8') for p in [ADMIN_PY, *sorted(p for p in (ROOT / 'app' / 'views').glob('*.py') if p.name != '__init__.py')])
         self.assertEqual(text.count('BACKEND_TEXT_MAP = {'), 1)
         self.assertGreaterEqual(len(re.findall(r'(?<!def )backend_text\(', text)), 2)
         self.assertNotIn('Chinese-CLIP · CPU', text)

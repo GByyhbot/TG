@@ -125,7 +125,7 @@ docker compose up -d --no-build --force-recreate tgcollector
 
 历史验证：512 MiB、禁用 swap 的隔离容器中真实 CLIP 单张推理成功；另一次 1 GiB 隔离测试中 CLIP 释放前后 RSS 约为 380.1 → 51.6 MiB。这些是特定测试条件的结果，不是生产峰值保证。生产同时缓存模型、解码大图或重建向量时仍需观察内存与 swap。
 
-GPU 已于 2026-11-21 上线：Compose 直通 `/dev/dri`，镜像内置 compute-runtime 26.35.39758.10 + IGC 2.41.5（宿主自带 26.27 在容器内设备枚举段错误，升级后解决，见 openvino#38101；deb 缺失时用 `scripts/fetch_gpu_debs.sh` 按 sha256 清单拉取）。CLIP / NudeNet 推理默认核显 GPU，失败进入 10 分钟冷却后自动重试，冷却期回退 onnxruntime CPU（管理台 AI 队列卡片显示当前推理后端）；JIT 编译缓存在持久卷 `/data/ov_cache`（实测约 201 MB，重启不失效）。历史记录：2026-09-28 宿主驱动 26.27 下原始 CLIP、FP16 与微型 ReLU 模型均报 GPU 编译错误。OCR 仍为 CPU 子进程（2026-11-20 由 OpenVINO 迁出，内存余量考虑）。
+GPU 已于 2026-11-21 上线：Compose 直通 `/dev/dri`，镜像内置 compute-runtime 26.35.39758.10 + IGC 2.41.5（宿主自带 26.27 在容器内设备枚举段错误，升级后解决，见 openvino#38101；deb 缺失时用 `scripts/fetch_gpu_debs.sh` 按 sha256 清单拉取）。CLIP / NudeNet 推理默认核显 GPU，失败进入 10 分钟冷却后自动重试，冷却期回退 onnxruntime CPU（管理台 AI 队列卡片显示当前推理后端）；JIT 编译缓存在持久卷 `/data/ov_cache`（实测约 201 MB，重启不失效）。历史记录：2026-09-28 宿主驱动 26.27 下原始 CLIP、FP16 与微型 ReLU 模型均报 GPU 编译错误。OCR 仍为 CPU 子进程（2026-11-20 由 OpenVINO 迁出，内存余量考虑）。2026-11-28 起的运行期口径（REFACTOR_AND_GPU_PLAN.md Phase 1）：冷却按模型文件隔离——单个模型编译失败只冷却它自己 600 秒，不影响其它模型继续走 GPU；只有设备级故障（Core 创建失败、available_devices 无 GPU）才全模型冷却并重建 Core。NEO/IGC 编译缓存经 `NEO_CACHE_DIR=/data/ov_cache/neo`、`XDG_CACHE_HOME=/data/ov_cache/xdg` 指到持久卷，目录不可写时进程内自动降级 /tmp，缓存问题不再升级成 GPU 故障；管理台概览卡的「推理设备」三态显示（ov-gpu 带型号 / 空闲待机「核显 GPU 就绪」/ 回退计数），回退或冷却期提供「重新探测 GPU」按钮（`POST /admin/gpu/retry`：清冷却 + 重建 Core + 立即重探，鉴权 + CSRF + 同源校验），AI 分类页展示各模型实时后端（`status.inference_models`）。
 
 ## 图库检测与删除
 

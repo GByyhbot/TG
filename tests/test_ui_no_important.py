@@ -14,7 +14,11 @@ admin.css 曾积累 27 处 `!important`，其中 14 处留在「MP v3 统一控�
 """
 
 import re
+import sys
 import unittest
+
+sys.path.insert(0, str(__import__('pathlib').Path(__file__).resolve().parent))
+from _css import iter_rules, rules_of
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -58,8 +62,8 @@ class NoImportantTests(unittest.TestCase):
         body = ADMIN_CSS
         self.assertEqual(len(re.findall(r"/\*", body)), len(re.findall(r"\*/", body)),
                          "admin.css 的注释开闭数量不一致")
-        self.assertIn("统一控件最终层（唯一权威，覆盖历史逐轮叠加）\n   设计语言", body)
-        self.assertIn("*/\n\n/* —— 快捷操作", body)
+        self.assertIn("统一控件最终层（唯一权威，覆盖历史逐轮叠加）", body)
+        self.assertIn("—— 快捷操作", body)
 
 
 class SingleDefinitionTests(unittest.TestCase):
@@ -97,7 +101,8 @@ class SingleDefinitionTests(unittest.TestCase):
         self.assertIn("repeat(2", props(base[1])["grid-template-columns"])
 
     def test_review_hint_scoped_instead_of_important(self):
-        self.assertIn(".ai-review-content .ai-review-hint{margin:10px 0 0", code())
+        # Phase 3 §5.2：声明文本按结构化口径断言
+        self.assertIn("margin:10px 0 0", rules_of(".ai-review-content .ai-review-hint", ADMIN_CSS)[0])
         # 裸 `.ai-review-hint{` 不能再出现：它打不过 `.task-output p{margin:7px 0 0}`
         self.assertFalse(re.search(r"(?:^|[};{])\s*\.ai-review-hint\s*\{", code(), re.M),
                          "提示段落又退回未限定的 .ai-review-hint 选择器")
@@ -114,7 +119,11 @@ class DeadLayerTests(unittest.TestCase):
         for line in code().splitlines():
             if "@media(max-width:640px)" in line and ".nav-link" in line:
                 self.fail(f"≤640 档仍在改 .nav-link：{line[:160]}")
-        self.assertIn("@media(max-width:760px){\n  .nav-link,.theme-button{height:32px", ADMIN_CSS)
+        # Phase 3 §5.2 格式化后改结构化断言：≤760 档页签高度 32px
+        hits = [(sel, d) for ctx, sel, d in iter_rules(ADMIN_CSS)
+                if ctx == "@media(max-width:760px)" and sel == ".nav-link,.theme-button"
+                and "height:32px" in d]
+        self.assertTrue(hits, "≤760 档页签高度不再是 32px")
 
     def test_action_grid_media_order(self):
         """760 档那份 2 列写在 4 列之后，去掉 !important 仍然靠源码顺序取胜。"""

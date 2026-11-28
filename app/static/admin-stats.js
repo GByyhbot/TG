@@ -62,8 +62,8 @@
 
   function load(){
     var days=document.getElementById('trend-days').value;
-    fetch('/api/stats/analytics?days='+days,{headers:{'Accept':'application/json'}})
-      .then(function(r){ if(!r.ok)throw new Error(r.status); return r.json(); })
+    /* Phase 3 §5.3.1：自写 fetch 收口到 tgFetch（超时/401 跳转/错误文案统一）。 */
+    tgFetch('/api/stats/analytics?days='+days,{headers:{'Accept':'application/json'}})
       .then(function(d){
         var total=d.categories.reduce(function(a,b){return a+b.count;},0);
         document.getElementById('stats-meta').textContent='共 '+total+' 张 · 分类 '+d.categories.length+' 个 · 频道 '+d.channels.length+' 个';

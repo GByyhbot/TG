@@ -25,7 +25,11 @@
 """
 
 import re
+import sys
 import unittest
+
+sys.path.insert(0, str(__import__('pathlib').Path(__file__).resolve().parent))
+from _css import iter_rules as css_iter_rules, rules_of as css_rules_of
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -198,7 +202,7 @@ class CssScopingTests(unittest.TestCase):
                          ["button", "textarea", "select", "label"])
 
     def test_reset_layer_uses_where(self):
-        self.assertIn(":where(button,input,textarea,select) { font:inherit; }", CSS["admin"])
+        self.assertEqual([["font:inherit"]], css_rules_of(":where(button,input,textarea,select)", CSS["admin"]))
         self.assertIn(":where(button,a,input,textarea,select,summary)", CSS["admin"])
 
     def test_form_baseline_is_anchored_to_form_or_ui_form(self):
@@ -220,8 +224,10 @@ class CssScopingTests(unittest.TestCase):
             self.assertNotIn(gone, code, f"元素级规则又回来了：{gone}")
 
     def test_mobile_font_size_rule_is_anchored(self):
-        self.assertIn(":where(form,.ui-form) :is(input,textarea,select){font-size:var(--fs-16)}",
-                      CSS["admin"])
+        self.assertTrue(any("font-size:var(--fs-16)" in d
+                            for ctx, sel, d in css_iter_rules(CSS["admin"])
+                            if sel == ":where(form,.ui-form) :is(input,textarea,select)"),
+                        "16px 防缩放锚定规则缺失")
 
 
 class ButtonBaselineTests(unittest.TestCase):
@@ -248,7 +254,10 @@ class ButtonBaselineTests(unittest.TestCase):
             self.assertEqual(len(body_of(state)), 1, f"{state} 应当只定义一次")
 
     def test_mobile_override_is_zeroed_too(self):
-        self.assertIn("@media(max-width:640px){:where(button,.btn){min-height:42px}", CSS["admin"])
+        self.assertTrue(any("min-height:42px" in d
+                            for ctx, sel, d in css_iter_rules(CSS["admin"])
+                            if ctx == "@media(max-width:640px)" and sel == ":where(button,.btn)"),
+                        "≤640 档按钮 42px 覆盖缺失")
 
 
 class MarkupAnchorTests(unittest.TestCase):
@@ -270,7 +279,8 @@ class MarkupAnchorTests(unittest.TestCase):
         self.assertIn("input", [h[0] for h in scanner.hits], f"扫描器没抓到被摘掉锚点的控件：{scanner.hits}")
 
     def test_form_less_control_groups_are_marked(self):
-        src = (ROOT / "app" / "admin.py").read_text(encoding="utf-8")
+        src = chr(10).join(p.read_text(encoding="utf-8") for p in
+                        [(ROOT / "app" / "admin.py"), *sorted((ROOT / "app" / "views").glob("*.py"))])
         self.assertIn('class="search-box ui-form">', src)
         self.assertIn('class="stats-head ui-form">', src)
 

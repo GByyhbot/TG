@@ -44,7 +44,11 @@ tgFetch('/api/status',{timeout:8000}).then(function(j){
       var inf=document.getElementById('status-inference');
       if(inf){
         var b=s.inference_backend;
-        inf.textContent='服务状态：运行中 · 推理设备：'+(backendText[b]||(b?'未知':'尚未加载模型'));
+        var inferText;
+        if (b) inferText = (backendText[b] || '未知');
+        else if (s.inference_gpu_available) inferText = '核显 GPU 就绪（空闲待机）';
+        else inferText = '尚未加载模型';
+        inf.textContent='服务状态：运行中 · 推理设备：'+inferText;
         inf.className='status-line ok';inf.hidden=false;
       }
       /* 页脚：图片总数（仅已有数据源；版本号无数据源，省略） */

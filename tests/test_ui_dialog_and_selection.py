@@ -30,6 +30,7 @@ DIALOG_SOURCES = [
     ROOT / 'app' / 'login_html.py',
     ROOT / 'app' / 'admin_web.py',
     ROOT / 'app' / 'admin.py',
+    *sorted(p for p in (ROOT / 'app' / 'views').glob('*.py') if p.name != '__init__.py'),
 ]
 DIALOG_COMPONENT = ROOT / 'app' / 'static' / 'ui-dialog.js'
 NATIVE_RE = re.compile(r'(?<![.\w])(confirm|alert|prompt)\s*\(')
@@ -135,7 +136,7 @@ class SimilarDockCompactTests(unittest.TestCase):
         for name in ('similar.html', 'trash.html'):
             page = (ROOT / 'app' / 'static' / name).read_text(encoding='utf-8')
             self.assert_has_dialog_script(page, name)
-        for src in ('app/gallery_html.py', 'app/index_html.py', 'app/admin.py'):
+        for src in ('app/gallery_html.py', 'app/index_html.py', 'app/views/shell.py'):
             text = (ROOT / src).read_text(encoding='utf-8')
             self.assert_has_dialog_script(text, src)
 
@@ -204,7 +205,8 @@ class MobileInspectionGuardTests(unittest.TestCase):
         self.assertIn('-webkit-line-clamp:2', admin_css)
 
     def test_inference_card_short_text_and_title(self):
-        admin = (ROOT / 'app' / 'admin.py').read_text(encoding='utf-8-sig')
+        admin = chr(10).join(p.read_text(encoding='utf-8-sig') for p in
+                          [(ROOT / 'app' / 'admin.py'), *sorted(p for p in (ROOT / 'app' / 'views').glob('*.py') if p.name != '__init__.py')])
         self.assertIn("'GPU 回退 %d 次 · CLIP·NudeNet · OCR：CPU' % _fb", admin)
         self.assertIn('<small title="{inference_title}">', admin)
 

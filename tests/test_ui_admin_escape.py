@@ -19,12 +19,16 @@ import os
 import re
 import sys
 import unittest
+from pathlib import Path
 from html.parser import HTMLParser
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ADMIN_PY = os.path.join(ROOT, "app", "admin.py")
+# Phase 3 视图层拆分：渲染源在 views/，静态棘轮合并扫描
+ADMIN_SOURCES = [ADMIN_PY] + [str(p) for p in sorted((Path(ROOT) / "app" / "views").glob("*.py"))]
+ADMIN_TEXT = chr(10).join(open(p, encoding="utf-8").read() for p in ADMIN_SOURCES)
 
 from app.admin import (  # noqa: E402
     _category_row_html,
@@ -248,8 +252,7 @@ class ConfirmAttributeTests(unittest.TestCase):
         self.assertIn(PAYLOAD, rows[0]["data-ui-confirm"])
 
     def test_interpolated_confirm_text_only_via_confirm_attr(self):
-        with open(ADMIN_PY, encoding="utf-8") as fh:
-            src = fh.read()
+        src = ADMIN_TEXT
         slots = set()
         for arg in re.findall(r'data-ui-confirm="([^"]*)"', src):
             slots.update(re.findall(r"\{([^{}]*)\}", arg))
@@ -270,7 +273,7 @@ class SourceRatchetTests(unittest.TestCase):
 
     ATTR_INTERP = re.compile(r'[\w-]+\s*=\s*"([^"<>]*\{[^{}]+\}[^"<>]*)"')
     SLOT = re.compile(r"\{([^{}]+)\}")
-    SAFE = re.compile(r"escape|_quote|_confirm_attr|_rule_value|\bint\(|\blen\(|\bround\("
+    SAFE = re.compile(r"escape|esc\(|_quote|_confirm_attr|_rule_value|\bint\(|\blen\(|\bround\("
                       r"|bool\(|:0|VERSION|_rev\(")
     DATA = re.compile(r"\.get\(|\.strip\(|\bstr\(")
 
@@ -284,9 +287,7 @@ class SourceRatchetTests(unittest.TestCase):
         return hits
 
     def test_admin_templates_have_no_bare_attr_interpolation(self):
-        with open(ADMIN_PY, encoding="utf-8") as fh:
-            src = fh.read()
-        self.assertEqual([], self.scan(src), "属性里出现未转义的数据插值（M34）")
+        self.assertEqual([], self.scan(ADMIN_TEXT), "属性里出现未转义的数据插值（M34）")
 
     def test_scanner_is_not_vacuous(self):
         bad = '<input value="{row.get(\'name\')}"><img alt="{str(x)}">'

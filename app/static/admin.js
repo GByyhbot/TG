@@ -145,11 +145,44 @@ function updateDashboard(data) {
   setMetric('monitored_channels', count(data.monitored_channels, '个'));
   setMetric('database_size', data.database_size || '0 B');
   setMetric('database_backups', count(data.database_backups, '份'));
-  // 推理设备卡（D3 口径）：主用 /api/status.inference_backend，缺省回退 AI 队列 backend；OCR 设计固定 CPU
+  // 推理设备卡（D3 口径 + Phase 1/3 诊断）：ov-gpu 带型号；未加载但 GPU 已枚举时
+  // 显示「核显 GPU 就绪（空闲待机）」，不再误报「尚未加载模型」；OCR 设计固定 CPU。
   const backendText = { 'ov-gpu': '核显 GPU（OpenVINO）', 'ort-cpu': 'CPU（onnxruntime）' };
   const qBackend = data.ai_classify && data.ai_classify.queue ? data.ai_classify.queue.backend : undefined;
   const backend = data.inference_backend || qBackend || '';
-  setMetric('inference_backend', backendText[backend] || (backend ? '未知' : '尚未加载模型'), 'CLIP·NudeNet · OCR：CPU（设计固定）');
+  const fbCount = Number(data.inference_fallback_count || 0);
+  const gpuReady = !!data.inference_gpu_available;
+  const gpuName = data.inference_gpu_name || '';
+  let inferMain, inferDetail;
+  if (fbCount > 0) {
+    inferMain = backendText[backend] || (backend ? '未知' : '核显 GPU 就绪');
+    inferDetail = 'GPU 回退 ' + fbCount + ' 次 · CLIP·NudeNet · OCR：CPU';
+  } else if (!backend && gpuReady) {
+    inferMain = '核显 GPU 就绪';
+    inferDetail = '空闲待机 · CLIP·NudeNet · OCR：CPU';
+  } else {
+    inferMain = backendText[backend] || (backend ? '未知' : '尚未加载模型');
+    inferDetail = (backend === 'ov-gpu' && gpuName) ? gpuName + ' · CLIP·NudeNet · OCR：CPU' : 'CLIP·NudeNet · OCR：CPU（设计固定）';
+  }
+  setMetric('inference_backend', inferMain, inferDetail);
+  // §5.3.2：重探按钮随回退/冷却状态出现或隐藏（服务端首渲染 + 轮询两侧都管）
+  const inferCard = document.querySelector('[data-metric="inference_backend"]');
+  if (inferCard) {
+    let retryBtn = inferCard.querySelector('[data-gpu-retry]');
+    if (fbCount > 0 || Number(data.inference_cooldown_seconds || 0) > 0) {
+      if (!retryBtn) {
+        retryBtn = document.createElement('button');
+        retryBtn.type = 'button';
+        retryBtn.className = 'btn secondary gpu-retry';
+        retryBtn.setAttribute('data-gpu-retry', '');
+        retryBtn.textContent = '重新探测 GPU';
+        inferCard.querySelector('div').append(retryBtn);
+      }
+      retryBtn.hidden = false;
+    } else if (retryBtn) {
+      retryBtn.hidden = true;
+    }
+  }
   const memoryPercent = data.memory_percent === null || data.memory_percent === undefined ? null : Number(data.memory_percent);
   const memoryTone = memoryPercent === null ? '' : memoryPercent >= 90 ? 'danger-card' : memoryPercent >= 80 ? 'warn' : '';
   const memoryDetail = memoryPercent === null ? '' : memoryPercent.toFixed(1) + '%' + (data.memory_limit ? ' / ' + data.memory_limit : '');
@@ -267,6 +300,32 @@ function bindCardClicks() {
   });
 }
 bindCardClicks();
+// Phase 3 §5.3.2：「重新探测 GPU」——事件委托，服务端渲染与轮询新增的按钮都能接住
+document.addEventListener('click', async (ev) => {
+  const btn = ev.target.closest('[data-gpu-retry]');
+  if (!btn) return;
+  ev.preventDefault();
+  btn.disabled = true;
+  const original = btn.textContent;
+  btn.textContent = '探测中...';
+  try {
+    const csrfInput = document.querySelector('input[name="csrf"]');
+    const body = new URLSearchParams();
+    if (csrfInput) body.set('csrf', csrfInput.value);
+    await tgFetch('/admin/gpu/retry', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Requested-With': 'XMLHttpRequest' },
+      body: body.toString(),
+      admin: true,
+    });
+    btn.textContent = original;
+    btn.disabled = false;
+    await refreshStatus(true);
+  } catch (e) {
+    btn.textContent = '重探失败';
+    setTimeout(() => { btn.textContent = original; btn.disabled = false; }, 3000);
+  }
+});
 const refreshButton = document.getElementById('refresh-status');
 const refreshLabel = document.getElementById('refresh-label');
 const refreshInterval = 15000;

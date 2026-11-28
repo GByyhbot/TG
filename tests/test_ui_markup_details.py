@@ -10,7 +10,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 STATIC_DIR = ROOT / "app" / "static"
-ADMIN_PY = (ROOT / "app" / "admin.py").read_text(encoding="utf-8")
+# Phase 3 视图层拆分：admin.py 只剩业务层，渲染源在 views/，合并扫描
+ADMIN_PY = chr(10).join(p.read_text(encoding="utf-8") for p in
+                      [(ROOT / "app" / "admin.py"), *sorted((ROOT / "app" / "views").glob("*.py"))])
 ADMIN_WEB_PY = (ROOT / "app" / "admin_web.py").read_text(encoding="utf-8")
 INDEX_PY = (ROOT / "app" / "index_html.py").read_text(encoding="utf-8")
 GALLERY_PY = (ROOT / "app" / "gallery_html.py").read_text(encoding="utf-8")
@@ -80,10 +82,14 @@ class InputZoomGuardTests(unittest.TestCase):
 
     def test_admin_inputs_bump_to_16px_at_760(self):
         # M18：这条元素级规则已锚到表单容器上，判据跟着换成锚定后的写法
-        bump = ":where(form,.ui-form) :is(input,textarea,select){font-size:var(--fs-16)}"
-        blocks = _media_blocks(ADMIN_CSS, 760)
-        self.assertTrue(any(bump in b for b in blocks),
-                        "admin.css 的 16px 防缩放未在 ≤760 档生效")
+        # Phase 3 §5.2：多行格式化后改结构化断言
+        from _css import iter_rules as _css_iter
+        sel = ":where(form,.ui-form) :is(input,textarea,select)"
+        self.assertTrue(
+            any("font-size:var(--fs-16)" in d
+                for ctx, s, d in _css_iter(ADMIN_CSS)
+                if ctx == "@media(max-width:760px)" and s == sel),
+            "admin.css 的 16px 防缩放未在 ≤760 档生效")
         for b in _media_blocks(ADMIN_CSS, 640):
             self.assertNotIn(":is(input,textarea,select){font-size", b,
                              "同一条规则不该在 640 档重复定义（断点收敛 M9）")

@@ -35,7 +35,7 @@ class AdminFormTests(unittest.TestCase):
         # M11：图表脚本外移成静态文件，页面只负责按版本引用它。
         self.assertRegex(page, r'<script src="/admin-stats\.js\?v=[0-9a-f]{8}"></script>')
         stats_js = (Path(__file__).resolve().parent.parent / "app" / "static" / "admin-stats.js").read_text(encoding="utf-8")
-        self.assertIn("fetch('/api/stats/analytics?days='", stats_js)
+        self.assertIn("tgFetch('/api/stats/analytics?days='", stats_js)  # Phase 3 §5.3.1 收口
 
     def test_parses_enabled_category_and_deduplicates_sources(self):
         channels = parse_channel_form(

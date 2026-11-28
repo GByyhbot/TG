@@ -22,8 +22,21 @@ UI_THEME = ROOT / 'app' / 'static' / 'ui-theme.js'
 ADMIN_TABS = ROOT / 'app' / 'static' / 'admin-tabs.js'
 
 # 全部带主题按钮的页面来源（Python 模板 + 静态 HTML）
+
+class _PageText:
+    """拆分后的 admin 渲染源（admin.py + views/*.py）按单一页面口径断言。"""
+    def __init__(self, name, paths):
+        self._name = name
+        self._text = chr(10).join(p.read_text(encoding="utf-8-sig") for p in paths)
+    @property
+    def name(self):
+        return self._name
+    def read_text(self, *args, **kwargs):
+        return self._text
+
+_ADMIN_VIEWS = [ROOT / 'app' / 'admin.py', *sorted(p for p in (ROOT / 'app' / 'views').glob('*.py') if p.name != '__init__.py')]
 PAGES = [
-    ROOT / 'app' / 'admin.py',
+    _PageText('admin.py+views', _ADMIN_VIEWS),
     ROOT / 'app' / 'admin_web.py',
     ROOT / 'app' / 'gallery_html.py',
     ROOT / 'app' / 'index_html.py',
@@ -101,7 +114,7 @@ class UiThemeSingleSourceTests(unittest.TestCase):
         text = _read(ADMIN_TABS)
         self.assertIn('.ai-tabs', text)
         self.assertNotIn('tg-theme', text)
-        shell = _read(ROOT / 'app' / 'admin.py')
+        shell = _read(ROOT / 'app' / 'admin.py') + _read(ROOT / 'app' / 'views' / 'shell.py')
         self.assertIn('<script src="/admin-tabs.js?v={ADMIN_TABS_JS_VERSION}"></script>', shell)
 
 
