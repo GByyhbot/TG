@@ -33,6 +33,9 @@ SIMILAR_HTML = (STATIC_DIR / "similar.html").read_text(encoding="utf-8")
 SIMILAR_JS = (STATIC_DIR / "similar.js").read_text(encoding="utf-8")
 TRASH_HTML = (STATIC_DIR / "trash.html").read_text(encoding="utf-8")
 JUNK_HTML = render_junk_page("csrf-token")
+# Phase 2 资产外移：门户 / TG 登录的脚本搬到 static/，行为断言跟着换来源。
+PORTAL_JS = (STATIC_DIR / "portal.js").read_text(encoding="utf-8")
+TG_LOGIN_JS = (STATIC_DIR / "tg-login.js").read_text(encoding="utf-8")
 # M11：图库检测页的脚本外移成静态文件，行为断言跟着换来源（封装层要求不变）。
 ADMIN_JUNK_JS = (STATIC_DIR / "admin-junk.js").read_text(encoding="utf-8")
 
@@ -42,8 +45,8 @@ SCRIPT_TAG = re.compile(r'<script src="/ui-http\.js(\?v=[0-9a-f]{8})?"></script>
 BARE_FETCH = re.compile(r'(?<![\w$.])fetch\s*\(')
 
 PAGES = {
-    "门户": INDEX_HTML,
-    "TG 登录": LOGIN_HTML,
+    "门户": INDEX_HTML + PORTAL_JS,
+    "TG 登录": LOGIN_HTML + TG_LOGIN_JS,
     "图库检测": JUNK_HTML,
     "相似审核": SIMILAR_HTML,
     "回收站": TRASH_HTML,
@@ -111,9 +114,9 @@ class NoBareFetchTests(unittest.TestCase):
 
 class PollingTests(unittest.TestCase):
     def test_no_hand_rolled_set_interval_polling(self):
-        for name, src in (("图库检测", JUNK_HTML), ("TG 登录", LOGIN_HTML),
-                          ("门户", INDEX_HTML), ("回收站", TRASH_HTML), ("similar.js", SIMILAR_JS),
-                          ("admin-junk.js", ADMIN_JUNK_JS)):
+        for name, src in (("图库检测", JUNK_HTML), ("TG 登录", LOGIN_HTML + TG_LOGIN_JS),
+                          ("门户", INDEX_HTML + PORTAL_JS), ("回收站", TRASH_HTML),
+                          ("similar.js", SIMILAR_JS), ("admin-junk.js", ADMIN_JUNK_JS)):
             self.assertNotIn("setInterval", src, f"{name} 仍用 setInterval 做轮询")
 
     def test_junk_scan_poll_is_started_and_stopped(self):
@@ -131,37 +134,37 @@ class QrLifecycleTests(unittest.TestCase):
     """M15：切页签不再空转、有次数上限、定时器不会叠。"""
 
     def test_attempt_cap_and_expired_copy(self):
-        self.assertIn("if(qrTries>150){stopQrPolling();", LOGIN_HTML)
-        self.assertIn("二维码已过期，请重新获取", LOGIN_HTML)
+        self.assertIn("if(qrTries>150){stopQrPolling();", TG_LOGIN_JS)
+        self.assertIn("二维码已过期，请重新获取", TG_LOGIN_JS)
 
     def test_start_stops_previous_poll(self):
-        self.assertIn("function startQrPolling(){stopQrPolling();qrTries=0;qrPoll=tgPolling(pollQr,2000,{onError:qrPollFailed})", LOGIN_HTML)
+        self.assertIn("function startQrPolling(){stopQrPolling();qrTries=0;qrPoll=tgPolling(pollQr,2000,{onError:qrPollFailed})", TG_LOGIN_JS)
 
     def test_tab_switch_cancels_pending_qr(self):
-        self.assertIn("if(!qr&&loginType==='qr')cancelQR();", LOGIN_HTML)
-        self.assertIn("async function cancelQR(){stopQrPolling();", LOGIN_HTML)
-        self.assertIn("/api/tg/login/cancel',{login_id:loginId,_method:'POST'}", LOGIN_HTML)
+        self.assertIn("if(!qr&&loginType==='qr')cancelQR();", TG_LOGIN_JS)
+        self.assertIn("async function cancelQR(){stopQrPolling();", TG_LOGIN_JS)
+        self.assertIn("/api/tg/login/cancel',{login_id:loginId,_method:'POST'}", TG_LOGIN_JS)
 
     def test_repeated_failures_are_reported(self):
-        self.assertIn("function qrPollFailed(e,f){if(f>=3)setQrStatus(", LOGIN_HTML)
+        self.assertIn("function qrPollFailed(e,f){if(f>=3)setQrStatus(", TG_LOGIN_JS)
 
 
 class PortalTests(unittest.TestCase):
     """L11：门户三个状态请求要有超时，且失败语义不变。"""
 
     def test_health_and_status_requests_have_timeouts(self):
-        self.assertIn("tgFetch('/api/health',{timeout:6000})", INDEX_HTML)
-        self.assertIn("tgFetch('/api/tg/session/info',{timeout:6000})", INDEX_HTML)
-        self.assertIn("tgFetch('/api/status',{timeout:8000})", INDEX_HTML)
+        self.assertIn("tgFetch('/api/health',{timeout:6000})", PORTAL_JS)
+        self.assertIn("tgFetch('/api/tg/session/info',{timeout:6000})", PORTAL_JS)
+        self.assertIn("tgFetch('/api/status',{timeout:8000})", PORTAL_JS)
 
     def test_unauthenticated_status_still_falls_back_to_guest_cards(self):
-        self.assertIn("if(e&&e.status===401){", INDEX_HTML)
-        self.assertIn("需登录后浏览", INDEX_HTML)
+        self.assertIn("if(e&&e.status===401){", PORTAL_JS)
+        self.assertIn("需登录后浏览", PORTAL_JS)
 
     def test_session_line_uses_hidden_attribute(self):
         self.assertIn('id="status-session" hidden', INDEX_HTML)
         self.assertNotIn('id="status-session" style="display:none"', INDEX_HTML)
-        self.assertIn("sessionEl.hidden=false;", INDEX_HTML)
+        self.assertIn("sessionEl.hidden=false;", PORTAL_JS)
 
 
 if __name__ == "__main__":

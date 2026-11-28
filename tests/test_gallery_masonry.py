@@ -13,21 +13,22 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-GALLERY_PY = (ROOT / "app" / "gallery_html.py").read_text(encoding="utf-8")
+GALLERY_JS = (ROOT / "app" / "static" / "gallery.js").read_text(encoding="utf-8")
+GALLERY_CSS = (ROOT / "app" / "static" / "gallery.css").read_text(encoding="utf-8")
 
 
 def _block(name):
     """取 `function name(...){...}` 的函数体，按花括号配对截取。"""
-    head = GALLERY_PY.index("function " + name + "(")
-    open_at = GALLERY_PY.index("{", head)
+    head = GALLERY_JS.index("function " + name + "(")
+    open_at = GALLERY_JS.index("{", head)
     depth, i = 1, open_at + 1
-    while i < len(GALLERY_PY) and depth:
-        if GALLERY_PY[i] == "{":
+    while i < len(GALLERY_JS) and depth:
+        if GALLERY_JS[i] == "{":
             depth += 1
-        elif GALLERY_PY[i] == "}":
+        elif GALLERY_JS[i] == "}":
             depth -= 1
         i += 1
-    return GALLERY_PY[open_at:i]
+    return GALLERY_JS[open_at:i]
 
 
 class MasonryGapSourceTests(unittest.TestCase):
@@ -35,18 +36,18 @@ class MasonryGapSourceTests(unittest.TestCase):
         body = _block("layoutMasonry")
         self.assertIn("cs.columnGap", body)
         self.assertIn("getComputedStyle(grid)", body)
-        self.assertNotIn("MASONRY_GAP=", GALLERY_PY.replace("MASONRY_GAP_FALLBACK", ""))
+        self.assertNotIn("MASONRY_GAP=", GALLERY_JS.replace("MASONRY_GAP_FALLBACK", ""))
 
     def test_fallback_constant_exists_and_is_documented(self):
-        self.assertIn("var MASONRY_GAP_FALLBACK=12", GALLERY_PY)
+        self.assertIn("var MASONRY_GAP_FALLBACK=12", GALLERY_JS)
         self.assertIn("if(!(gap>=0))gap=MASONRY_GAP_FALLBACK", _block("layoutMasonry"))
 
     def test_css_still_owns_the_gap(self):
-        self.assertIn("grid-auto-rows:1px", GALLERY_PY)
-        self.assertIn(".image-grid{display:grid", GALLERY_PY)
-        desktop = re.search(r"\.image-grid\{[^}]*\}", GALLERY_PY).group(0)
+        self.assertIn("grid-auto-rows:1px", GALLERY_CSS)
+        self.assertIn(".image-grid{display:grid", GALLERY_CSS)
+        desktop = re.search(r"\.image-grid\{[^}]*\}", GALLERY_CSS).group(0)
         self.assertIn("column-gap:var(--space-3)", desktop)
-        self.assertIn(".image-grid{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:var(--space-2)}", GALLERY_PY)
+        self.assertIn(".image-grid{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:var(--space-2)}", GALLERY_CSS)
 
 
 class MasonryLayoutCostTests(unittest.TestCase):
@@ -89,14 +90,14 @@ class MasonryLayoutCostTests(unittest.TestCase):
 class MasonryCallSiteTests(unittest.TestCase):
     def test_batch_append_is_urgent(self):
         # 追加一批卡片后必须在本帧内排版，否则新卡片按 1px 行高闪一下
-        self.assertIn("});queueMasonryLayout(true);}", GALLERY_PY)
+        self.assertIn("});queueMasonryLayout(true);}", GALLERY_JS)
 
     def test_per_image_calls_stay_coalesced(self):
-        self.assertIn("img.onerror=function(){if(img._mediaToken!==mediaToken)return;recoverImage(card,img,item);};", GALLERY_PY)
-        self.assertIn("img.onload=function(){imageLoaded(card,img,item);};", GALLERY_PY)
-        resize = re.search(r"window\.addEventListener\('resize',[^\n]*", GALLERY_PY).group(0)
+        self.assertIn("img.onerror=function(){if(img._mediaToken!==mediaToken)return;recoverImage(card,img,item);};", GALLERY_JS)
+        self.assertIn("img.onload=function(){imageLoaded(card,img,item);};", GALLERY_JS)
+        resize = re.search(r"window\.addEventListener\('resize',[^\n]*", GALLERY_JS).group(0)
         self.assertNotIn("queueMasonryLayout(true)", resize)
-        self.assertNotIn("window.addEventListener('resize',queueMasonryLayout)", GALLERY_PY)
+        self.assertNotIn("window.addEventListener('resize',queueMasonryLayout)", GALLERY_JS)
         correct = _block("correctRatio")
         self.assertIn("queueMasonryLayout();", correct)
         self.assertNotIn("queueMasonryLayout(true)", correct)

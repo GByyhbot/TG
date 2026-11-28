@@ -18,9 +18,13 @@ SOURCES = [
     ROOT / 'app' / 'static' / 'admin.css',
     ROOT / 'app' / 'static' / 'similar.html',
     ROOT / 'app' / 'static' / 'trash.html',
-    ROOT / 'app' / 'gallery_html.py',
-    ROOT / 'app' / 'index_html.py',
-    ROOT / 'app' / 'login_html.py',
+    ROOT / 'app' / 'static' / 'gallery.css',
+    ROOT / 'app' / 'static' / 'portal.css',
+    ROOT / 'app' / 'static' / 'auth.css',
+    ROOT / 'app' / 'static' / 'review.css',
+    ROOT / 'app' / 'static' / 'gallery.js',
+    ROOT / 'app' / 'static' / 'portal.js',
+    ROOT / 'app' / 'static' / 'tg-login.js',
     ROOT / 'app' / 'admin.py',
     ROOT / 'app' / 'admin_web.py',
 ]
@@ -57,7 +61,7 @@ class UiZIndexTests(unittest.TestCase):
 
     def test_known_inversion_fixed(self):
         """标签弹窗必须高于选择栏（历史 80 < 90）。"""
-        gallery = (ROOT / 'app' / 'gallery_html.py').read_text(encoding='utf-8')
+        gallery = (ROOT / 'app' / 'static' / 'gallery.css').read_text(encoding='utf-8')
         modal = Z_DECL_RE.search(gallery[gallery.index('.tag-modal{'):]).group(1).strip()
         dock = Z_DECL_RE.search(gallery[gallery.index('.sel-bar{'):]).group(1).strip()
         tokens = (ROOT / 'app' / 'static' / 'tokens.css').read_text(encoding='utf-8')

@@ -20,9 +20,13 @@ SOURCES = [
     ROOT / 'app' / 'static' / 'admin.css',
     ROOT / 'app' / 'static' / 'similar.html',
     ROOT / 'app' / 'static' / 'trash.html',
-    ROOT / 'app' / 'gallery_html.py',
-    ROOT / 'app' / 'index_html.py',
-    ROOT / 'app' / 'login_html.py',
+    ROOT / 'app' / 'static' / 'gallery.css',
+    ROOT / 'app' / 'static' / 'portal.css',
+    ROOT / 'app' / 'static' / 'auth.css',
+    ROOT / 'app' / 'static' / 'review.css',
+    ROOT / 'app' / 'static' / 'gallery.js',
+    ROOT / 'app' / 'static' / 'portal.js',
+    ROOT / 'app' / 'static' / 'tg-login.js',
     ROOT / 'app' / 'admin.py',
     ROOT / 'app' / 'admin_web.py',
 ]
@@ -84,8 +88,8 @@ class UiFontTokenTests(unittest.TestCase):
         """三个「页标题」历史上 23/24/27 并存，现统一 --fs-24。"""
         pairs = [
             ('app/static/admin.css', r'h2 \{[^}]*font-size:\s*var\(--fs-24\)'),
-            ('app/static/similar.html', r'\.sim-title\s*\{[^}]*font-size:\s*var\(--fs-24\)'),
-            ('app/static/trash.html', r'\.trash-title\s*\{[^}]*font-size:\s*var\(--fs-24\)'),
+            ('app/static/review.css', r'\.sim-title\s*\{[^}]*font-size:\s*var\(--fs-24\)'),
+            ('app/static/review.css', r'\.trash-title\s*\{[^}]*font-size:\s*var\(--fs-24\)'),
         ]
         for rel, pattern in pairs:
             text = (ROOT / rel).read_text(encoding='utf-8')

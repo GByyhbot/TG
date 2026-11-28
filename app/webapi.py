@@ -233,6 +233,43 @@ def _serve_ui_theme_js():
 def _serve_trash_js():
     return _serve_static('trash.js', 'application/javascript; charset=utf-8')
 
+# Phase 2（REFACTOR_AND_GPU_PLAN §4.2.3）：前台页资产外移后的配套路由，
+# 与既有静态路由同口径：内容 hash 版本化 + immutable 永久缓存 + http_compress gzip。
+@web_app.get('/gallery.css', include_in_schema=False)
+def _serve_gallery_css():
+    """图库页专属样式（瀑布流/筛选/灯箱/选择模式）。"""
+    return _serve_static('gallery.css', 'text/css; charset=utf-8')
+
+@web_app.get('/gallery.js', include_in_schema=False)
+def _serve_gallery_js():
+    """图库页脚本（含 Service Worker 注册与灯箱事件委托）。"""
+    return _serve_static('gallery.js', 'application/javascript; charset=utf-8')
+
+@web_app.get('/portal.css', include_in_schema=False)
+def _serve_portal_css():
+    """门户页专属样式。"""
+    return _serve_static('portal.css', 'text/css; charset=utf-8')
+
+@web_app.get('/portal.js', include_in_schema=False)
+def _serve_portal_js():
+    """门户页脚本（健康探测/概览统计/推理设备展示）。"""
+    return _serve_static('portal.js', 'application/javascript; charset=utf-8')
+
+@web_app.get('/auth.css', include_in_schema=False)
+def _serve_auth_css():
+    """两个登录页共用样式（TG 登录 body.tg-auth / 控制台登录 body.admin-login）。"""
+    return _serve_static('auth.css', 'text/css; charset=utf-8')
+
+@web_app.get('/tg-login.js', include_in_schema=False)
+def _serve_tg_login_js():
+    """TG 登录页脚本（IIFE + data-auth-* 事件委托）。"""
+    return _serve_static('tg-login.js', 'application/javascript; charset=utf-8')
+
+@web_app.get('/review.css', include_in_schema=False)
+def _serve_review_css():
+    """相似审核 + 回收站页共用样式。"""
+    return _serve_static('review.css', 'text/css; charset=utf-8')
+
 @web_app.get('/admin-tabs.js', include_in_schema=False)
 def _serve_admin_tabs_js():
     """控制台 AI 设置页的子页签切换。"""
@@ -1588,13 +1625,34 @@ async def gallery_thumbnail(thumb_path: str):
     )
 @web_app.get("/gallery", response_class=HTMLResponse)
 async def gallery_page():
-    return HTMLResponse(GALLERY_HTML)
+    return _public_html(GALLERY_HTML)
+
 @web_app.get("/tg/login", response_class=HTMLResponse)
 async def tg_login_page():
-    return HTMLResponse(LOGIN_HTML)
+    return _public_html(LOGIN_HTML)
+
 @web_app.get("/", response_class=HTMLResponse)
 async def index_page():
-    return HTMLResponse(INDEX_HTML)
+    return _public_html(INDEX_HTML)
+# Phase 2（REFACTOR_AND_GPU_PLAN §4.2.4）：门户 / 图库 / TG 登录三个公开页
+# 原先裸 HTMLResponse 无任何安全头；现与控制台登录页（admin_web.SECURITY_HEADERS）
+# 同一口径。script-src 'self' 是硬边界——三个页面的内联脚本/内联事件处理器
+# 已在本阶段全部外移或改事件委托；style-src 保留 'unsafe-inline' 与管理页一致。
+_PUBLIC_PAGE_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Content-Security-Policy": (
+        "default-src 'self'; img-src 'self' data: blob:; "
+        "style-src 'self' 'unsafe-inline'; script-src 'self'; "
+        "form-action 'self'; frame-ancestors 'none'"
+    ),
+}
+
+
+def _public_html(markup: str) -> HTMLResponse:
+    return HTMLResponse(markup, headers=_PUBLIC_PAGE_HEADERS)
+
+
 # =========================================================
 # uvicorn 启动辅助
 # =========================================================

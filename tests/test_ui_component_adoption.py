@@ -41,6 +41,18 @@ SOURCES = {
     "trash.html": APP / "static" / "trash.html",
 }
 SRC = {name: path.read_text(encoding="utf-8") for name, path in SOURCES.items()}
+
+
+def _merged(*paths):
+    """Phase 2 资产外移后，页面源 = 模板骨架 + static/ 里的 css/js 合并扫描。"""
+    return chr(10).join(path.read_text(encoding="utf-8") for path in paths)
+
+
+SRC["admin_web.py"] = _merged(APP / "admin_web.py", APP / "static" / "auth.css")
+SRC["index_html.py"] = _merged(APP / "index_html.py", APP / "static" / "portal.css",
+                               APP / "static" / "portal.js")
+SRC["gallery_html.py"] = _merged(APP / "gallery_html.py", APP / "static" / "gallery.css",
+                                 APP / "static" / "gallery.js")
 # M11：垃圾图页的 JS 外移成静态文件；它不进 SOURCES（类名/卡片扫描口径只看模板与 CSS），
 # 但组件选择器是否仍走 .ui-progress，必须继续钉住。
 ADMIN_JUNK_JS = (APP / "static" / "admin-junk.js").read_text(encoding="utf-8")

@@ -1,13 +1,13 @@
-// M16：瀑布流「每帧只重排一次」。直接跑 gallery_html.py 里的那段布局代码。
+// M16：瀑布流「每帧只重排一次」。直接跑 app/static/gallery.js 里的那段布局代码。
 const fs = require('node:fs');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 
-const source = fs.readFileSync(path.join(__dirname, '../app/gallery_html.py'), 'utf8');
+const source = fs.readFileSync(path.join(__dirname, '../app/static/gallery.js'), 'utf8');
 const start = source.indexOf('var MASONRY_GAP_FALLBACK=');
 const end = source.indexOf("window.addEventListener('resize'", start);
-assert.ok(start > 0 && end > start, 'masonry block not found in gallery_html.py');
+assert.ok(start > 0 && end > start, 'masonry block not found in gallery.js');
 const code = source.slice(start, end);
 
 let reads = 0; // getComputedStyle(grid)：每趟布局应当只读一次容器尺寸

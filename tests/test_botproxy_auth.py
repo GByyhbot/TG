@@ -253,16 +253,16 @@ class FrontendKeyTransportTests(unittest.TestCase):
                 if "?key=" in line or "key='+encodeURIComponent" in line]
 
     def test_gallery_never_puts_the_key_in_a_url(self):
-        source = (ROOT / "app" / "gallery_html.py").read_bytes().decode("utf-8")
+        source = (ROOT / "app" / "static" / "gallery.js").read_bytes().decode("utf-8")
         self.assertEqual([], self.leaks(source))
 
     def test_gallery_sends_the_key_as_a_header(self):
-        source = (ROOT / "app" / "gallery_html.py").read_bytes().decode("utf-8")
+        source = (ROOT / "app" / "static" / "gallery.js").read_bytes().decode("utf-8")
         self.assertIn("'X-API-Key'", source)
 
     def test_delete_relies_on_the_session_cookie(self):
         """写操作只认管理会话（_check_write_auth），额外挂 key 纯属泄漏。"""
-        source = (ROOT / "app" / "gallery_html.py").read_bytes().decode("utf-8")
+        source = (ROOT / "app" / "static" / "gallery.js").read_bytes().decode("utf-8")
         self.assertIn("fetch('/api/gallery/delete',{", source)
 
     def test_scanner_is_not_vacuous(self):

@@ -21,7 +21,13 @@ SIMILAR_HTML = (STATIC_DIR / "similar.html").read_text(encoding="utf-8")
 TRASH_HTML = (STATIC_DIR / "trash.html").read_text(encoding="utf-8")
 TRASH_JS = (STATIC_DIR / "trash.js").read_text(encoding="utf-8")
 SIMILAR_JS = (STATIC_DIR / "similar.js").read_text(encoding="utf-8")
-LOGIN_HTML = (ROOT / "app" / "login_html.py").read_text(encoding="utf-8")
+# Phase 2 资产外移：登录页 JS 在 tg-login.js、样式在 auth.css
+LOGIN_HTML = (
+    (ROOT / "app" / "login_html.py").read_text(encoding="utf-8")
+    + (STATIC_DIR / "tg-login.js").read_text(encoding="utf-8")
+    + (STATIC_DIR / "auth.css").read_text(encoding="utf-8")
+)
+REVIEW_CSS = (STATIC_DIR / "review.css").read_text(encoding="utf-8")
 UI_CSS = (STATIC_DIR / "ui.css").read_text(encoding="utf-8")
 
 
@@ -64,8 +70,8 @@ class SimilarSkeletonTests(unittest.TestCase):
         self.assertIn("#candidates article.sim-item", SIMILAR_JS)
 
     def test_skeleton_sizes_come_from_page_css(self):
-        self.assertIn(".sim-skel .sk-img { display:block; width:100%; height:320px", SIMILAR_HTML)
-        self.assertIn(".sim-skel .sk-img { height:240px; }", SIMILAR_HTML)
+        self.assertIn(".sim-skel .sk-img { display:block; width:100%; height:320px", REVIEW_CSS)
+        self.assertIn(".sim-skel .sk-img { height:240px; }", REVIEW_CSS)
 
     def test_load_always_drops_the_skeleton(self):
         self.assertIn("finally{dropSkeletons();", SIMILAR_JS)
@@ -89,7 +95,7 @@ class TrashSkeletonTests(unittest.TestCase):
             self.assertNotIn("trash-item", block)
 
     def test_grid_css_gives_the_skeleton_a_card_shape(self):
-        self.assertIn(".trash-skel .sk-img { display:block; width:100%; height:190px", TRASH_HTML)
+        self.assertIn(".trash-skel .sk-img { display:block; width:100%; height:190px", REVIEW_CSS)
 
     def test_load_always_drops_the_skeleton(self):
         self.assertIn("finally { dropSkeletons();", TRASH_JS)
@@ -99,7 +105,8 @@ class TrashSkeletonTests(unittest.TestCase):
 
 class LoginQrSkeletonTests(unittest.TestCase):
     def test_box_is_exactly_200_square(self):
-        rule = next(l for l in LOGIN_HTML.splitlines() if l.startswith(".qr-skeleton{"))
+        # Phase 2：规则外移 auth.css 且按页面 scope（body.tg-auth）
+        rule = next(l for l in LOGIN_HTML.splitlines() if l.startswith(".tg-auth .qr-skeleton{"))
         self.assertIn("width:200px;height:200px", rule)
 
     def test_waiting_for_the_qr_shows_the_skeleton(self):

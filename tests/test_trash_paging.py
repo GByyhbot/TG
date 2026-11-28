@@ -178,8 +178,9 @@ class TrashPageContractTests(unittest.TestCase):
     """页面侧的增量渲染契约：续页入口 + 屏外卡片不再参与绘制。"""
 
     def setUp(self):
-        html = (Path(review.__file__).resolve().parent / "static" / "trash.html").read_text(encoding="utf-8")
-        self.html = html
+        static = Path(review.__file__).resolve().parent / "static"
+        # Phase 2：页内 <style> 外移 review.css，CSS 契约随合并源检查
+        self.html = (static / "trash.html").read_text(encoding="utf-8") + (static / "review.css").read_text(encoding="utf-8")
         static = Path(review.__file__).resolve().parent / "static"
         self.js = (static / "trash.js").read_text(encoding="utf-8")
 

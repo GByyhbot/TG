@@ -13,9 +13,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent / "app"
 
 SOURCES = [
-    ROOT / "gallery_html.py",
-    ROOT / "index_html.py",
-    ROOT / "login_html.py",
+    ROOT / "static" / "gallery.js",
+    ROOT / "static" / "portal.js",
+    ROOT / "static" / "tg-login.js",
     ROOT / "admin.py",
     ROOT / "admin_web.py",
     ROOT / "webapi.py",
@@ -104,7 +104,7 @@ class InnerHtmlConcatTests(unittest.TestCase):
         self.assertEqual([1, 2], [n for n, _ in dynamic_innerhtml_lines(sample)])
 
     def test_guard_detects_plain_concat_in_python_source(self):
-        src = (ROOT / "gallery_html.py").read_text(encoding="utf-8")
+        src = (ROOT / "static" / "gallery.js").read_text(encoding="utf-8")
         self.assertNotIn("grid.innerHTML='<p class=\"grid-empty\">加载失败: '", src)
         self.assertIn("function gridEmpty(msg)", src)
 

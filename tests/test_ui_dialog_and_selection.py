@@ -22,6 +22,9 @@ DIALOG_SOURCES = [
     ROOT / 'app' / 'static' / 'ui-theme.js',
     ROOT / 'app' / 'static' / 'similar.html',
     ROOT / 'app' / 'static' / 'trash.html',
+    ROOT / 'app' / 'static' / 'gallery.js',
+    ROOT / 'app' / 'static' / 'portal.js',
+    ROOT / 'app' / 'static' / 'tg-login.js',
     ROOT / 'app' / 'gallery_html.py',
     ROOT / 'app' / 'index_html.py',
     ROOT / 'app' / 'login_html.py',
@@ -57,7 +60,13 @@ class GallerySelectionContractTests(unittest.TestCase):
     """选择模式防再丢：关键控件/接线/删除确认新接口。"""
 
     def setUp(self):
-        self.gallery = (ROOT / 'app' / 'gallery_html.py').read_text(encoding='utf-8')
+        # Phase 2 资产外移：DOM 契约在模板、接线在 gallery.js、样式在 gallery.css
+        static = ROOT / 'app' / 'static'
+        self.gallery = (
+            (ROOT / 'app' / 'gallery_html.py').read_text(encoding='utf-8')
+            + (static / 'gallery.js').read_text(encoding='utf-8')
+            + (static / 'gallery.css').read_text(encoding='utf-8')
+        )
 
     def test_selection_dom_controls_present(self):
         for token in ('id="selToggle"', 'id="selDelete"', 'id="selActions"', 'id="selBar"',
@@ -86,7 +95,11 @@ class SimilarDockCompactTests(unittest.TestCase):
     """操作坞瘦身契约：紧凑横条（radius-lg 令牌、≤60px 组件高、idle 弱化）。"""
 
     def setUp(self):
-        self.html = (ROOT / 'app' / 'static' / 'similar.html').read_text(encoding='utf-8')
+        # Phase 2：similar 页内 <style> 已外移 review.css，CSS 契约随合并源检查
+        self.html = (
+            (ROOT / 'app' / 'static' / 'similar.html').read_text(encoding='utf-8')
+            + (ROOT / 'app' / 'static' / 'review.css').read_text(encoding='utf-8')
+        )
         self.js = (ROOT / 'app' / 'static' / 'similar.js').read_text(encoding='utf-8')
 
     def test_dock_uses_lg_radius_token_not_pill(self):
@@ -149,7 +162,11 @@ class SimilarCurrentGroupFeedbackTests(unittest.TestCase):
     """
 
     def setUp(self):
-        self.html = (ROOT / 'app' / 'static' / 'similar.html').read_text(encoding='utf-8')
+        # Phase 2：similar 页内 <style> 已外移 review.css，CSS 契约随合并源检查
+        self.html = (
+            (ROOT / 'app' / 'static' / 'similar.html').read_text(encoding='utf-8')
+            + (ROOT / 'app' / 'static' / 'review.css').read_text(encoding='utf-8')
+        )
         self.js = (ROOT / 'app' / 'static' / 'similar.js').read_text(encoding='utf-8')
 
     def test_set_hover_marks_the_card_and_clears_siblings(self):
@@ -175,7 +192,8 @@ class MobileInspectionGuardTests(unittest.TestCase):
     def test_gallery_header_selector_scoped_to_sticky(self):
         """裸 header{} 会把 ui-topbar 污染成卡片盒（390 档 8px 横向溢出来源）。"""
         import re as _re
-        gallery = (ROOT / 'app' / 'gallery_html.py').read_text(encoding='utf-8')
+        # Phase 2：页内 <style> 已外移 gallery.css
+        gallery = (ROOT / 'app' / 'static' / 'gallery.css').read_text(encoding='utf-8')
         self.assertIn('.gallery-sticky header{display:flex', gallery)
         # 不得存在未加 .gallery-sticky 前缀的 header{ 规则
         self.assertEqual(_re.findall(r'(?<!sticky )header\{', gallery), [])

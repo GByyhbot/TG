@@ -32,7 +32,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SW_JS = os.path.join(ROOT, "app", "static", "sw.js")
 WEBAPI_PY = os.path.join(ROOT, "app", "webapi.py")
-GALLERY_PY = os.path.join(ROOT, "app", "gallery_html.py")
+GALLERY_JS = os.path.join(ROOT, "app", "static", "gallery.js")
 
 from app.webapi import web_app  # noqa: E402
 
@@ -136,7 +136,7 @@ class ServiceWorkerRouteTests(unittest.TestCase):
 
     def test_registration_matches_route(self):
         registered = re.findall(r"""navigator\.serviceWorker\.register\(\s*['"]([^'"]+)""",
-                                read(GALLERY_PY))
+                                read(GALLERY_JS))
         self.assertEqual(["/sw.js"], registered)
         paths = {getattr(r, "path", None) for r in web_app.routes}
         self.assertIn("/sw.js", paths)

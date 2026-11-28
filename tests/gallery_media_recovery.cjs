@@ -3,11 +3,11 @@ const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 
-const sourcePath = process.env.GALLERY_SOURCE || path.join(__dirname, '../app/gallery_html.py');
+const sourcePath = process.env.GALLERY_SOURCE || path.join(__dirname, '../app/static/gallery.js');
 const source = fs.readFileSync(sourcePath, 'utf8');
 const start = source.indexOf('var MEDIA_RETRY_BASE_MS=');
 const end = source.indexOf('function renderItems(', start);
-assert.ok(start >= 0 && end > start, 'media recovery block not found in gallery_html.py');
+assert.ok(start >= 0 && end > start, 'media recovery block not found in gallery.js');
 const code = source.slice(start, end);
 
 let delays = [];

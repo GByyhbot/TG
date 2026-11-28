@@ -14,7 +14,8 @@ import app.gallery_html as gallery_mod
 STATIC_DIR = Path(__file__).resolve().parent.parent / "app" / "static"
 DIALOG_JS = (STATIC_DIR / "ui-dialog.js").read_text(encoding="utf-8")
 ADMIN_JS = (STATIC_DIR / "admin.js").read_text(encoding="utf-8")
-GALLERY = Path(gallery_mod.__file__).read_text(encoding="utf-8")
+# Phase 2 资产外移：灯箱/标签弹窗接线在 gallery.js
+GALLERY = (Path(gallery_mod.__file__).parent / "static" / "gallery.js").read_text(encoding="utf-8")
 # M11：垃圾图灯箱的 JS 已从 admin.py 的 f-string 搬进静态文件，这里跟着换来源。
 ADMIN_JUNK = (STATIC_DIR / "admin-junk.js").read_text(encoding="utf-8")
 
@@ -76,7 +77,9 @@ class DialogMountPointTests(unittest.TestCase):
             self.assertIn(marker, src)
 
     def test_gallery_lightbox_sits_before_main(self):
-        self.assertLess(GALLERY.index('id="lightbox"'), GALLERY.index('<main class="shell" id="main-content">'))
+        # DOM 顺序契约看模板本身（Phase 2 后 JS 在 gallery.js，不参与此断言）
+        gallery_html = Path(gallery_mod.__file__).read_text(encoding="utf-8")
+        self.assertLess(gallery_html.index('id="lightbox"'), gallery_html.index('<main class="shell" id="main-content">'))
 
 
 if __name__ == "__main__":

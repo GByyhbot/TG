@@ -98,36 +98,9 @@ LOGIN_HTML = """<!doctype html>
 <script src="/ui-theme.js"></script>
 <link rel="stylesheet" href="/tokens.css?v=20261121a">
 <link rel="stylesheet" href="/ui.css?v=20261121a">
-<style>
-/* 页面专属样式（控制台登录）：纯 CSS 品牌光晕背景，颜色全部来自令牌 */
-*{box-sizing:border-box}
-body{margin:0;min-height:100vh;color:var(--text-main);background:radial-gradient(ellipse 60% 42% at 15% 0%,color-mix(in srgb,var(--accent) 16%,transparent),transparent 60%),radial-gradient(ellipse 50% 40% at 85% 92%,color-mix(in srgb,var(--info) 10%,transparent),transparent 60%),radial-gradient(ellipse 60% 50% at 50% 115%,color-mix(in srgb,var(--chart-6) 12%,transparent),transparent 60%),var(--bg-base);display:flex;align-items:center;justify-content:center;padding:var(--space-5);font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif}
-[data-theme="light"] body{background:radial-gradient(ellipse 60% 42% at 15% 0%,color-mix(in srgb,var(--accent) 8%,transparent),transparent 60%),radial-gradient(ellipse 50% 40% at 85% 92%,color-mix(in srgb,var(--info) 5%,transparent),transparent 60%),var(--bg-base)}
-/* M1：卡片外壳取自 ui.css `.ui-card`（border 1px var(--border)、radius-lg、bg-panel 逐字相同），
-   页内只留登录卡自己的宽度、内边距、更重的投影与毛玻璃。 */
-.login-card{position:relative;width:min(400px,100%);padding:40px 36px 32px;box-shadow:var(--shadow-3);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px)}
-.login-card::before{content:"";position:absolute;inset:-1px;border-radius:var(--radius-lg);pointer-events:none;background:radial-gradient(circle at 85% 0%,color-mix(in srgb,var(--accent) 14%,transparent),transparent 22rem)}
-.brand{display:flex;align-items:center;gap:14px;margin-bottom:var(--space-5)}
-.brand-mark{width:46px;height:46px;flex:none;display:grid;place-items:center;border-radius:var(--radius-md);background:var(--grad);color:var(--btn-primary-text);font-weight:800;font-size:var(--fs-18)}
-.brand h1{margin:0;font-size:var(--fs-20);font-weight:700;letter-spacing:-.01em;color:var(--text-main)}
-.brand p{margin:2px 0 0;color:var(--text-sub);font-size:var(--fs-13)}
-.field{margin-bottom:var(--space-4)}
-.field label{display:block;font-size:var(--fs-13);color:var(--text-sub);margin-bottom:7px}
-.field input{width:100%;padding:12px 14px;font-size:var(--fs-14);color:var(--text-main);background:var(--soft);border:1px solid var(--border);border-radius:var(--radius-md);outline:none;transition:border-color var(--dur-fast) var(--ease-out),box-shadow var(--dur-fast) var(--ease-out)}
-.field input:focus{border-color:color-mix(in srgb,var(--accent) 60%,var(--border));box-shadow:0 0 0 3px var(--accent-soft),0 0 18px color-mix(in srgb,var(--accent) 22%,transparent)}
-.btn{width:100%;padding:12px;font-size:var(--fs-16);font-weight:700;color:var(--btn-primary-text);background:var(--grad);border:0;border-radius:var(--radius-md);cursor:pointer;transition:filter var(--dur-fast) var(--ease-out),transform var(--dur-fast) var(--ease-out)}
-.btn:hover{filter:brightness(1.06);transform:translateY(-1px)}
-.btn:active{transform:none}
-.error{margin:14px 0 0;padding:10px 12px;font-size:var(--fs-13);color:var(--danger);background:var(--danger-soft);border:1px solid color-mix(in srgb,var(--danger) 30%,transparent);border-radius:var(--radius-md);display:none}
-.error.show{display:block;animation:ui-shake 250ms var(--ease-out)}
-@keyframes ui-shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-5px)}75%{transform:translateX(5px)}}
-.theme-toggle{position:absolute;top:16px;right:16px;width:40px;height:40px;display:grid;place-items:center;color:var(--text-sub);border:1px solid var(--border);border-radius:var(--radius-md);background:transparent;cursor:pointer;font-size:var(--fs-16);transition:background var(--dur-fast) var(--ease-out),color var(--dur-fast) var(--ease-out)}
-.theme-toggle:hover{background:var(--soft);color:var(--text-main)}
-.foot{margin-top:var(--space-5);text-align:center;font-size:var(--fs-13);color:var(--text-sub)}
-.foot a{color:var(--accent);text-decoration:none}
-</style>
+<link rel="stylesheet" href="/auth.css">
 </head>
-<body>
+<body class="admin-login">
 <main class="ui-card login-card ui-auth-shell">
   <button type="button" class="theme-toggle" id="theme-toggle" aria-label="切换深浅主题"><span aria-hidden="true">🌙</span></button>
   <div class="brand"><div class="brand-mark">TG</div><div><h1>TG 图库控制台</h1><p>采集状态、分类规则与维护操作集中管理</p></div></div>

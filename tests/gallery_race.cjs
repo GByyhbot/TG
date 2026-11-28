@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const source = fs.readFileSync(path.join(__dirname, '../app/gallery_html.py'), 'utf8');
+const source = fs.readFileSync(path.join(__dirname, '../app/static/gallery.js'), 'utf8');
 const start = source.indexOf('var imageRequestId=');
 const code = source.slice(start, source.indexOf('function loadNext()', start));
 const pending = [];

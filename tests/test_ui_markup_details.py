@@ -14,6 +14,10 @@ ADMIN_PY = (ROOT / "app" / "admin.py").read_text(encoding="utf-8")
 ADMIN_WEB_PY = (ROOT / "app" / "admin_web.py").read_text(encoding="utf-8")
 INDEX_PY = (ROOT / "app" / "index_html.py").read_text(encoding="utf-8")
 GALLERY_PY = (ROOT / "app" / "gallery_html.py").read_text(encoding="utf-8")
+# Phase 2 资产外移：样式契约改读 static/ 下的 CSS
+GALLERY_CSS = (ROOT / "app" / "static" / "gallery.css").read_text(encoding="utf-8")
+PORTAL_CSS = (ROOT / "app" / "static" / "portal.css").read_text(encoding="utf-8")
+AUTH_CSS = (ROOT / "app" / "static" / "auth.css").read_text(encoding="utf-8")
 ADMIN_CSS = (STATIC_DIR / "admin.css").read_text(encoding="utf-8")
 TRASH_HTML = (STATIC_DIR / "trash.html").read_text(encoding="utf-8")
 TRASH_JS = (STATIC_DIR / "trash.js").read_text(encoding="utf-8")
@@ -67,7 +71,7 @@ class PortalStatusTypographyTests(unittest.TestCase):
     """L2：状态点用 `<i>`、文字用 `<em>`，两者都不该渲染成斜体。"""
 
     def test_card_status_resets_font_style(self):
-        block = next(l for l in INDEX_PY.splitlines() if ".card-status em" in l)
+        block = next(l for l in PORTAL_CSS.splitlines() if ".card-status em" in l)
         self.assertIn("font-style:normal", block)
 
 
@@ -85,19 +89,19 @@ class InputZoomGuardTests(unittest.TestCase):
                              "同一条规则不该在 640 档重复定义（断点收敛 M9）")
 
     def test_gallery_search_input_bumps_to_16px(self):
-        self.assertIn(".gallery-search input{height:36px;font-size:var(--fs-16)}", GALLERY_PY)
+        self.assertIn(".gallery-search input{height:36px;font-size:var(--fs-16)}", GALLERY_CSS)
 
 
 class GalleryHeaderAlignmentTests(unittest.TestCase):
     """结构护栏：头部控件共用高度，搜索组不能继承独立工具栏的下边距。"""
 
     def test_header_controls_share_one_height(self):
-        self.assertIn("--gallery-control-h:38px", GALLERY_PY)
-        heights = re.findall(r"height:var\(--gallery-control-h(?:,38px)?\)", GALLERY_PY)
+        self.assertIn("--gallery-control-h:38px", GALLERY_CSS)
+        heights = re.findall(r"height:var\(--gallery-control-h(?:,38px)?\)", GALLERY_CSS)
         self.assertEqual(len(heights), 5)
 
     def test_search_tools_have_no_toolbar_margin(self):
-        rule = re.search(r"^\.gallery-tools\{([^}]*)\}", GALLERY_PY, re.M)
+        rule = re.search(r"^\.gallery-tools\{([^}]*)\}", GALLERY_CSS, re.M)
         self.assertIsNotNone(rule)
         self.assertNotIn("margin-bottom", rule.group(1))
 
@@ -130,7 +134,8 @@ class LoginLandmarkTests(unittest.TestCase):
         self.assertNotIn('<div class="login-card ui-auth-shell">', ADMIN_WEB_PY)
 
     def test_theme_button_is_at_least_40(self):
-        rule = next(l for l in ADMIN_WEB_PY.splitlines() if l.startswith(".theme-toggle{"))
+        # Phase 2：控制台登录样式外移 auth.css，选择器按页面 scope
+        rule = next(l for l in AUTH_CSS.splitlines() if l.startswith(".admin-login .theme-toggle{"))
         self.assertIn("width:40px;height:40px", rule)
 
 

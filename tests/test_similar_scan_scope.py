@@ -117,7 +117,8 @@ class SimilarCardClassTests(unittest.TestCase):
         self.assertIn("createElement('article');card.className='sim-item';", js)
 
     def test_sim_item_css_has_matching_dom_contract(self):
-        html = (Path(__file__).resolve().parents[1] / 'app' / 'static' / 'similar.html').read_text(encoding='utf-8')
+        static = Path(__file__).resolve().parents[1] / 'app' / 'static'
+        html = (static / 'similar.html').read_text(encoding='utf-8') + (static / 'review.css').read_text(encoding='utf-8')
         self.assertIn('article.sim-item', html)
 
 

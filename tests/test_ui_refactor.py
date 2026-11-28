@@ -13,6 +13,8 @@ import unittest
 from pathlib import Path
 
 from app.gallery_html import GALLERY_HTML
+# Phase 2 资产外移：图库 JS/CSS 契约改读静态文件
+GALLERY_JS = (Path(__file__).resolve().parents[1] / 'app' / 'static' / 'gallery.js').read_text(encoding='utf-8')
 from app.index_html import INDEX_HTML
 from app.login_html import LOGIN_HTML as TG_LOGIN_HTML
 from app import admin_web
@@ -72,14 +74,16 @@ class GalleryHookGuardTests(unittest.TestCase):
     def test_lightbox_functions_are_exported(self):
         for hook in ('window.openLightbox=', 'window.closeLightbox=', 'window.navLightbox=',
                      'window.toggleAutoplay=', 'window.toggleFullscreen=', 'window.toggleLightboxFav='):
-            self.assertIn(hook, GALLERY_HTML)
-        self.assertIn('onclick="closeLightbox()"', GALLERY_HTML)
-        self.assertIn('onclick="navLightbox(-1)"', GALLERY_HTML)
+            self.assertIn(hook, GALLERY_JS)
+        # Phase 2：inline onclick 改为统一事件委托；window 导出保留以维持外部兼容
+        self.assertIn('data-gallery-action="close"', GALLERY_HTML)
+        self.assertNotIn('onclick="closeLightbox()"', GALLERY_HTML + GALLERY_JS)
+        self.assertIn("a==='close')closeLightbox()", GALLERY_JS)
 
     def test_load_more_entry_is_intact(self):
         self.assertEqual(GALLERY_HTML.count('id="loadMoreBtn"'), 1)
-        self.assertIn("loadMoreBtn.addEventListener('click'", GALLERY_HTML)
-        self.assertIn("IntersectionObserver", GALLERY_HTML)
+        self.assertIn("loadMoreBtn.addEventListener('click'", GALLERY_JS)
+        self.assertIn("IntersectionObserver", GALLERY_JS)
 
 
 if __name__ == '__main__':
