@@ -29,9 +29,12 @@ INDEX_HTML = """<!doctype html>
     <h1 class="ui-hero-title">TG 图片采集中心</h1>
     <p class="ui-hero-sub">统一入口 — 浏览图库 · 登录采集账号 · 管理运行状态</p>
     <div class="ui-hero-stats" id="heroStats" hidden>
-      <span class="ui-chip" id="hero-total">图库 –</span>
-      <span class="ui-chip" id="hero-channels">频道 –</span>
       <span class="ui-chip" id="hero-last">最近入库 –</span>
+    </div>
+    <div class="status-bar">
+      <p class="status-line" id="status-web">正在检测服务状态…</p>
+      <p class="status-line" id="status-inference" hidden></p>
+      <p class="status-line" id="status-session" hidden></p>
     </div>
   </section>
 
@@ -42,7 +45,7 @@ INDEX_HTML = """<!doctype html>
     <div class="ov-item" id="ov-tg"><span class="ov-dot"></span><div class="ov-meta"><span>采集器连接</span><strong id="ov-tg-v">–</strong></div></div>
   </div>
   <div class="overview guest" id="overview-guest">
-    <div class="ov-item"><span class="ov-dot"></span><div class="ov-meta"><span>登录管理控制台后可查看运行统计</span><strong>当前为访客视图</strong></div></div>
+    <div class="ov-item"><span class="ov-dot"></span><div class="ov-meta"><span>登录管理控制台后可查看运行统计</span><strong>当前为访客视图</strong></div><a class="guest-login" href="/admin">立即登录控制台 →</a></div>
   </div>
 
   <div class="cards">
@@ -63,18 +66,13 @@ INDEX_HTML = """<!doctype html>
     </a>
   </div>
   <nav class="portal-links" aria-label="更多入口">
-    <a href="/gallery?fav=1">★ 我的收藏</a>
-    <a href="/gallery?untagged=1">🏷 未标注</a>
-    <a href="/admin/stats">📊 图库统计</a>
-    <a href="/admin/ai-classify">🤖 AI 分类</a>
-    <a href="/admin/export">📦 数据导出</a>
-    <a href="/admin/similar">🔍 相似审核</a>
+    <a href="/gallery?fav=1"><i aria-hidden="true">★</i><b>我的收藏</b><span>只看标星图片</span></a>
+    <a href="/gallery?untagged=1"><i aria-hidden="true">🏷</i><b>未标注</b><span>待补 AI 标签</span></a>
+    <a href="/admin/stats"><i aria-hidden="true">📊</i><b>图库统计</b><span>分类与趋势</span></a>
+    <a href="/admin/ai-classify"><i aria-hidden="true">🤖</i><b>AI 分类</b><span>队列与人工复核</span></a>
+    <a href="/admin/export"><i aria-hidden="true">📦</i><b>数据导出</b><span>JSON / CSV 备份</span></a>
+    <a href="/admin/similar"><i aria-hidden="true">🔍</i><b>相似审核</b><span>重复图治理</span></a>
   </nav>
-  <div class="status-bar">
-    <p class="status-line" id="status-web">正在检测服务状态…</p>
-    <p class="status-line" id="status-inference" hidden></p>
-    <p class="status-line" id="status-session" hidden></p>
-  </div>
 </main>
 <footer class="ui-footer" id="portalFooter" hidden></footer>
 

@@ -34,8 +34,7 @@ tgFetch('/api/status',{timeout:8000}).then(function(j){
       /* Hero 实时统计 chips（复用 /api/status 既有字段） */
       var hs=document.getElementById('heroStats');
       if(hs){
-        document.getElementById('hero-total').textContent='图库 '+(s.total_images!=null?s.total_images.toLocaleString()+' 张':'–');
-        document.getElementById('hero-channels').textContent='频道 '+(s.monitored_channels!=null?s.monitored_channels+' 个':'–');
+        /* 靛夜 2.0 R3：hero 只保留「最近入库」单一实时信号，统计口径归 overview 四格 */
         var last=(s.last_image&&s.last_image.time)?s.last_image.time:'–';
         document.getElementById('hero-last').textContent='最近入库 '+last;
         hs.hidden=false;

@@ -441,6 +441,7 @@ def render_junk_page(
     body = f"""
     {notice}
 
+    <div class="junk-op-grid">
     <section class="config-section" id="similar-detection">
       <div class="section-head"><div><span class="eyebrow">SIMILARITY</span><h2>相似图检测</h2><p>扫描生成候选，比较原图后再确认。建议优先保留收藏、高分辨率和较大的文件。</p></div></div>
       <p id="similar-detection-status" role="status">{similar_detail}</p>
@@ -455,11 +456,9 @@ def render_junk_page(
 
     {_render_cleanup_section(csrf_token, cleanup)}
 
-    <div class="section-head"><div><span class="eyebrow">OCR</span><h2>文字广告检测</h2><p>对图库图片做 OCR 文字检测，自动识别「手机聊天截屏」与「文字广告」两类垃圾图（文字框 ≥8 个 或 文字面积占比 ≥8%）。检测结果需人工确认后删除，确认后移入回收站，保留 7 天，可在相似图审核与回收站页面恢复。</p></div></div>
-
     <section class="config-section" id="scan">
 
-      <div class="section-head"><div><span class="eyebrow">SCAN</span><h2>全库扫描</h2><p>上次扫描：{esc(last_scan) or "—"}（完成时间：{esc(last_finish) or "—"}）</p></div></div>
+      <div class="section-head"><div><span class="eyebrow">OCR</span><h2>文字广告检测 · 全库扫描</h2><p>上次扫描：{esc(last_scan) or "—"}（完成时间：{esc(last_finish) or "—"}）。对图库图片做 OCR 文字检测，自动识别「手机聊天截屏」与「文字广告」两类垃圾图（文字框 ≥8 个 或 文字面积占比 ≥8%）。检测结果需人工确认后删除，确认后移入回收站，保留 7 天，可在相似图审核与回收站页面恢复。OCR 固定使用 CPU 子进程（1 GiB 内存边界设计），不占用核显 GPU。</p></div></div>
 
       {prog}
 
@@ -470,6 +469,7 @@ def render_junk_page(
       <div class="scan-actions">{scan_actions}</div>
 
     </section>
+    </div>
 
     <section class="config-section" id="list">
 

@@ -3274,3 +3274,33 @@ body.picker-open {
     top:auto;
   }
 }
+
+/* ===== 靛夜 2.0 R3：概览三层 KPI 与工作台 ===== */
+.cards-primary{grid-template-columns:repeat(4,minmax(0,1fr))}
+.metric-duo{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px;min-width:0}
+.meters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px;margin-top:13px}
+.meters article{padding:14px 16px;border:1px solid var(--line);border-radius:var(--radius-md);background:var(--soft)}
+.meter-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.meter-head span{color:var(--muted);font-size:var(--fs-12)}
+.meter-head strong{font-size:var(--fs-16);color:var(--text)}
+.metric-meter{height:8px;border-radius:var(--radius-pill);background:var(--fill-track);overflow:hidden;margin-top:9px}
+.metric-meter i{display:block;height:100%;width:var(--pct,0%);background:linear-gradient(90deg,var(--success),color-mix(in srgb,var(--success) 55%,transparent))}
+.metric-meter.free i{background:linear-gradient(90deg,var(--info),color-mix(in srgb,var(--info) 55%,transparent))}
+.meters article.danger-card .metric-meter i{background:var(--danger)}
+.meters article.warn .metric-meter i{background:var(--warning)}
+.cards-secondary{grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-top:13px}
+.cards-secondary article{display:flex;align-items:center;gap:9px;padding:10px 12px;border:1px solid var(--line);border-radius:var(--radius-md);background:var(--soft);min-width:0}
+.cards-secondary article i{font-size:var(--fs-12)}
+.cards-secondary article strong{font-size:var(--fs-13)}
+.action-group{display:inline-flex;align-items:center;gap:8px;padding:6px 10px;border:1px dashed var(--line);border-radius:var(--radius-md)}
+.action-group-label{font-size:var(--fs-11);color:var(--muted);font-weight:750;letter-spacing:.08em;white-space:nowrap}
+@media(max-width:1100px){.cards-primary{grid-template-columns:repeat(2,minmax(0,1fr))}.cards-secondary{grid-template-columns:repeat(2,minmax(0,1fr))}.meters{grid-template-columns:1fr}}
+@media(max-width:640px){.metric-duo{grid-template-columns:1fr}.cards-primary{grid-template-columns:1fr}}
+/* AI 复核大师工作台：左 55 预览 / 右 45 操作 */
+.ai-review-master{grid-template-columns:55% minmax(0,1fr);align-items:stretch}
+.ai-review-master .ai-review-frame img{max-height:62vh;object-fit:contain}
+@media(max-width:760px){.ai-review-master{grid-template-columns:1fr}}
+/* 图库检测页：顶部三操作卡均衡 3 列 */
+.junk-op-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px;margin-bottom:13px}
+.junk-op-grid .config-section{margin-bottom:0}
+@media(max-width:1100px){.junk-op-grid{grid-template-columns:1fr}}

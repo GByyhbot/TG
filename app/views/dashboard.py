@@ -44,6 +44,8 @@ def _render_dashboard(status, csrf_token, backups=None):
         else ""
     )
     disk_detail = f"剩余 {disk_percent:.1f}%" if disk_percent is not None else ""
+    memory_pct = f"{memory_percent:.1f}" if memory_percent is not None else "0"
+    disk_pct = f"{100 - disk_percent:.1f}" if disk_percent is not None else "0"
     error_html = "".join(
         "<li><code>{}</code> · {}<small>{}</small></li>".format(
             esc(str(row.get("time", ""))),
@@ -201,55 +203,43 @@ def _render_dashboard(status, csrf_token, backups=None):
 
         <input type="hidden" name="csrf" value="{token}">
 
-        <button type="submit" name="action" value="test_notify" class="secondary">测试通知</button>
+        <span class="action-group"><span class="action-group-label" aria-hidden="true">日常运维</span><button type="submit" name="action" value="resolve_channels" class="secondary">解析频道</button><button type="submit" name="action" value="retry_errors" class="secondary">重试失败</button><button type="submit" name="action" value="test_notify" class="secondary">测试通知</button><button type="submit" name="action" value="daily_report" class="secondary">发送日报</button></span>
 
-        <button type="submit" name="action" value="daily_report" class="secondary">发送日报</button>
-
-        <button type="submit" name="action" value="resolve_channels" class="secondary">解析频道</button>
-
-        <button type="submit" name="action" value="retry_errors" class="secondary">重试失败</button>
-
-        <button type="submit" name="action" value="run_maintenance" class="secondary">立即维护</button>
-
-
-
-        <button type="submit" name="action" value="rebuild_orphan_index" class="secondary">重建孤儿索引</button>
-
-        <button type="submit" name="action" value="generate_thumbs" class="secondary">生成缩略图</button>
-
-        <button type="submit" name="action" value="repair_thumbs" class="secondary">修复缩略图</button>
+        <span class="action-group"><span class="action-group-label" aria-hidden="true">存储维护</span><button type="submit" name="action" value="run_maintenance" class="secondary">立即维护</button><button type="submit" name="action" value="rebuild_orphan_index" class="secondary">重建孤儿索引</button><button type="submit" name="action" value="generate_thumbs" class="secondary">生成缩略图</button><button type="submit" name="action" value="repair_thumbs" class="secondary">修复缩略图</button></span>
 
       </form>
 
       </div>
 
-      <div class="cards">
+      <div class="cards cards-primary">
 
         <article class="{telegram_class}" data-metric="telegram"><i aria-hidden="true">TG</i><div><span>Telegram</span><strong>{telegram_text}</strong><small></small></div></article>
 
+        <div class="metric-duo">
         <article class="good" data-metric="today_saved"><i aria-hidden="true">＋</i><div><span>今日新增</span><strong>{int(status.get('today_saved', 0))} 张</strong><small></small></div></article>
-
         <article class="{failure_class}" data-metric="today_failed"><i aria-hidden="true">!</i><div><span>今日失败</span><strong>{int(status.get('today_failed', 0))} 条</strong><small></small></div></article>
+        </div>
 
-        <article data-metric="today_duplicate"><i aria-hidden="true">≈</i><div><span>今日重复</span><strong>{int(status.get('today_duplicate', 0))} 张</strong><small></small></div></article>
-
-        <article data-metric="today_skipped"><i aria-hidden="true">↷</i><div><span>今日跳过</span><strong>{int(status.get('today_skipped', 0))} 条</strong><small></small></div></article>
-
+        <div class="metric-duo">
         <article class="accent" data-metric="total_images"><i aria-hidden="true">▧</i><div><span>图库总量</span><strong>{int(status.get('total_images', 0))} 张</strong><small></small></div></article>
-
         <article data-metric="total_size"><i aria-hidden="true">◫</i><div><span>图库容量</span><strong>{esc(str(status.get('total_size', '0 B')))}</strong><small></small></div></article>
-
-        <article class="{disk_class}" data-metric="disk_free"><i aria-hidden="true">○</i><div><span>可用空间</span><strong>{esc(str(status.get('disk_free', '-')))}</strong><small>{esc(disk_detail)}</small></div></article>
-
-        <article class="{memory_class}" data-metric="memory"><i aria-hidden="true">⌁</i><div><span>当前内存</span><strong>{esc(str(status.get('memory', '-')))}</strong><small>{esc(memory_detail)}</small></div></article>
-
-        <article class="accent" data-metric="monitored_channels"><i aria-hidden="true">◎</i><div><span>监控频道</span><strong>{int(status.get('monitored_channels', 0))} 个</strong><small></small></div></article>
-
-        <article data-metric="database_size"><i aria-hidden="true">DB</i><div><span>数据库大小</span><strong>{esc(str(status.get('database_size', '0 B')))}</strong><small></small></div></article>
-
-        <article data-metric="database_backups"><i aria-hidden="true">↺</i><div><span>数据库备份</span><strong>{int(status.get('database_backups', 0))} 份</strong><small></small></div></article>
+        </div>
 
         <article class="accent" data-metric="inference_backend"><i aria-hidden="true">⚡</i><div><span>推理设备</span><strong>{inference_text}</strong><small title="{inference_title}">{inference_sub}</small>{gpu_retry}</div></article>
+      </div>
+
+      <div class="meters">
+        <article class="{memory_class}" data-metric="memory"><div class="meter-head"><span>容器内存水位</span><strong>{esc(str(status.get('memory', '-')))}</strong></div><div class="metric-meter"><i style="--pct:{memory_pct}%"></i></div><small>{esc(memory_detail)}</small></article>
+        <article class="{disk_class}" data-metric="disk_free"><div class="meter-head"><span>磁盘余量</span><strong>{esc(str(status.get('disk_free', '-')))}</strong></div><div class="metric-meter free"><i style="--pct:{disk_pct}%"></i></div><small>{esc(disk_detail)}</small></article>
+      </div>
+
+      <div class="cards cards-secondary">
+        <article data-metric="today_duplicate"><i aria-hidden="true">≈</i><div><span>今日重复</span><strong>{int(status.get('today_duplicate', 0))} 张</strong><small></small></div></article>
+        <article data-metric="today_skipped"><i aria-hidden="true">↷</i><div><span>今日跳过</span><strong>{int(status.get('today_skipped', 0))} 条</strong><small></small></div></article>
+        <article class="accent" data-metric="monitored_channels"><i aria-hidden="true">◎</i><div><span>监控频道</span><strong>{int(status.get('monitored_channels', 0))} 个</strong><small></small></div></article>
+        <article data-metric="database_size"><i aria-hidden="true">DB</i><div><span>数据库大小</span><strong>{esc(str(status.get('database_size', '0 B')))}</strong><small></small></div></article>
+        <article data-metric="database_backups"><i aria-hidden="true">↺</i><div><span>数据库备份</span><strong>{int(status.get('database_backups', 0))} 份</strong><small></small></div></article>
+      </div>
 
       </div>
 

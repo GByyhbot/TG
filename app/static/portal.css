@@ -78,3 +78,30 @@ body{margin:0;min-height:100vh;color:var(--text-main);
   .card{padding:var(--space-4)}
   .card-icon{width:46px;height:46px}
 }
+
+/* ===== 靛夜 2.0 R3：门户 Bento 化 ===== */
+/* Hero 状态胶囊条（自底部上移，三线合一组） */
+.status-bar{display:flex;flex-wrap:wrap;justify-content:center;gap:var(--space-2);padding:var(--space-2) 0 0}
+.status-bar .status-line{margin:0;padding:6px 14px;border:1px solid var(--border);border-radius:var(--radius-pill);background:color-mix(in srgb,var(--bg-panel) 70%,transparent);font-size:var(--fs-12);line-height:1.5}
+.status-bar .status-line.ok{color:var(--success)}
+.status-bar .status-line.err{color:var(--danger)}
+/* 访客横幅：直达登录 */
+.overview.guest .ov-item{flex-wrap:wrap}
+.guest-login{margin-left:auto;display:inline-flex;align-items:center;min-height:36px;padding:0 var(--space-4);border-radius:var(--radius-pill);color:var(--btn-primary-text);background:var(--grad);text-decoration:none;font-size:var(--fs-13);font-weight:650;flex:none}
+.guest-login:hover{filter:brightness(1.06)}
+/* 主入口 Bento：3 列纵向卡 */
+.cards{grid-template-columns:repeat(3,minmax(0,1fr))}
+.card{flex-direction:column;align-items:flex-start;gap:var(--space-3);padding:var(--space-5);position:relative}
+.card::before{content:"";position:absolute;left:0;right:0;top:0;height:2px;border-radius:var(--radius-pill);background:var(--grad);opacity:.6;pointer-events:none}
+.card-icon{width:48px;height:48px;font-size:var(--fs-20)}
+.card-arrow{position:absolute;right:var(--space-4);bottom:var(--space-4)}
+@media(max-width:1100px){.cards{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:760px){.cards{grid-template-columns:1fr}}
+/* 快捷工作流 3×2 精致小卡 */
+.portal-links{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--space-3);justify-content:stretch}
+.portal-links a{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-height:64px;padding:var(--space-3) var(--space-4);border:1px solid var(--border);border-radius:var(--radius-md);background:var(--bg-panel);text-decoration:none;transition:background var(--dur-fast) var(--ease-out),border-color var(--dur-fast) var(--ease-out)}
+.portal-links a i{font-style:normal;font-size:var(--fs-16)}
+.portal-links a b{color:var(--text-main);font-size:var(--fs-13);font-weight:650}
+.portal-links a span{color:var(--text-sub);font-size:var(--fs-12);line-height:1.4}
+.portal-links a:hover{background:var(--accent-soft);border-color:color-mix(in srgb,var(--accent) 45%,var(--border))}
+@media(max-width:760px){.portal-links{grid-template-columns:repeat(2,minmax(0,1fr))}}
