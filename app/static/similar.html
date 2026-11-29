@@ -32,18 +32,21 @@
   <div class="sim-wrap">
 
     <section class="ui-card sim-card">
-      <div class="section-head">
-        <span class="eyebrow">SIMILAR</span>
-        <h2 class="sim-title">相似图审核与回收站</h2>
-        <p class="sub">比较两张原图后再确认。收藏、分辨率、文件大小依次作为保留建议；哈希得分仅供参考。</p>
+      <div class="sim-card-head">
+        <div class="sh-left">
+          <span class="eyebrow">SIMILAR</span>
+          <h2 class="sim-title">相似图审核与回收站</h2>
+        </div>
+        <div class="sh-right">
+          <p class="sim-progress" id="sim-progress" aria-live="polite">尚未加载</p>
+          <div class="sim-tools">
+            <button type="button" id="reload" class="btn secondary">刷新列表</button>
+            <button type="button" id="bulk" class="btn primary">将选中候选移入回收站</button>
+          </div>
+        </div>
       </div>
-      <div class="info-note"><span class="ic" aria-hidden="true">ⓘ</span><span>确认移入回收站后保留 <b>7 天</b>，到期由维护任务清理。回收期间与到期后均保留去重记录，不会重复下载。</span></div>
-      <p class="sim-progress" id="sim-progress" aria-live="polite">尚未加载</p>
+      <p class="sub">比较两张原图后再确认。收藏、分辨率、文件大小依次作为保留建议；哈希得分仅供参考。</p>
       <div id="message" role="status" aria-live="polite"></div>
-      <div class="sim-tools mt-4">
-        <button type="button" id="reload" class="btn secondary">刷新列表</button>
-        <button type="button" id="bulk" class="btn primary">将选中候选移入回收站</button>
-      </div>
     </section>
 
     <section class="ui-card sim-card">

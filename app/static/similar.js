@@ -3,7 +3,7 @@ const el=id=>document.getElementById(id);
 let busy=false,hoverCard=null;
 function text(tag,value){const n=document.createElement(tag);n.textContent=value;return n;}
 function message(value){el('message').textContent=value;el('message').className=value?'notice':'';}
-function picture(id,info,title){const f=document.createElement('figure'),img=document.createElement('img');img.src='/admin/similar/image/'+id;img.alt=title+' #'+id;img.loading='lazy';img.onerror=()=>{f.classList.add('img-failed');};f.append(img,text('figcaption',`${title} #${id} · ${info.width||0}×${info.height||0} · ${((info.size_bytes||0)/1048576).toFixed(2)} MB${info.favorite?' · 已收藏':''}`));return f;}
+function picture(id,info,title){const f=document.createElement('figure');if(title==='建议保留')f.className='keep';const img=document.createElement('img');img.src='/admin/similar/image/'+id;img.alt=title+' #'+id;img.loading='lazy';img.onerror=()=>{f.classList.add('img-failed');};f.append(img,text('figcaption',`${title} #${id} · ${info.width||0}×${info.height||0} · ${((info.size_bytes||0)/1048576).toFixed(2)} MB${info.favorite?' · 已收藏':''}`));return f;}
 function button(label,action,id,card){const b=text('button',label);b.onclick=()=>submit(action,[id],card);return b;}
 // 仅禁用审核区按钮：导航/登出/主题按钮不受提交状态影响
 const actionButtons=()=>document.querySelectorAll('#candidates button,#trash button,#bulk');

@@ -194,3 +194,24 @@ ui.css 的 th/td 内边距（`var(--space-3)`）与 admin 既有 `10px 8px` 不�
 TG 登录页（`body.tg-auth`）与控制台登录页（`body.admin-login`）共用 `auth.css`：两页逐字相同的规则
 （box-sizing、@keyframes ui-shake、品牌光晕背景）共享一份，`.brand`/`.field`/h1/输入高度等原值不同的
 规则按页面 scope，零视觉变化；两页页内 `<style>` 均摘除，占位符（`__ERROR__` 等）不动。
+
+## 9. 靛夜 2.0 UI 布局重构口径（2026-11-29 · R1-R4）
+
+- **R1 管理台外壳**：`.ui-subtabs` 横栏退役，管理台统一 `.ui-admin-layout`（`.ui-sidebar` 分组侧边栏 +
+  弹性主区）；分组与 10 个管理页入口只在 `app/ui_nav.py.ADMIN_NAV_GROUPS` 定义一次（含相似审核）；
+  静态页以 `<!--UI_ADMIN_SIDEBAR-->` 占位由 admin_web 注入（携会话 CSRF）。tokens 的
+  `--shell-subtabs-h` 语义翻转为「折叠横栏高度」（桌面 0 / ≤1100 44 / ≤760 0），
+  全部 `var(--shell-h)` 吸顶偏移断点间自动跟随；新增 `--sidebar-w: 224px`。
+- **R2 图库沉浸式**：吸顶簇 4 层 → 2 层（首行 = sr-only 标题 + 分类条 + 右侧工具群；
+  次行 = 筛选面板/激活筛选/标签栏按需展开）；`.gallery-frame` 去框；灯箱深邃磨砂 +
+  顶部元信息条（`#lightboxMeta`/`#lightboxOpen`）+ 移动端触摸滑动切图（>50px 且
+  横向>纵向 1.5 倍）+ 胶囊控制坞；选择坞未激活收为右下角「☑ 批量管理」胶囊。
+- **R3 门户与控制台**：门户状态三线收敛 Hero 胶囊条、heroStats 只留最近入库、访客横幅
+  带登录 CTA、主入口 3 列 Bento、快捷 3×2 说明卡；概览三层 KPI（主卡 4 槽含双联 /
+  `.metric-meter` 内存磁盘计量条 --pct / 次要 5 格）+ 快捷操作两组胶囊；分类卡头并入
+  启用开关；AI 复核 `.ai-review-master` 左 55/右 45 分栏；junk 三操作卡 3 列网格。
+- **R4 审核台与登录**：`review.css` 重写去重（.info-note/#message/button:disabled 各一份）；
+  对比图 360px（移动 220px）、建议保留项 keep 高亮、回收卡 4:3 缩略区 + 剩余天数角标；
+  双登录统一 420px 卡 + 44px 徽标 + TG 页悬浮主题钮与底部双返回链接（.nav-links 条移除）。
+- 护栏：新增 `tests/test_ui_redesign_layout.py` 13 项；`--pct` 数据变量口径 3→5；
+  `.mt-4` 工具类随相似头部瘦身删除（UTILITIES 表同步）。

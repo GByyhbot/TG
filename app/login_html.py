@@ -10,8 +10,8 @@ LOGIN_HTML = """<!doctype html>
 <link rel="stylesheet" href="/ui.css?v=20261121a">
 <link rel="stylesheet" href="/auth.css"></head>
 <body class="tg-auth"><main class="shell ui-auth-shell">
-<div class="nav-links"><a href="/gallery">图库浏览</a><a href="/admin">管理</a><a href="/">首页</a><button class="theme-toggle-btn" id="themeToggle" type="button" title="切换主题">🌙</button></div>
 <div class="panel">
+<button class="theme-toggle-btn" id="themeToggle" type="button" title="切换主题" aria-label="切换主题">🌙</button>
 <div class="brand"><div class="mark">TG</div><div><h1>Telegram 登录</h1><p class="subtitle" id="statusHint">扫码或使用手机号登录</p></div></div>
 <div class="tabs" role="tablist" aria-label="登录方式"><button class="tab active" type="button" role="tab" id="tabQr" aria-selected="true" aria-controls="panelQr" data-auth-tab="qr">扫码登录</button><button class="tab" type="button" role="tab" id="tabPhone" aria-selected="false" aria-controls="panelPhone" tabindex="-1" data-auth-tab="phone">手机号登录</button></div>
 <div class="tab-content active" role="tabpanel" id="panelQr" aria-labelledby="tabQr">
@@ -31,7 +31,7 @@ LOGIN_HTML = """<!doctype html>
 </div>
 <p class="hint" id="globalMsg" role="status" aria-live="polite"></p>
 </div>
-<div class="back-link"><a href="/gallery">← 返回图库</a></div>
+<div class="back-link"><a href="/gallery">返回图库</a> · <a href="/">返回门户</a></div>
 <p class="version">TG 图库 · 2026</p>
 </main>
 <script src="/tg-login.js"></script></body></html>"""

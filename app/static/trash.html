@@ -32,19 +32,19 @@
   <div class="trash-wrap">
 
     <section class="ui-card trash-card">
-      <div class="section-head">
-        <span class="eyebrow">TRASH</span>
-        <h2 class="trash-title">回收站</h2>
-        <p class="sub">已移入回收站的图片在此集中管理；到期由维护任务自动清理，哈希记录始终保留、不会重复采集。</p>
+      <div class="trash-card-head">
+        <div class="sh-left">
+          <span class="eyebrow">TRASH</span>
+          <h2 class="trash-title">回收站</h2>
+        </div>
+        <p class="trash-stats" id="trash-stats">正在加载…</p>
+        <div class="trash-tools">
+          <button type="button" id="reload" class="btn secondary">刷新列表</button>
+          <button type="button" id="purge-all" class="btn danger">清空回收站</button>
+        </div>
       </div>
-      <p class="trash-stats" id="trash-stats">正在加载…</p>
-      <p class="warn-note"><b>彻底删除不可恢复</b>：仅清除回收文件与缩略图，数据库哈希记录保留以防重复采集。进行中的移动/恢复任务会被跳过。</p>
-      <div class="info-note"><span class="ic" aria-hidden="true">ⓘ</span><span>移入回收站后保留 <b id="retain-days">7</b> 天，到期由维护任务清理。</span></div>
+      <p class="sub">已移入回收站的图片在此集中管理；到期由维护任务自动清理，哈希记录始终保留、不会重复采集。<b>彻底删除不可恢复</b>（仅清除回收文件与缩略图）；移入后保留 <b id="retain-days">7</b> 天，进行中的移动/恢复任务会被跳过。</p>
       <div id="message" role="status" aria-live="polite"></div>
-      <div class="trash-tools mt-4">
-        <button type="button" id="reload" class="btn secondary">刷新列表</button>
-        <button type="button" id="purge-all" class="btn danger">清空回收站</button>
-      </div>
     </section>
 
     <section class="ui-card trash-card">

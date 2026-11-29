@@ -79,6 +79,7 @@ flowchart LR
 - `webapi.py`：API 和页面路由，以及资源访问控制。
 - `gallery_html.py`、`index_html.py`、`login_html.py`：页面模板。
 - `admin_web.py`：管理路由与页面渲染。
+- `ui_nav.py`：主导航与控制台分组侧边栏唯一来源（`ADMIN_NAV_GROUPS` / `render_admin_sidebar` / `inject_admin_subnav`，靛夜 2.0 R1）；管理台外壳为 `.ui-admin-layout` 双栏（桌面侧边栏 / ≤1100 胶囊横栏 / ≤760 静态）。
 - `admin.py`：管理台业务层（AdminServer、表单解析、配置读写）；HTML 渲染函数自 2026-11-28 拆至 `views/` 包（`shell` 外壳与转义助手 / `dashboard` 概览与页面分发 / `categories` 分类配置 / `ai` AI 分类评估 / `tools` 统计·API·导出·标签规则·图库检测），并从 admin.py re-export 保持既有 import 面貌。
 - `views/shell.py` 的 `esc()`：视图层插值转义唯一入口（html.escape(value, quote=True) 直通包装）。
 - `model_runtime.py`：会话工厂之外含 GPU 诊断接口 `probe_gpu_status` / `reset_gpu_cooldown`（按模型隔离冷却 + 设备级冷却两级），`POST /admin/gpu/retry` 为管理台重探入口。

@@ -70,8 +70,8 @@ class SimilarSkeletonTests(unittest.TestCase):
         self.assertIn("#candidates article.sim-item", SIMILAR_JS)
 
     def test_skeleton_sizes_come_from_page_css(self):
-        self.assertIn(".sim-skel .sk-img { display:block; width:100%; height:320px", REVIEW_CSS)
-        self.assertIn(".sim-skel .sk-img { height:240px; }", REVIEW_CSS)
+        self.assertIn(".sim-skel .sk-img { display:block; width:100%; height:360px", REVIEW_CSS)
+        self.assertIn(".sim-skel .sk-img { height:220px; }", REVIEW_CSS)
 
     def test_load_always_drops_the_skeleton(self):
         self.assertIn("finally{dropSkeletons();", SIMILAR_JS)
@@ -95,7 +95,8 @@ class TrashSkeletonTests(unittest.TestCase):
             self.assertNotIn("trash-item", block)
 
     def test_grid_css_gives_the_skeleton_a_card_shape(self):
-        self.assertIn(".trash-skel .sk-img { display:block; width:100%; height:190px", REVIEW_CSS)
+        # 靛夜 2.0 R4：回收卡改 4:3 视觉缩略区（aspect-ratio 取代固定高）
+        self.assertIn(".trash-skel .sk-img { width:100%; aspect-ratio:4 / 3;", REVIEW_CSS)
 
     def test_load_always_drops_the_skeleton(self):
         self.assertIn("finally { dropSkeletons();", TRASH_JS)

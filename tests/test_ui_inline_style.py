@@ -30,7 +30,7 @@ F_STRING = re.compile(r"\{[^{}]*\}")
 STYLE_ATTR = re.compile(r"""style="([^"]*)"|style='([^']*)'""")
 CUSTOM_PROP = re.compile(r"^--[a-z][a-z0-9-]*:[^\s][^;]*$")
 MARKUP_SUFFIXES = {".py", ".html", ".js"}
-UTILITIES = {".mt-2": "margin-top", ".mt-4": "margin-top", ".mt-5": "margin-top",
+UTILITIES = {".mt-2": "margin-top", ".mt-5": "margin-top",  # .mt-4 随 R4 相似头部瘦身失去使用者，已删
              ".scroll-x": "overflow-x", ".flex-full": "flex"}
 # 工具类只允许取 tokens.css 的间距阶梯（--space-*），flex 是唯一的非令牌值。
 UTILITY_VALUE = re.compile(r"^var\(--space-[1-6]\)$|^1 1 100%$|^auto$")
@@ -99,7 +99,8 @@ class InlineStyleTests(unittest.TestCase):
                    "app/static/admin-junk.js", "app/static/admin-ai.js")
         attrs = [a for name in sources for a in style_attrs(SRC[name])]
         used = sorted(v for a in attrs for v in re.findall(r"--[\w-]+(?=:)", a))
-        self.assertEqual(used, ["--barh", "--pct", "--pct", "--pct", "--tint"],
+        # 靛夜 2.0 R3：概览新增内存/磁盘两条计量条，--pct 由 3 变 5（口径随结构升级）
+        self.assertEqual(used, ["--barh", "--pct", "--pct", "--pct", "--pct", "--pct", "--tint"],
                          f"数据变量集合变了：{attrs}")
 
     def test_every_variable_has_a_css_consumer(self):

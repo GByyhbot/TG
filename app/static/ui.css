@@ -439,7 +439,6 @@ input:user-invalid:not([type="checkbox"]), textarea:user-invalid { border-color:
    一律改用类，值只允许取自 tokens.css 的 --space-* 阶梯，禁止再写自由像素。
    序号不连续是有意的：没有使用者的档位不进文件（死类名同 M19 口径一并清理）。 */
 .mt-2 { margin-top: var(--space-2); }
-.mt-4 { margin-top: var(--space-4); }
 .mt-5 { margin-top: var(--space-5); }
 .scroll-x { overflow-x: auto; }
 .flex-full { flex: 1 1 100%; }

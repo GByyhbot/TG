@@ -1,116 +1,122 @@
-/* 相似审核 + 回收站共用页样式（Phase 2 资产外移，两页各保留自己的组件段） */
-  .sim-wrap { display:flex; flex-direction:column; gap:18px; }
-  /* M1：卡片外壳（border/radius/shadow/min-width）走 ui.css `.ui-card`，页内只留自己的内边距与面板底色。 */
-  .sim-card { padding:22px 24px; background:var(--surface); }
-  .sim-card h3 { font-size:var(--fs-18); letter-spacing:-.01em; margin:0 0 6px; display:flex; align-items:center; gap:9px; }
-  .sim-card h3 .count { font-size:var(--fs-12); font-weight:600; color:var(--primary); background:var(--primary-soft); border-radius:var(--radius-pill); padding:2px 10px; }
-  .trash-page-link { margin-left:auto; font-size:var(--fs-13); font-weight:650; color:var(--primary); text-decoration:none; white-space:nowrap; }
-  .trash-page-link:hover { text-decoration:underline; }
-  .sim-card .sub { margin:0 0 4px; color:var(--muted); font-size:var(--fs-13); line-height:1.6; }
-  .info-note { display:flex; gap:10px; align-items:flex-start; margin:0; padding:13px 15px; border-radius:var(--radius-md); border:1px solid color-mix(in srgb,var(--primary) 22%,transparent); background:var(--primary-soft); color:var(--primary-dark); font-size:var(--fs-13); line-height:1.6; }
-  .info-note .ic { flex:none; font-weight:800; }
-  #message { position:sticky; top:calc(var(--shell-h) + 8px); z-index:var(--z-toolbar); margin:0; }
+/* 相似审核 + 回收站共享页样式（靛夜 2.0 R4 去重重写）。
+   共享基线只有一份：.info-note / #message / button:disabled；
+   页面专属规则按「── 相似审核 ── / ── 回收站 ──」分节。 */
+
+/* ── 共享基线 ── */
+.info-note { display:flex; gap:10px; align-items:flex-start; margin:14px 0 0; padding:13px 15px; border-radius:var(--radius-md); border:1px solid color-mix(in srgb,var(--primary) 22%,transparent); background:var(--primary-soft); color:var(--primary-dark); font-size:var(--fs-13); line-height:1.6; }
+.info-note .ic { flex:none; font-weight:800; }
+#message { position:sticky; top:calc(var(--shell-h) + 8px); z-index:var(--z-toolbar); margin:0; }
 @media(max-width:760px){#message{position:static;top:auto}}
-  #message.notice { padding:12px 15px; border-radius:var(--radius-md); font-size:var(--fs-14); font-weight:600; color:var(--primary-dark); background:var(--primary-soft); border:1px solid color-mix(in srgb,var(--primary) 26%,transparent); box-shadow:var(--shadow-soft); }
-  #message:empty { display:none; }
-  .sim-tools { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
-  .sim-tools .btn { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:42px; padding:0 20px; border-radius:var(--radius-md); font-size:var(--fs-14); font-weight:650; cursor:pointer; text-decoration:none; }
-  article.sim-item { padding:18px; border:1px solid var(--line); border-radius:var(--radius-md); margin:14px 0 0; background:var(--soft); }
-  /* L5：当前候选组只有 JS 里的 hoverCard，页面上毫无反馈；←/→ 与 Tab 移动时必须看得见「选中了哪一组」 */
-  article.sim-item.is-active { border-color:color-mix(in srgb,var(--accent) 48%,transparent); background:var(--accent-soft); box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 24%,transparent); }
-  .pair { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
-  figure { margin:0; min-width:0; }
-  figure img { display:block; width:100%; height:320px; object-fit:contain; background:var(--img-bg); border:1px solid var(--line); border-radius:var(--radius-ctrl); }
-  figcaption { padding:10px 2px 0; font-size:var(--fs-12); color:var(--muted); line-height:1.5; overflow-wrap:anywhere; }
-  /* M19：figcaption b 与 .sim-score/.sim-score .tag 已删——similar.js 的 figcaption 走 textContent（无 <b>），
-     pHash 那行 <p> 也从未挂 sim-score 类，三条规则都不命中。 */
-  .choices { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:14px; }
-  .choices label { display:inline-flex; align-items:center; gap:8px; font-size:var(--fs-14); color:var(--text); cursor:pointer; margin-right:4px; }
-  .choices input[type=checkbox] { width:19px; height:19px; accent-color:var(--primary); cursor:pointer; }
-  .choices button, #trash article.sim-item button { min-height:38px; padding:0 15px; border-radius:var(--radius-sm); font-size:var(--fs-14); font-weight:600; cursor:pointer; }
-  .choices button:nth-of-type(1) { color:var(--btn-primary-text); background:var(--btn-primary-bg); border:1px solid transparent; box-shadow:0 5px 14px color-mix(in srgb,var(--primary) 24%,transparent); }
-  .choices button:nth-of-type(2), #trash article.sim-item button { color:var(--text); background:var(--surface); border:1px solid var(--line); }
-  .choices button:nth-of-type(2):hover, #trash article.sim-item button:hover { background:var(--primary-soft); border-color:color-mix(in srgb,var(--primary) 35%,transparent); }
-  #candidates > p, #trash > p { margin:14px 0 0; padding:26px 20px; text-align:center; color:var(--muted); font-size:var(--fs-14); background:var(--soft); border:1px dashed var(--line); border-radius:var(--radius-md); }
-  figure.img-failed { position:relative; }
-  figure.img-failed img { opacity:0; }
-  figure.img-failed::after { content:'图片加载失败'; position:absolute; top:0; left:0; right:0; height:320px; display:grid; place-items:center; color:var(--muted); font-size:var(--fs-13); background:var(--soft); border:1px dashed var(--line); border-radius:var(--radius-md); }
-  #trash article.sim-item .pair { grid-template-columns:1fr; max-width:420px; }
-  button:disabled { opacity:.5; cursor:not-allowed; }
-  .sim-title { font-size:var(--fs-24); margin:4px 0 6px; color:var(--text-main); }
-  .info-note { margin-top:14px; }
-  .sim-progress { margin:14px 0 0; padding:10px 14px; border-radius:var(--radius-md); font-size:var(--fs-14); font-weight:700; color:var(--accent); background:var(--accent-soft); border:1px solid color-mix(in srgb,var(--accent) 26%,transparent); }
-  .sim-actionbar { position:fixed; left:50%; bottom:calc(16px + env(safe-area-inset-bottom)); transform:translateX(-50%); z-index:var(--z-dock); display:flex; align-items:center; gap:var(--space-4); padding:10px 16px; border:1px solid var(--border); border-radius:var(--radius-lg); background:color-mix(in srgb,var(--bg-base) 94%,transparent); backdrop-filter:blur(14px); box-shadow:var(--shadow-3); width:max-content; max-width:calc(100vw - 24px); }
-  .sim-actionbar.idle { opacity:.55; pointer-events:none; }
-  .sim-actionbar .sim-active { font-size:var(--fs-12); color:var(--text-weak); white-space:nowrap; }
-  .sim-actionbar .sim-actionbar-btns { display:flex; gap:var(--space-2); }
-  .sim-actionbar .ui-btn { min-height:36px; padding:0 var(--space-4); font-size:var(--fs-13); white-space:nowrap; }
-  /* 底部紧凑操作坞（实测 58px 高 + 16px 底距）不遮内容：主容器留白 = 占用 + 24px 安全隙 */
-  main#main-content { padding-bottom: 98px; }
-  /* M35：首屏骨架，fetch 回来前不留整页空白；微光动画来自 ui.css 的 .ui-skeleton */
-  .sim-skel { padding:18px; border:1px solid var(--line); border-radius:var(--radius-md); margin:14px 0 0; background:var(--soft); }
-  .sim-skel .pair { margin-bottom:14px; }
-  .sim-skel .sk-img { display:block; width:100%; height:320px; border-radius:var(--radius-ctrl); }
-  .sim-skel .sk-line { display:block; height:16px; margin-top:10px; }
-  .sim-skel .sk-short { width:44%; }
-  @media(max-width:640px){
-    .sim-card { padding:16px; }
-    .pair { grid-template-columns:1fr; }
-    figure img { height:240px; }
-    figure.img-failed::after { height:240px; }
-    .sim-skel .sk-img { height:240px; }
-    .sim-tools .btn { flex:1 1 auto; }
-    .choices button { flex:1 1 140px; }
-  }
+#message.notice { padding:12px 15px; border-radius:var(--radius-md); font-size:var(--fs-14); font-weight:600; color:var(--primary-dark); background:var(--primary-soft); border:1px solid color-mix(in srgb,var(--primary) 26%,transparent); box-shadow:var(--shadow-soft); }
+#message:empty { display:none; }
+button:disabled { opacity:.5; cursor:not-allowed; }
+
+/* ── 相似审核 ── */
+.sim-wrap { display:flex; flex-direction:column; gap:18px; }
+/* M1：卡片外壳（border/radius/shadow/min-width）走 ui.css `.ui-card`，页内只留自己的内边距与面板底色。 */
+.sim-card { padding:22px 24px; background:var(--surface); }
+.sim-card h3 { font-size:var(--fs-18); letter-spacing:-.01em; margin:0 0 6px; display:flex; align-items:center; gap:9px; }
+.sim-card h3 .count { font-size:var(--fs-12); font-weight:600; color:var(--primary); background:var(--primary-soft); border-radius:var(--radius-pill); padding:2px 10px; }
+.trash-page-link { margin-left:auto; font-size:var(--fs-13); font-weight:650; color:var(--primary); text-decoration:none; white-space:nowrap; }
+.trash-page-link:hover { text-decoration:underline; }
+.sim-card .sub { margin:0 0 4px; color:var(--muted); font-size:var(--fs-13); line-height:1.6; }
+.sim-card .info-note:first-of-type { margin-top:0; }
+.sim-title { font-size:var(--fs-24); margin:4px 0 6px; color:var(--text-main); }
+.sim-progress { margin:0; padding:8px 13px; border-radius:var(--radius-md); font-size:var(--fs-13); font-weight:700; color:var(--accent); background:var(--accent-soft); border:1px solid color-mix(in srgb,var(--accent) 26%,transparent); }
+.sim-card-head { display:flex; justify-content:space-between; align-items:center; gap:14px; flex-wrap:wrap; margin:10px 0 0; }
+.sim-card-head .sh-left .eyebrow { display:block; margin:0 0 2px; }
+.sim-card-head .sh-right { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.sim-tools { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+.sim-tools .btn { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:42px; padding:0 20px; border-radius:var(--radius-md); font-size:var(--fs-14); font-weight:650; cursor:pointer; text-decoration:none; }
+article.sim-item { padding:18px; border:1px solid var(--line); border-radius:var(--radius-md); margin:14px 0 0; background:var(--soft); }
+/* L5：当前候选组只有 JS 里的 hoverCard，页面上毫无反馈；←/→ 与 Tab 移动时必须看得见「选中了哪一组」 */
+article.sim-item.is-active { border-color:color-mix(in srgb,var(--accent) 48%,transparent); background:var(--accent-soft); box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 24%,transparent); }
+.sim-item .sim-hash { margin:10px 0 0; font-size:var(--fs-12); color:var(--muted); font-variant-numeric:tabular-nums; }
+.pair { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+figure { margin:0; min-width:0; }
+figure img { display:block; width:100%; height:360px; object-fit:contain; background:var(--img-bg); border:1px solid var(--line); border-radius:var(--radius-ctrl); }
+figcaption { padding:10px 2px 0; font-size:var(--fs-12); color:var(--muted); line-height:1.5; overflow-wrap:anywhere; }
+/* 靛夜 2.0 R4：建议保留项给正向引导色 */
+figure.keep figcaption { color:var(--primary); font-weight:650; }
+figure.keep { border-radius:var(--radius-ctrl); box-shadow:0 0 0 1px color-mix(in srgb,var(--primary) 35%,transparent); }
+.choices { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:14px; }
+.choices label { display:inline-flex; align-items:center; gap:8px; font-size:var(--fs-14); color:var(--text); cursor:pointer; margin-right:4px; }
+.choices input[type=checkbox] { width:19px; height:19px; accent-color:var(--primary); cursor:pointer; }
+.choices button, #trash article.sim-item button { min-height:38px; padding:0 15px; border-radius:var(--radius-sm); font-size:var(--fs-14); font-weight:600; cursor:pointer; }
+.choices button:nth-of-type(1) { color:var(--btn-primary-text); background:var(--btn-primary-bg); border:1px solid transparent; box-shadow:0 5px 14px color-mix(in srgb,var(--primary) 24%,transparent); }
+.choices button:nth-of-type(2), #trash article.sim-item button { color:var(--text); background:var(--surface); border:1px solid var(--line); }
+.choices button:nth-of-type(2):hover, #trash article.sim-item button:hover { background:var(--primary-soft); border-color:color-mix(in srgb,var(--primary) 35%,transparent); }
+#candidates > p, #trash > p { margin:14px 0 0; padding:26px 20px; text-align:center; color:var(--muted); font-size:var(--fs-14); background:var(--soft); border:1px dashed var(--line); border-radius:var(--radius-md); }
+figure.img-failed { position:relative; }
+figure.img-failed img { opacity:0; }
+figure.img-failed::after { content:'图片加载失败'; position:absolute; top:0; left:0; right:0; height:360px; display:grid; place-items:center; color:var(--muted); font-size:var(--fs-13); background:var(--soft); border:1px dashed var(--line); border-radius:var(--radius-md); }
+#trash article.sim-item .pair { grid-template-columns:1fr; max-width:420px; }
+.sim-actionbar { position:fixed; left:50%; bottom:calc(16px + env(safe-area-inset-bottom)); transform:translateX(-50%); z-index:var(--z-dock); display:flex; align-items:center; gap:var(--space-4); padding:10px 16px; border:1px solid var(--border); border-radius:var(--radius-lg); background:color-mix(in srgb,var(--bg-base) 94%,transparent); backdrop-filter:blur(14px); box-shadow:var(--shadow-3); width:max-content; max-width:calc(100vw - 24px); }
+.sim-actionbar.idle { opacity:.55; pointer-events:none; }
+.sim-actionbar .sim-active { font-size:var(--fs-12); color:var(--text-weak); white-space:nowrap; }
+.sim-actionbar .sim-actionbar-btns { display:flex; gap:var(--space-2); }
+.sim-actionbar .ui-btn { min-height:36px; padding:0 var(--space-4); font-size:var(--fs-13); white-space:nowrap; }
+.sim-actionbar kbd { display:inline-grid; place-items:center; min-width:18px; height:18px; padding:0 4px; margin-right:6px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--soft); font-size:var(--fs-11); font-family:inherit; color:var(--muted); }
+/* 底部紧凑操作坞不遮内容：主容器留白 = 占用 + 24px 安全隙 */
+main#main-content { padding-bottom: 98px; }
+/* M35：首屏骨架，fetch 回来前不留整页空白；微光动画来自 ui.css 的 .ui-skeleton */
+.sim-skel { padding:18px; border:1px solid var(--line); border-radius:var(--radius-md); margin:14px 0 0; background:var(--soft); }
+.sim-skel .pair { margin-bottom:14px; }
+.sim-skel .sk-img { display:block; width:100%; height:360px; border-radius:var(--radius-ctrl); }
+.sim-skel .sk-line { display:block; height:16px; margin-top:10px; }
+.sim-skel .sk-short { width:44%; }
+@media(max-width:640px){
+  .sim-card { padding:16px; }
+  .pair { grid-template-columns:1fr; }
+  figure img { height:220px; }
+  figure.img-failed::after { height:220px; }
+  .sim-skel .sk-img { height:220px; }
+  .sim-tools .btn { flex:1 1 auto; }
+  .choices button { flex:1 1 140px; }
+}
 
 /* ── 回收站页 ── */
-  .trash-wrap { display:flex; flex-direction:column; gap:18px; }
-  /* M1：卡片外壳（border/radius/shadow/min-width）走 ui.css `.ui-card`，页内只留自己的内边距与面板底色。 */
-  .trash-card { padding:22px 24px; background:var(--surface); }
-  .trash-card h3 { font-size:var(--fs-18); letter-spacing:-.01em; margin:0 0 6px; display:flex; align-items:center; gap:9px; }
-  .trash-title { font-size:var(--fs-24); margin:4px 0 6px; color:var(--text-main); }
-  .trash-card .sub { margin:0 0 4px; color:var(--muted); font-size:var(--fs-13); line-height:1.6; }
-  .trash-stats { margin:0; padding:12px 15px; border-radius:var(--radius-md); border:1px solid color-mix(in srgb,var(--primary) 22%,transparent); background:var(--primary-soft); color:var(--primary-dark); font-size:var(--fs-14); line-height:1.6; }
-  .trash-stats b { font-weight:800; }
-  .warn-note { margin:14px 0 0; padding:12px 15px; border-radius:var(--radius-md); border:1px solid color-mix(in srgb,var(--danger) 26%,transparent); background:var(--danger-soft); color:var(--danger); font-size:var(--fs-13); line-height:1.6; }
-  .info-note { display:flex; gap:10px; align-items:flex-start; margin:14px 0 0; padding:13px 15px; border-radius:var(--radius-md); border:1px solid color-mix(in srgb,var(--primary) 22%,transparent); background:var(--primary-soft); color:var(--primary-dark); font-size:var(--fs-13); line-height:1.6; }
-  .info-note .ic { flex:none; font-weight:800; }
-  #message { position:sticky; top:calc(var(--shell-h) + 8px); z-index:var(--z-toolbar); margin:0; }
-@media(max-width:760px){#message{position:static;top:auto}}
-  #message.notice { padding:12px 15px; border-radius:var(--radius-md); font-size:var(--fs-14); font-weight:600; color:var(--primary-dark); background:var(--primary-soft); border:1px solid color-mix(in srgb,var(--primary) 26%,transparent); box-shadow:var(--shadow-soft); }
-  #message:empty { display:none; }
-  .trash-tools { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
-  .trash-tools .btn { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:42px; padding:0 20px; border-radius:var(--radius-md); font-size:var(--fs-14); font-weight:650; cursor:pointer; text-decoration:none; }
-  #trash-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(250px,1fr)); gap:14px; margin-top:14px; }
-  #trash-grid .ui-empty { grid-column:1 / -1; }
-  article.trash-item { padding:14px; border:1px solid var(--line); border-radius:var(--radius-md); background:var(--soft); display:flex; flex-direction:column; gap:10px; min-width:0; }
-  /* M17：分页之后仍可能有几百张在 DOM 里，屏外的卡直接跳过渲染 */
-  article.trash-item { content-visibility:auto; contain-intrinsic-size:auto 300px; }
-  article.trash-item figure { margin:0; min-width:0; }
-  article.trash-item img { display:block; width:100%; height:190px; object-fit:contain; background:var(--img-bg); border:1px solid var(--line); border-radius:var(--radius-ctrl); }
-  figure.img-failed { position:relative; }
-  figure.img-failed img { opacity:0; }
-  figure.img-failed::after { content:'图片加载失败'; position:absolute; inset:0; display:grid; place-items:center; color:var(--muted); font-size:var(--fs-13); background:var(--soft); border:1px dashed var(--line); border-radius:var(--radius-md); }
-  .trash-meta { display:flex; flex-direction:column; gap:3px; font-size:var(--fs-12); color:var(--muted); line-height:1.5; min-width:0; }
-  .trash-meta .name { font-size:var(--fs-14); font-weight:700; color:var(--text); overflow-wrap:anywhere; }
-  .trash-meta .row { overflow-wrap:anywhere; }
-  .trash-remain { align-self:flex-start; display:inline-block; padding:2px 10px; border-radius:var(--radius-pill); font-size:var(--fs-12); font-weight:650; color:var(--primary); background:var(--primary-soft); }
-  .trash-remain.expired { color:var(--danger); background:var(--danger-soft); }
-  .trash-item-actions { display:flex; gap:8px; margin-top:auto; }
-  .trash-item-actions button { flex:1; min-height:38px; padding:0 12px; border-radius:var(--radius-sm); font-size:var(--fs-14); font-weight:600; cursor:pointer; color:var(--text); background:var(--surface); border:1px solid var(--line); }
-  .trash-item-actions button:hover { background:var(--primary-soft); border-color:color-mix(in srgb,var(--primary) 35%,transparent); }
-  .trash-item-actions button.danger-btn { color:var(--danger); background:var(--danger-soft); border:1px solid color-mix(in srgb,var(--danger) 24%,transparent); }
-  .trash-item-actions button.danger-btn:hover { background:color-mix(in srgb,var(--danger) 20%,transparent); }
-  button:disabled { opacity:.5; cursor:not-allowed; }
-  /* M35：回收站首屏骨架，load() 回来后整批抹掉（微光动画来自 ui.css 的 .ui-skeleton） */
-  .trash-skel { padding:14px; border:1px solid var(--line); border-radius:var(--radius-md); background:var(--soft); display:flex; flex-direction:column; gap:10px; min-width:0; }
-  .trash-skel .sk-img { display:block; width:100%; height:190px; border-radius:var(--radius-ctrl); }
-  .trash-skel .sk-line { display:block; height:14px; }
-  .trash-skel .sk-short { width:52%; }
-  @media(max-width:640px){
-    .trash-card { padding:16px; }
-    #trash-grid { grid-template-columns:1fr; }
-    article.trash-item img { height:220px; }
-    .trash-skel .sk-img { height:220px; }
-    .trash-tools .btn { flex:1 1 auto; }
-  }
+.trash-wrap { display:flex; flex-direction:column; gap:18px; }
+.trash-card { padding:22px 24px; background:var(--surface); }
+.trash-card h3 { font-size:var(--fs-18); letter-spacing:-.01em; margin:0 0 6px; display:flex; align-items:center; gap:9px; }
+.trash-title { font-size:var(--fs-24); margin:4px 0 6px; color:var(--text-main); }
+.trash-card .sub { margin:0 0 4px; color:var(--muted); font-size:var(--fs-13); line-height:1.6; }
+.trash-card-head { display:flex; justify-content:space-between; align-items:center; gap:14px; flex-wrap:wrap; margin:10px 0 0; }
+.trash-card-head .trash-tools { margin:0; }
+.trash-stats { margin:0; padding:12px 15px; border-radius:var(--radius-md); border:1px solid color-mix(in srgb,var(--primary) 22%,transparent); background:var(--primary-soft); color:var(--primary-dark); font-size:var(--fs-14); line-height:1.6; }
+.trash-stats b { font-weight:800; }
+.warn-note { margin:14px 0 0; padding:12px 15px; border-radius:var(--radius-md); border:1px solid color-mix(in srgb,var(--danger) 26%,transparent); background:var(--danger-soft); color:var(--danger); font-size:var(--fs-13); line-height:1.6; }
+.trash-tools { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+.trash-tools .btn { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:42px; padding:0 20px; border-radius:var(--radius-md); font-size:var(--fs-14); font-weight:650; cursor:pointer; text-decoration:none; }
+#trash-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(250px,1fr)); gap:14px; margin-top:14px; }
+#trash-grid .ui-empty { grid-column:1 / -1; }
+article.trash-item { padding:14px; border:1px solid var(--line); border-radius:var(--radius-md); background:var(--soft); display:flex; flex-direction:column; gap:10px; min-width:0; }
+/* M17：分页之后仍可能有几百张在 DOM 里，屏外的卡直接跳过渲染 */
+article.trash-item { content-visibility:auto; contain-intrinsic-size:auto 300px; }
+article.trash-item figure { margin:0; min-width:0; position:relative; }
+/* 靛夜 2.0 R4：4:3 视觉缩略区 */
+article.trash-item img { display:block; width:100%; aspect-ratio:4 / 3; object-fit:contain; background:var(--img-bg); border:1px solid var(--line); border-radius:var(--radius-ctrl); }
+article.trash-item .trash-remain { position:absolute; top:8px; left:8px; z-index:var(--z-content); backdrop-filter:blur(6px); -webkit-backdrop-filter:blur(6px); }
+figure.img-failed { position:relative; }
+figure.img-failed img { opacity:0; }
+figure.img-failed::after { content:'图片加载失败'; position:absolute; inset:0; display:grid; place-items:center; color:var(--muted); font-size:var(--fs-13); background:var(--soft); border:1px dashed var(--line); border-radius:var(--radius-md); }
+.trash-meta { display:flex; flex-direction:column; gap:3px; font-size:var(--fs-12); color:var(--muted); line-height:1.5; min-width:0; }
+.trash-meta .name { font-size:var(--fs-14); font-weight:700; color:var(--text); overflow-wrap:anywhere; }
+.trash-meta .row { overflow-wrap:anywhere; }
+.trash-remain { align-self:flex-start; display:inline-block; padding:2px 10px; border-radius:var(--radius-pill); font-size:var(--fs-12); font-weight:650; color:var(--primary); background:var(--primary-soft); }
+.trash-remain.expired { color:var(--danger); background:var(--danger-soft); }
+.trash-item-actions { display:flex; gap:8px; margin-top:auto; }
+.trash-item-actions button { flex:1; min-height:38px; padding:0 12px; border-radius:var(--radius-sm); font-size:var(--fs-14); font-weight:600; cursor:pointer; color:var(--text); background:var(--surface); border:1px solid var(--line); }
+.trash-item-actions button:hover { background:var(--primary-soft); border-color:color-mix(in srgb,var(--primary) 35%,transparent); }
+.trash-item-actions button.danger-btn { color:var(--danger); background:var(--danger-soft); border:1px solid color-mix(in srgb,var(--danger) 24%,transparent); }
+.trash-item-actions button.danger-btn:hover { background:color-mix(in srgb,var(--danger) 20%,transparent); }
+/* M35：回收站首屏骨架（缩略区随 4:3 口径） */
+.trash-skel { padding:14px; border:1px solid var(--line); border-radius:var(--radius-md); background:var(--soft); display:flex; flex-direction:column; gap:10px; min-width:0; }
+.trash-skel .sk-img { width:100%; aspect-ratio:4 / 3; border-radius:var(--radius-ctrl); }
+.trash-skel .sk-line { display:block; height:14px; }
+.trash-skel .sk-short { width:52%; }
+@media(max-width:640px){
+  .trash-card { padding:16px; }
+  #trash-grid { grid-template-columns:1fr; }
+  .trash-tools .btn { flex:1 1 auto; }
+}
