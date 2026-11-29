@@ -27,7 +27,11 @@ GALLERY_HTML = """<!doctype html>
 </div>
 </header>
 <div id="lightbox" class="lightbox" role="dialog" aria-modal="true" aria-label="图片查看" hidden>
-<button class="lightbox-close" data-gallery-action="close" aria-label="关闭">&times;</button>
+<div class="lightbox-top">
+<span id="lightboxMeta" class="lightbox-meta"></span>
+<a id="lightboxOpen" class="lightbox-open" href="#" target="_blank" rel="noopener" hidden>新标签看原图</a>
+<button class="lightbox-close" data-gallery-action="close" aria-label="关闭 (Esc)">&times;</button>
+</div>
 <button class="lightbox-nav prev" id="lightboxPrev" data-gallery-action="prev" aria-label="上一张">&lsaquo;</button>
 <button class="lightbox-nav next" id="lightboxNext" data-gallery-action="next" aria-label="下一张">&rsaquo;</button>
 <img id="lightboxImg" alt="">
@@ -42,11 +46,26 @@ GALLERY_HTML = """<!doctype html>
 <main class="shell" id="main-content">
 <div class="gallery-sticky">
 <header>
-<div class="brand">
-<div class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="3"></rect><circle cx="9" cy="10" r="2"></circle><path d="m5 18 4.4-4.3a2 2 0 0 1 2.8 0l1.4 1.4 1.2-1.2a2 2 0 0 1 2.8 0L20 16.3"></path></svg></div>
-<div><h1>私人图库</h1><p class="subtitle">浏览与发现</p></div>
+<h1 class="sr-only">私人图库</h1>
+<div class="category-bar" id="categoryBar">
+<button class="tab-scroll-btn" id="catScrollL" type="button" title="向左滚动分类" aria-label="向左滚动分类" hidden>&#9664;</button>
+<nav class="category-tabs" id="categoryTabs" hidden></nav>
+<button class="tab-scroll-btn" id="catScrollR" type="button" title="向右滚动分类" aria-label="向右滚动分类" hidden>&#9654;</button>
 </div>
 <div class="header-actions">
+<div class="gallery-tools">
+<search class="gallery-search" aria-label="搜索图库">
+<input id="gallerySearch" type="search" placeholder="搜索文件名 / 频道" autocomplete="off">
+<button id="gallerySearchButton" type="button">搜索</button>
+</search>
+<button id="gallerySearchClear" class="gallery-search-clear" type="button" hidden>清除</button>
+</div>
+<button class="filter-toggle" id="filterToggle" type="button" aria-expanded="false" aria-controls="filterPanel">筛选 <span class="badge" id="filterBadge" hidden>0</span></button>
+<button class="tag-toggle" id="tagToggle" type="button" aria-expanded="false" aria-controls="tagBar" hidden>&#10024; AI 标签 <span class="tag-caret">&#9662;</span></button>
+<div class="view-toggle" id="viewToggle" role="group" aria-label="视图切换">
+<button id="viewGridBtn" class="active" type="button" title="网格视图" aria-label="网格视图" aria-pressed="true">&#128444;</button>
+<button id="viewAlbumBtn" type="button" title="相册视图" aria-label="相册视图" aria-pressed="false">&#128193;</button>
+</div>
 <span id="authBadge" class="auth-badge auth-unknown" title="认证状态">…</span>
 <div class="settings-wrap">
 <button id="settingsToggle" class="settings-trigger" type="button" aria-expanded="false" aria-controls="backgroundSettings" title="随机背景设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="3"></rect><circle cx="9" cy="10" r="2"></circle><path d="m5 18 4.4-4.3a2 2 0 0 1 2.8 0l1.4 1.4 1.2-1.2a2 2 0 0 1 2.8 0L20 16.3"></path></svg></button>
@@ -58,26 +77,8 @@ GALLERY_HTML = """<!doctype html>
 <p id="bgMessage" class="hint"></p>
 </aside>
 </div>
-<div class="gallery-tools">
-<search class="gallery-search" aria-label="搜索图库">
-<input id="gallerySearch" type="search" placeholder="搜索文件名 / 频道" autocomplete="off">
-<button id="gallerySearchButton" type="button">搜索</button>
-</search>
-<button id="gallerySearchClear" class="gallery-search-clear" type="button" hidden>清除</button>
-</div>
-</div>
 </header>
-<div class="category-bar" id="categoryBar">
-<button class="tab-scroll-btn" id="catScrollL" type="button" title="向左滚动分类" aria-label="向左滚动分类" hidden>&#9664;</button>
-<nav class="category-tabs" id="categoryTabs" hidden></nav>
-<button class="tab-scroll-btn" id="catScrollR" type="button" title="向右滚动分类" aria-label="向右滚动分类" hidden>&#9654;</button>
-<button class="filter-toggle" id="filterToggle" type="button" aria-expanded="false" aria-controls="filterPanel">筛选 <span class="badge" id="filterBadge" hidden>0</span></button>
-<div class="view-toggle" id="viewToggle" role="group" aria-label="视图切换">
-<button id="viewGridBtn" class="active" type="button" title="网格视图" aria-label="网格视图" aria-pressed="true">&#128444;</button>
-<button id="viewAlbumBtn" type="button" title="相册视图" aria-label="相册视图" aria-pressed="false">&#128193;</button>
-</div>
-<button class="tag-toggle" id="tagToggle" type="button" aria-expanded="false" aria-controls="tagBar" hidden>&#10024; AI 标签 <span class="tag-caret">&#9662;</span></button>
-</div>
+<div class="gallery-sticky-secondary">
 <div class="filter-panel" id="filterPanel">
 <div><label class="f-label" for="filterChannel">来源频道</label><select id="filterChannel"><option value="">全部频道</option></select></div>
 <div><label class="f-label" for="filterMinW">最小宽度</label><input id="filterMinW" type="number" min="0" placeholder="不限" value=""></div>
@@ -99,6 +100,7 @@ GALLERY_HTML = """<!doctype html>
 <button class="tab-scroll-btn" id="tagScrollR" type="button" title="向右滚动标签" aria-label="向右滚动标签">&#9654;</button>
 </div>
 </div>
+</div>
 <div class="gallery-frame">
 <div class="album-grid" id="albumGrid" hidden></div>
 <div class="image-grid" id="imageGrid"><p class="grid-empty">正在加载分类...</p></div>
@@ -108,7 +110,7 @@ GALLERY_HTML = """<!doctype html>
 <span id="gridProgress" class="grid-progress"></span>
 </div>
 <div class="sel-bar" id="selBar">
-<button id="selToggle" class="sel-toggle-btn" type="button" title="选择图片">选择</button>
+<button id="selToggle" class="sel-toggle-btn" type="button" title="批量管理">☑ 批量管理</button>
 <span id="selCount" class="sel-count">已选 0 张</span>
 <div class="sel-actions" id="selActions" hidden>
 <button id="selDelete" class="sel-delete-btn" type="button">删除选中</button>
