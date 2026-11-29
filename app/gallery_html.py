@@ -77,6 +77,7 @@ GALLERY_HTML = """<!doctype html>
 <p id="bgMessage" class="hint"></p>
 </aside>
 </div>
+</div>
 </header>
 <div class="gallery-sticky-secondary">
 <div class="filter-panel" id="filterPanel">

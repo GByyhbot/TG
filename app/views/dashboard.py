@@ -241,8 +241,6 @@ def _render_dashboard(status, csrf_token, backups=None):
         <article data-metric="database_backups"><i aria-hidden="true">↺</i><div><span>数据库备份</span><strong>{int(status.get('database_backups', 0))} 份</strong><small></small></div></article>
       </div>
 
-      </div>
-
       {last_image_html}
 
       {restore_html}

@@ -80,7 +80,7 @@ def render_ai_validation_section(
         label_query = ("&label=" + _quote(selected_label)) if selected_label else ""
         fallback_url = f"/admin/ai-classify?after={image_id}{label_query}#ai-validation"
         fragment_url = f"/admin/ai-classify/validation/fragment?after={image_id}{label_query}"
-        review_html = f'''<div class="ai-review-card">
+        review_html = f'''<div class="ai-review-card ai-review-master">
           <figure class="ai-review-media">
             <div class="ai-review-frame"><img src="/images/{_quote(rel, safe='/')}" alt="待复核图片"></div>
             <figcaption>图片 #{image_id}</figcaption>

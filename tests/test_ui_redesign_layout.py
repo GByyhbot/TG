@@ -7,6 +7,7 @@
   R3 门户 Bento + 概览三层 KPI
   R4 review.css 去重 + 排除模型的汇总显示
 """
+from html.parser import HTMLParser
 import re
 import unittest
 from pathlib import Path
@@ -146,6 +147,126 @@ class ReviewDeskTests(unittest.TestCase):
         src = (ROOT / "app" / "model_runtime.py").read_text(encoding="utf-8")
         self.assertIn("if _key not in _GPU_EXCLUDED_MODELS:", src)
         self.assertIn("_LAST_BACKEND.update(backend=\"ort-cpu\", path=str(path))", src)
+
+
+class TagBalanceTests(unittest.TestCase):
+    """复审 P0：模板输出必须标签严格配对（防再次出现悬空 </div>）。"""
+
+    class _StackParser(HTMLParser):
+        VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input",
+                "link", "meta", "param", "source", "track", "wbr"}
+
+        def __init__(self):
+            super().__init__()
+            self.errors = []
+
+        def handle_starttag(self, tag, attrs):
+            if tag not in self.VOID:
+                self.stack.append(tag)
+
+        def handle_startendtag(self, tag, attrs):
+            pass
+
+        def handle_endtag(self, tag):
+            if tag in self.VOID:
+                return
+            if not self.stack:
+                self.errors.append(f"多余的闭合 </{tag}>")
+                return
+            if self.stack[-1] != tag:
+                # 宽容配对：向后找同名未闭合标签（容忍浏览器式纠错），找不到才算错
+                if tag in self.stack:
+                    while self.stack and self.stack[-1] != tag:
+                        self.errors.append(f"</{self.stack.pop()}> 未闭合")
+                    self.stack.pop()
+                else:
+                    self.errors.append(f"多余的闭合 </{tag}>")
+                return
+            self.stack.pop()
+
+    def _assert_balanced(self, name, html):
+        checker = self._StackParser()
+        checker.stack = []
+        checker.feed(html)
+        checker.close()
+        self.assertEqual([], checker.errors, f"{name} 存在错配标签")
+        self.assertEqual([], [t for t in checker.stack if t not in ("html", "body")],
+                         f"{name} 存在未闭合标签: {checker.stack}")
+
+    def test_dashboard_page_tags_balance(self):
+        from app.admin import render_page
+        page = render_page("token", status={"healthy": True, "inference_backend": "ov-gpu",
+                                            "inference_gpu_available": True})
+        self._assert_balanced("dashboard", page)
+
+    def test_categories_page_tags_balance(self):
+        from app.admin import render_categories_page
+        page = render_categories_page(channels=[], csrf_token="token", status={}, error="")
+        self._assert_balanced("categories", page)
+
+    def test_gallery_and_portal_tags_balance(self):
+        self._assert_balanced("gallery", GALLERY_HTML)
+        self._assert_balanced("index", INDEX_HTML)
+
+    def test_login_pages_tags_balance(self):
+        from app.admin_web import LOGIN_HTML as ADMIN_LOGIN
+        from app.login_html import LOGIN_HTML as TG_LOGIN
+        self._assert_balanced("admin-login", ADMIN_LOGIN)
+        self._assert_balanced("tg-login", TG_LOGIN)
+
+
+class ReviewPatchRegressionTests(unittest.TestCase):
+    """复审修补（8 项）的回归护栏。"""
+
+    GALLERY_JS = (STATIC / "gallery.js").read_text(encoding="utf-8")
+    ADMIN_JS = (STATIC / "admin.js").read_text(encoding="utf-8")
+
+    def test_lightbox_close_clickable_and_safe_area(self):
+        self.assertIn(".lightbox-top .lightbox-close{pointer-events:auto}", GALLERY_CSS)
+        self.assertNotIn("var(--safe-b, 0px)", GALLERY_CSS.split(".lightbox-top{")[1].split("}")[0])
+        self.assertIn("env(safe-area-inset-top, 0px)",
+                      GALLERY_CSS.split(".lightbox-top{")[1].split("}")[0])
+
+    def test_open_lightbox_loading_order(self):
+        open_body = GALLERY_JS.split("function openLightbox(idx){")[1].split("function closeLightbox")[0]
+        add_at = open_body.index("lb.classList.add('lb-loading');")
+        src_at = open_body.index("lbImg.src=mediaUrl(item.url)")
+        self.assertLess(add_at, src_at, "必须先挂加载态再赋 src")
+        self.assertIn("if(lbImg.complete&&lbImg.naturalWidth>0)lb.classList.remove('lb-loading');", open_body)
+        # 复审补丁勘误：加载态只允许挂一次（残留的第二次会把已就绪的缓存图重新盖灰）
+        self.assertEqual(1, open_body.count("lb.classList.add('lb-loading');"))
+        self.assertIn("lbImg.onerror=function(){lb.classList.remove('lb-loading');", GALLERY_JS)
+
+    def test_positioning_anchors(self):
+        self.assertIn(".album-card{position:relative;", GALLERY_CSS)
+        auth_css = (STATIC / "auth.css").read_text(encoding="utf-8")
+        self.assertIn(".tg-auth .panel{position:relative;", auth_css)
+        self.assertNotIn(".tg-auth .nav-links", auth_css, "死规则未清除")
+
+    def test_mobile_sel_bar_fullwidth_only_in_sel_mode(self):
+        self.assertIn("@media(max-width:760px){body.sel-mode .sel-bar{", GALLERY_CSS)
+        self.assertNotIn("@media(max-width:760px){.sel-bar{", GALLERY_CSS)
+
+    def test_polling_updates_metric_meters(self):
+        self.assertIn("memoryBar.style.setProperty('--pct'", self.ADMIN_JS)
+        self.assertIn("diskBar.style.setProperty('--pct'", self.ADMIN_JS)
+        self.assertIn("clampPct(memoryPercent ?? 0)", self.ADMIN_JS)
+        self.assertIn("100 - diskPercent", self.ADMIN_JS)
+
+    def test_categories_switch_lives_in_row_head(self):
+        from app.admin import render_categories_page
+        page = render_categories_page(channels=[], csrf_token="token", status={}, error="")
+        self.assertIn('class="row-head-tools"', page)
+        tools = re.search(r'<div class="row-head-tools">[\s\S]*?</div>', page)
+        self.assertIsNotNone(tools, "row-head-tools 区块缺失")
+        self.assertIn("switch-field", tools.group(0), "启用开关不在卡头右侧动作区")
+        self.assertIn("remove-row", tools.group(0), "删除钮不在卡头右侧动作区")
+        src = (ROOT / "app" / "views" / "categories.py").read_text(encoding="utf-8")
+        self.assertNotIn('<label class="switch-field wide">', src, "正文旧开关行未移除")
+
+    def test_ai_master_class_landed(self):
+        src = (ROOT / "app" / "views" / "ai.py").read_text(encoding="utf-8")
+        self.assertIn("ai-review-card ai-review-master", src)
 
 
 if __name__ == "__main__":

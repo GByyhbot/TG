@@ -46,7 +46,7 @@ def _category_row_html(*, index=0, name="", category="", sources=(), enabled=Tru
 
                 <div class="row-identity"><span class="row-index" aria-hidden="true">#{index + 1:02d}</span><div><h3 class="row-title" id="category-title-{index}">{title}</h3><div class="row-meta"><span class="status {status_class}"><i></i>{state}</span><span class="count">{int(counts.get(str(category), 0))} 张</span><span class="source-count">{len(raw_sources)} 个来源</span></div></div></div>
 
-                <button type="button" class="danger" data-tg-admin-action="remove-row" aria-label="删除分类 {title}">删除</button>
+                <div class="row-head-tools"><label class="switch-field"><span><b>启用监控</b></span><span class="switch"><input class="enabled-input" type="checkbox" name="enabled_{index}" value="1"{checked}><i aria-hidden="true"></i></span></label><button type="button" class="danger" data-tg-admin-action="remove-row" aria-label="删除分类 {title}">删除</button></div>
 
               </div>
 
@@ -54,7 +54,6 @@ def _category_row_html(*, index=0, name="", category="", sources=(), enabled=Tru
 
               <label class="field"><span>存储目录</span><input class="category-input" name="category_{index}" value="{category_attr}" maxlength="80" autocomplete="off" required{category_attrs}><small>图片保存到该分类目录</small>{category_err}</label>
 
-              <label class="switch-field wide"><span><b>启用监控</b><small>关闭后保留配置，但暂停接收新图片</small></span><span class="switch"><input class="enabled-input" type="checkbox" name="enabled_{index}" value="1"{checked}><i aria-hidden="true"></i></span></label>
 
               <label class="field wide"><span>频道来源</span>
 

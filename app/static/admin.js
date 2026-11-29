@@ -201,6 +201,12 @@ function updateDashboard(data) {
   const diskPercent = data.disk_free_percent === null || data.disk_free_percent === undefined ? null : Number(data.disk_free_percent);
   const diskTone = diskPercent === null ? '' : diskPercent <= 8 ? 'danger-card' : diskPercent <= 15 ? 'warn' : '';
   setMetric('disk_free', data.disk_free || '不可用', diskPercent === null ? '' : '剩余 ' + diskPercent.toFixed(1) + '%', diskTone);
+  // 复审 P1：计量条随 15s 轮询刷新（--pct 钳位 0-100，空值 0%；磁盘条展示已用占比）
+  const clampPct = (v) => Math.max(0, Math.min(100, Number(v) || 0));
+  const memoryBar = document.querySelector('[data-metric="memory"] .metric-meter i');
+  if (memoryBar) memoryBar.style.setProperty('--pct', clampPct(memoryPercent ?? 0).toFixed(1) + '%');
+  const diskBar = document.querySelector('[data-metric="disk_free"] .metric-meter i');
+  if (diskBar) diskBar.style.setProperty('--pct', clampPct(diskPercent === null ? 0 : 100 - diskPercent).toFixed(1) + '%');
   const lastImage = data.last_image;
   const lastBox = document.getElementById('last-image');
   lastBox.classList.toggle('muted', !lastImage);
