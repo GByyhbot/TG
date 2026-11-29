@@ -25,7 +25,8 @@
     </div>
   </div>
 </header>
-<nav class="ui-subtabs" aria-label="控制台分区"><span class="ui-subtabs-links"><a class="nav-link" href="/admin">运行概览</a><a class="nav-link" href="/admin/categories">分类配置</a><a class="nav-link" href="/admin/tag-rules">标签规则</a><a class="nav-link" href="/admin/ai-classify">AI分类</a><a class="nav-link" href="/admin/api">API管理</a><a class="nav-link" href="/admin/stats">图库统计</a><a class="nav-link" href="/admin/export">数据导出</a><a class="nav-link" href="/admin/junk">图库检测</a><a class="nav-link is-context" href="/admin/trash">回收站</a><a class="nav-link" href="/gallery">图库画廊</a><a class="nav-link" href="/">返回门户</a></span><form method="post" action="/admin/logout" class="logout-form"><button type="submit" class="nav-link">退出登录</button></form></nav>
+<div class="ui-admin-layout">
+<!--UI_ADMIN_SIDEBAR-->
 
 <main id="main-content" class="page-main">
   <div class="trash-wrap">
@@ -67,6 +68,7 @@
 
   </div>
 </main>
+</div>
 
 <!-- L10：共享库放在页面脚本之前、</body> 之前，避免 head 里的同步脚本阻塞首帧 -->
 <script src="/ui-dialog.js"></script>

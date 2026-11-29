@@ -219,9 +219,13 @@ def _ort_cpu_session(path):
     options.enable_mem_pattern = False
     options.add_session_config_entry("session.intra_op.allow_spinning", "0")
     options.add_session_config_entry("session.inter_op.allow_spinning", "0")
-    _LAST_BACKEND.update(backend="ort-cpu", path=str(path))
-    # 复审 P1 修复：CPU 会话也登记后端；冷却中的条目保持原状（不覆盖冷却与错误）。
+    # 靛夜 2.0 R1.1：排除名单模型（320n）的 CPU 会话只登记进 models 明细，
+    # 不改写全局汇总 _LAST_BACKEND——CLIP 实际跑 GPU，概览卡与门户必须如实显示
+    # ov-gpu，否则「加载一次 NudeNet」就把整站汇总拽成 CPU。
     _key = _model_key(path)
+    if _key not in _GPU_EXCLUDED_MODELS:
+        _LAST_BACKEND.update(backend="ort-cpu", path=str(path))
+    # CPU 会话也登记后端明细；冷却中的条目保持原状（不覆盖冷却与错误）。
     _state = _MODEL_COOLDOWN.get(_key)
     if _state is None or _state.get("cooldown_until", 0.0) <= time.monotonic():
         _MODEL_COOLDOWN[_key] = {

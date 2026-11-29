@@ -3147,46 +3147,127 @@ body.picker-open {
     display:none;
   }
 }
-/* ===== 统一外壳：控制台次级页签（D2 裁决：8 子页入口转页内页签行，不删入口） ===== */
-.ui-subtabs {
-  position:sticky;
-  top:56px;
-  z-index:var(--z-subtabs);
-  /* 顶栏 60 之下、内容之上（吸顶层注释见 ui.css） */max-width:1280px;
-  margin:0 auto;
-  padding:8px 24px 0;
+/* ===== 靛夜 2.0 R1：控制台双栏壳（分组侧边栏 + 弹性主区） ===== */
+.ui-admin-layout {
   display:flex;
-  align-items:center;
-  gap:var(--space-2);
-  flex-wrap:wrap;
-  background:color-mix(in srgb,var(--bg-base) 96%,transparent);
-  backdrop-filter:blur(18px);
-  -webkit-backdrop-filter:blur(18px);
-  border-bottom:1px solid var(--line);
-  box-shadow:var(--shadow-1);
+  align-items:flex-start;
+  width:100%;
 }
-.ui-subtabs .ui-subtabs-links {
-  display:flex;
-  align-items:center;
-  gap:2px;
-  overflow-x:auto;
-  scrollbar-width:none;
-  flex:1;
+.ui-admin-layout > main {
+  flex:1 1 auto;
   min-width:0;
-  padding:4px 0;
 }
-.ui-subtabs .ui-subtabs-links::-webkit-scrollbar {
-  display:none;
+.ui-sidebar {
+  flex:none;
+  width:var(--sidebar-w);
+  position:sticky;
+  top:var(--shell-topbar-h);
+  height:calc(100dvh - var(--shell-topbar-h));
+  overflow-y:auto;
+  scrollbar-width:thin;
+  display:flex;
+  flex-direction:column;
+  gap:var(--space-4);
+  padding:var(--space-4) var(--space-3);
+  border-right:1px solid var(--line);
+  background:color-mix(in srgb,var(--surface) 55%,transparent);
 }
-.ui-subtabs .logout-form .nav-link:hover {
+.ui-sidebar-scroll {
+  display:flex;
+  flex-direction:column;
+  gap:var(--space-4);
+}
+.ui-sidebar-group {
+  display:flex;
+  flex-direction:column;
+  gap:2px;
+}
+.ui-sidebar-heading {
+  margin:0 0 var(--space-1);
+  padding:0 var(--space-2);
+  color:var(--muted);
+  font-size:var(--fs-11);
+  font-weight:750;
+  letter-spacing:.14em;
+  text-transform:uppercase;
+}
+.ui-sidebar .nav-link {
+  justify-content:flex-start;
+  width:100%;
+  height:34px;
+  padding:0 var(--space-3);
+  border-left:2px solid transparent;
+  border-radius:var(--radius-sm);
+}
+.ui-sidebar .nav-link.active {
+  border-left-color:var(--primary);
+  background:var(--accent-soft);
+  color:var(--text);
+}
+.ui-sidebar .logout-form {
+  margin-top:auto;
+  padding:0 var(--space-2);
+}
+.ui-sidebar .logout-form .nav-link:hover {
   background:var(--danger-soft);
   color:var(--danger);
 }
+@media(max-width:1100px) {
+  .ui-admin-layout {
+    display:block;
+  }
+  .ui-sidebar {
+    width:auto;
+    height:auto;
+    position:sticky;
+    top:var(--shell-topbar-h);
+    z-index:var(--z-subtabs);
+    flex-direction:row;
+    align-items:center;
+    gap:var(--space-2);
+    padding:6px var(--space-4);
+    border-right:0;
+    border-bottom:1px solid var(--line);
+    background:color-mix(in srgb,var(--bg-base) 96%,transparent);
+    backdrop-filter:blur(18px);
+    -webkit-backdrop-filter:blur(18px);
+    overflow-x:auto;
+    overflow-y:hidden;
+  }
+  .ui-sidebar-scroll {
+    flex-direction:row;
+    align-items:center;
+    gap:2px;
+    flex:1;
+    min-width:0;
+    overflow-x:auto;
+    scrollbar-width:none;
+  }
+  .ui-sidebar-scroll::-webkit-scrollbar {
+    display:none;
+  }
+  .ui-sidebar-group {
+    flex-direction:row;
+    align-items:center;
+    gap:2px;
+  }
+  .ui-sidebar-heading {
+    display:none;
+  }
+  .ui-sidebar .nav-link {
+    width:auto;
+    border-left:0;
+    white-space:nowrap;
+  }
+  .ui-sidebar .logout-form {
+    margin:0 0 0 auto;
+    padding:0;
+  }
+}
 @media(max-width:760px) {
-  .ui-subtabs {
+  .ui-sidebar {
     position:static;
     top:auto;
-    padding:6px var(--space-4) 0;
   }
   .toolbar {
     position:static;

@@ -52,3 +52,58 @@ def render_nav(active: str = "") -> str:
 def inject_static_nav(html_text: str, active: str = "") -> str:
     """把静态页里的 ``<!--UI_NAV-->`` 占位换成同一份导航。"""
     return html_text.replace(NAV_PLACEHOLDER, render_nav(active), 1)
+
+
+# ── 靛夜 2.0 R1：控制台分组侧边栏（单一来源） ──
+# 9 个管理页 1:1 无删减；「图库画廊 / 返回门户」由顶栏主导航承接，不再重复。
+# active 精确命中一个 href；静态页（mark_current=False）用 .is-context 弱高亮，
+# aria-current 仍归顶栏主导航——与 frontend.md M28 的「顶栏唯一当前页」约定一致。
+ADMIN_NAV_GROUPS = (
+    ("运行与数据", (("/admin", "运行概览"), ("/admin/stats", "图库统计"))),
+    ("采集与智能", (("/admin/categories", "分类配置"), ("/admin/tag-rules", "标签规则"), ("/admin/ai-classify", "AI 分类"))),
+    ("审核与清理", (("/admin/junk", "图库检测"), ("/admin/similar", "相似审核"), ("/admin/trash", "回收站"))),
+    ("系统与开放", (("/admin/api", "API 管理"), ("/admin/export", "数据导出"))),
+)
+
+ADMIN_SIDEBAR_PLACEHOLDER = "<!--UI_ADMIN_SIDEBAR-->"
+
+
+def render_admin_sidebar(active: str, csrf_token: str = "", mark_current: bool = True) -> str:
+    """渲染控制台分组侧边栏 `<nav class="ui-sidebar">`（分组标题 + 全部 9 页 + 登出）。"""
+    key = (active or "").split("?", 1)[0].split("#", 1)[0]
+    groups_html = []
+    for title, items in ADMIN_NAV_GROUPS:
+        links = []
+        for href, label in items:
+            if mark_current:
+                current = key == href
+                css = "nav-link active" if current else "nav-link"
+                aria = ' aria-current="page"' if current else ""
+            else:
+                # 静态页：顶栏已承担 aria-current，这里只做弱高亮定位
+                css = "nav-link is-context" if key == href else "nav-link"
+                aria = ""
+            links.append(f'<a class="{css}" href="{escape(href, quote=True)}"{aria}>{escape(label)}</a>')
+        groups_html.append(
+            '<div class="ui-sidebar-group">'
+            f'<p class="ui-sidebar-heading">{escape(title)}</p>'
+            + "".join(links)
+            + "</div>"
+        )
+    csrf_field = f'<input type="hidden" name="csrf" value="{escape(csrf_token, quote=True)}">' if csrf_token else ""
+    logout = ('<form method="post" action="/admin/logout" class="logout-form">'
+              + csrf_field
+              + '<button type="submit" class="nav-link">退出登录</button></form>')
+    return ('<nav class="ui-sidebar" aria-label="控制台导航">'
+            + '<div class="ui-sidebar-scroll">' + "".join(groups_html) + "</div>"
+            + logout
+            + "</nav>")
+
+
+def inject_admin_subnav(html_text: str, active: str, csrf_token: str = "") -> str:
+    """把静态页里的 ``<!--UI_ADMIN_SIDEBAR-->`` 占位换成同一份分组侧边栏。"""
+    return html_text.replace(
+        ADMIN_SIDEBAR_PLACEHOLDER,
+        render_admin_sidebar(active, csrf_token, mark_current=False),
+        1,
+    )

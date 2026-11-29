@@ -117,7 +117,7 @@ LOGIN_HTML = """<!doctype html>
 
 # M2：静态资产 URL 统一重写为内容 hash 版本（导入时一次执行）
 from .static_rev import apply as _static_apply
-from .ui_nav import inject_static_nav
+from .ui_nav import inject_admin_subnav, inject_static_nav  # 靛夜 2.0 R1：侧边栏单一来源
 
 LOGIN_HTML = _static_apply(LOGIN_HTML)
 
@@ -1348,8 +1348,14 @@ def build_admin_router(server):
         from pathlib import Path
         # M2：模板内静态资产 URL 重写为内容 hash 版本（每次服务时执行，开销 <1ms）
         # M27：`<!--UI_NAV-->` 占位换成本页 active 的主导航片段
-        return _secured(HTMLResponse(inject_static_nav(_static_apply(
-            (Path(__file__).parent / 'static' / 'similar.html').read_text(encoding='utf-8')), '/admin/similar')))
+        # 靛夜 2.0 R1：``<!--UI_ADMIN_SIDEBAR-->`` 换成分组侧边栏（携带会话 CSRF，
+        # 修复静态页登出表单原缺 CSRF 依赖 JS 补丁的历史问题）；静态页顶栏已有
+        # aria-current，侧栏用 .is-context 弱高亮（mark_current=False）。
+        return _secured(HTMLResponse(inject_admin_subnav(
+            inject_static_nav(_static_apply(
+                (Path(__file__).parent / 'static' / 'similar.html').read_text(encoding='utf-8')),
+                '/admin/similar'),
+            '/admin/similar', _csrf(request))))
 
     @router.get("/admin/similar/list")
     async def admin_similar_list(request: Request):
@@ -1452,8 +1458,11 @@ def build_admin_router(server):
         if auth is not None:
             return auth
         from pathlib import Path
-        return _secured(HTMLResponse(inject_static_nav(_static_apply(
-            (Path(__file__).parent / 'static' / 'trash.html').read_text(encoding='utf-8')), '/admin/trash')))
+        return _secured(HTMLResponse(inject_admin_subnav(
+            inject_static_nav(_static_apply(
+                (Path(__file__).parent / 'static' / 'trash.html').read_text(encoding='utf-8')),
+                '/admin/trash'),
+            '/admin/trash', _csrf(request))))
 
     @router.get("/admin/trash/list")
     async def admin_trash_list(request: Request, limit: int = 0, offset: int = 0):

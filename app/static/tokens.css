@@ -106,10 +106,14 @@
   --z-dialog: 1200;
   --z-skip: 1300;
 
-  /* ── 壳层几何：顶栏 56px + 次级页签 44px（吸顶元素 top / scroll-margin-top 的计算基准） ── */
+  /* ── 壳层几何（靛夜 2.0 R1）：顶栏 56px；--shell-subtabs-h 是「控制台折叠横栏」
+     高度——桌面为分组侧边栏（0px），≤1100 折成 44px 吸顶胶囊栏，≤760 静态（0px）。
+     吸顶元素 top / scroll-margin-top 一律 calc(var(--shell-h) ...)，断点间自动跟随。 ── */
   --shell-topbar-h: 56px;
-  --shell-subtabs-h: 44px;
+  --shell-subtabs-h: 0px;
   --shell-h: calc(var(--shell-topbar-h) + var(--shell-subtabs-h));
+  --sidebar-w: 224px;
+
 
   /* ── 内容宽度：图库宽 / 控制台中 / 门户窄 ── */
   --w-wide: 2400px;
@@ -169,6 +173,12 @@
   --radius: var(--radius-lg);
   --ctrl-radius: var(--radius-md);
 }
+
+/* 靛夜 2.0 R1：≤1100 折叠横栏高度（侧边栏变胶囊栏时吸顶偏移自动跟随） */
+@media (max-width: 1100px) {
+  :root { --shell-subtabs-h: 44px; }
+}
+
 
 [data-theme="light"] {
   color-scheme: light;

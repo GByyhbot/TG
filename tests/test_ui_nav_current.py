@@ -18,13 +18,19 @@ from app.ui_nav import NAV_ITEMS, NAV_PLACEHOLDER, current_nav, inject_static_na
 STATIC_DIR = Path(__file__).resolve().parent.parent / "app" / "static"
 
 
-def _static_page(name, active):
-    return inject_static_nav((STATIC_DIR / name).read_text(encoding="utf-8"), active)
+def _static_page(name, active, csrf=""):
+    """注入主导航 + 分组侧边栏——与 admin_web 路由的真实产出一致。"""
+    from app.ui_nav import inject_admin_subnav
+    return inject_admin_subnav(
+        inject_static_nav((STATIC_DIR / name).read_text(encoding="utf-8"), active),
+        active, csrf,
+    )
 
 
 def _subtabs_block(html_text):
-    m = re.search(r'<nav class="ui-subtabs"[\s\S]*?</nav>', html_text)
-    assert m, "找不到控制台次级页签区块"
+    """靛夜 2.0 R1：控制台次级导航改为分组侧边栏（测试口径跟随新结构）。"""
+    m = re.search(r'<nav class="ui-sidebar"[\s\S]*?</nav>', html_text)
+    assert m, "找不到控制台分组侧边栏区块"
     return m.group(0)
 
 
@@ -42,8 +48,9 @@ class StaticPageCurrentSemanticsTests(unittest.TestCase):
         self.assertNotIn('aria-current', _subtabs_block(page))
 
     def test_context_links_use_weak_highlight_instead_of_active(self):
-        for name, path in (("similar.html", "/admin/junk"), ("trash.html", "/admin/trash")):
-            page = (STATIC_DIR / name).read_text(encoding="utf-8")
+        # 靛夜 2.0 R1：静态页侧栏高亮自己的位置（.is-context），aria-current 归顶栏
+        for name, path in (("similar.html", "/admin/similar"), ("trash.html", "/admin/trash")):
+            page = _static_page(name, path)
             self.assertIn(f'class="nav-link is-context" href="{path}"', _subtabs_block(page))
             self.assertNotIn(f'class="nav-link active" href="{path}"', page)
 
@@ -71,10 +78,35 @@ class NavSingleSourceTests(unittest.TestCase):
     ORDER = [href for href, _label in NAV_ITEMS]
 
     def test_static_pages_keep_only_the_placeholder(self):
+        from app.ui_nav import ADMIN_SIDEBAR_PLACEHOLDER
         for name in ("similar.html", "trash.html"):
             raw = (STATIC_DIR / name).read_text(encoding="utf-8")
             self.assertEqual(raw.count(NAV_PLACEHOLDER), 1, f"{name} 缺主导航占位")
+            self.assertEqual(raw.count(ADMIN_SIDEBAR_PLACEHOLDER), 1, f"{name} 缺侧边栏占位")
             self.assertNotIn('class="ui-nav"', raw, f"{name} 仍手写了主导航")
+            self.assertNotIn('class="ui-subtabs"', raw, f"{name} 仍手写了次级页签")
+
+    def test_sidebar_groups_are_the_single_source(self):
+        """靛夜 2.0 R1：4 组 9 页 1:1，无「图库画廊 / 返回门户」重复入口。"""
+        from app.ui_nav import ADMIN_NAV_GROUPS
+        pages = [href for _, items in ADMIN_NAV_GROUPS for href, _label in items]
+        # 计划文本写「9 个」，实际分组枚举为 10 项（把相似审核从顶栏专属挪进侧栏分组）
+        self.assertEqual(len(pages), 10)
+        self.assertEqual(len(set(pages)), 10)
+        self.assertNotIn("/gallery", pages)
+        self.assertNotIn("/", pages)
+        self.assertIn("/admin/similar", pages)
+        self.assertIn("/admin/trash", pages)
+
+    def test_static_sidebar_carries_csrf_logout_form(self):
+        """靛夜 2.0 R1：注入后的侧栏登出表单带 CSRF（修复静态页依赖 JS 补丁的历史问题）。"""
+        from app.admin_web import build_admin_router  # noqa: F401  确认可导入
+        from app.ui_nav import inject_admin_subnav
+        page = inject_admin_subnav(
+            (STATIC_DIR / "similar.html").read_text(encoding="utf-8"),
+            "/admin/similar", "csrf-token-xyz",
+        )
+        self.assertIn('name="csrf" value="csrf-token-xyz"', page)
 
     def test_all_pages_render_the_same_order(self):
         from app.admin import render_shell

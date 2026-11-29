@@ -24,19 +24,13 @@ def _confirm_attr(text):
 
 
 def render_navigation(active, csrf_token=""):
-    """Shared navigation for every administrative page.
+    """Shared navigation for every administrative page（靛夜 2.0 R1 起委托单一来源）。
 
-    输出控制台次级页签的内部内容（链接 + 登出表单）；主题按钮由 render_shell
-    移入 ui 顶栏工具区（ui-theme.js 按 #theme-toggle 接管）。"""
-    links = (('/admin', '运行概览'), ('/admin/categories', '分类配置'), ('/admin/tag-rules', '标签规则'), ('/admin/ai-classify', 'AI分类'), ('/admin/api', 'API管理'), ('/admin/stats', '图库统计'), ('/admin/export', '数据导出'), ('/admin/junk', '图库检测'), ('/admin/trash', '回收站'), ('/gallery', '图库画廊'), ('/', '返回门户'))
-    items = []
-    for path, label in links:
-        current = path == active
-        css = "nav-link active" if current else "nav-link"
-        aria = ' aria-current="page"' if current else ""
-        items.append(f'<a class="{css}" href="{path}"{aria}>{label}</a>')
-    csrf_field = f'<input type="hidden" name="csrf" value="{esc(csrf_token, quote=True)}">' if csrf_token else ""
-    return '<span class="ui-subtabs-links">' + "".join(items) + f'</span><form method="post" action="/admin/logout" class="logout-form">{csrf_field}<button type="submit" class="nav-link">退出登录</button></form>'
+    输出控制台分组侧边栏（4 组 9 页 + 登出表单）；主题按钮由 render_shell
+    移入 ui 顶栏工具区（ui-theme.js 按 #theme-toggle 接管）。
+    分组与链接只在 app/ui_nav.py.ADMIN_NAV_GROUPS 定义一次。"""
+    from ..ui_nav import render_admin_sidebar
+    return render_admin_sidebar(active, csrf_token, mark_current=True)
 
 
 # 静态资源版本号：改动 admin.css / admin.js 时同步递增，强制浏览器刷新缓存
@@ -115,10 +109,12 @@ def render_shell(*, title, heading, subtitle, active, body, csrf_token,
     </div>
   </div>
 </header>
-<nav class="ui-subtabs" aria-label="控制台分区">{render_navigation(active, csrf_token)}</nav>
+<div class="ui-admin-layout">
+{render_navigation(active, csrf_token)}
 <main id="main-content"{f' class="{main_class}"' if main_class and main_class != "main" else ''}>
 {body}
 </main>
+</div>
 {admin_js}
 <script src="/admin-tabs.js?v={ADMIN_TABS_JS_VERSION}"></script>
 {extra_scripts}

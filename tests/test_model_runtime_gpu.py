@@ -174,6 +174,31 @@ class BackendRegistrationTests(unittest.TestCase):
         info = model_runtime.backend_info()
         self.assertEqual("ort-cpu", info["models"]["cn_clip_text.onnx"]["backend"])
 
+    def test_excluded_model_does_not_flip_global_summary(self):
+        """靛夜 2.0 R1.1：CLIP 走 GPU 后再加载被排除的 320n，全局汇总必须保持 ov-gpu。"""
+        import types
+        fake_ort = types.ModuleType("onnxruntime")
+
+        class _FakeSessionOptions:
+            intra_op_num_threads = 0
+            inter_op_num_threads = 0
+
+            def add_session_config_entry(self, key, value):
+                pass
+
+        fake_ort.SessionOptions = _FakeSessionOptions
+        fake_ort.InferenceSession = lambda path, sess_options=None, providers=None: object()
+        with patch.dict(sys.modules, {"onnxruntime": fake_ort}):
+            with patch.object(model_runtime, "_ort_cpu_session", _REAL_ORT_CPU_SESSION),                  patch.object(model_runtime, "_inference_device", lambda: "auto"):
+                self.assertIsInstance(
+                    model_runtime.create_cpu_session("/data/model/cn_clip_visual.onnx"),
+                    model_runtime.OVSession)
+                model_runtime.create_cpu_session("/data/model/320n.onnx")
+        info = model_runtime.backend_info()
+        self.assertEqual("ov-gpu", info["backend"], "加载排除模型不得把全局汇总拽成 CPU")
+        self.assertEqual("ov-gpu", info["models"]["cn_clip_visual.onnx"]["backend"])
+        self.assertEqual("ort-cpu", info["models"]["320n.onnx"]["backend"])
+
     def test_cooling_entry_is_not_overwritten_by_cpu_registration(self):
         """冷却中的失败条目不得被 CPU 登记覆盖（冷却期与错误信息要保留）。"""
         import types
