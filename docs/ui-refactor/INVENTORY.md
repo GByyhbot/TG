@@ -105,7 +105,8 @@
 - **§3 tokens 清单「现行 151 行」→ 已扩**：`--fs-*` 字号标尺、`--z-*` 层级表、`--space-*` 间距、`--dur-*`/`--ease-*` 动效、`--info` 语义色、`--shadow-1/2/3` 三级阴影、`--w-wide/content/portal`、`--safe-b/r`、`--accent-text` 均已落地——「缺失（暗金 2.0 需补）」一节的五项到批次 4 全部补齐。
 - **§3 品牌前提已变**：`--bg-base:#0e1024` + 靛→紫→青 `--grad`，manifest `theme_color` 与 PWA 图标同步改版（M31），「暗金」措辞仅存于本快照。
 - **§4 组件不一致的三例**（卡片/toast/弹层）已收敛到 `.ui-card`/`.ui-toast`/`.ui-dialog-*`；断点 11 档 → 640/760/1100 三档；裸 `z-index` 数字与字号字面量已令牌化。
-- **§2.1 的 L14 传输压缩（`GZipMiddleware`）到发布前复核已撤回**：镜像 starlette 0.46.x 的排除表只有 `text/event-stream`，本机 starlette 1.6 的长排除表不能当依据；`web_app` 当前不挂任何压缩中间件（IMPROVEMENT_PLAN §16）。
+- **§2.1 的 L14 传输压缩（`GZipMiddleware`）到发布前复核已撤回**：镜像 starlette 0.46.x 的排除表只有 `text/event-stream`，本机 starlette 1.6 的长排除表不能当依据；批次 7 已重做为自写 content-type 白名单中间件，当前仍不挂 Starlette `GZipMiddleware`，但 `web_app` 会压缩文本等白名单类型、图片不压缩（IMPROVEMENT_PLAN §16、§27）。
+- **§5 D3 推理设备状态卡数据源已过时**：当前 `/api/status` 另暴露 `inference_models`，按模型展示实时后端与冷却剩余时间；CLIP 可走 GPU 或 CPU，GPU 故障按模型隔离冷却 600 秒，`320n.onnx` 固定走 onnxruntime CPU，OCR 固定为 CPU 子进程。不能再把 CLIP 与 NudeNet 规定为“同 backend 或未知”（IMPROVEMENT_PLAN §27、§31）。
 
 ## 3. 现有主题机制
 

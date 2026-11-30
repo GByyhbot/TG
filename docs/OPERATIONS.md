@@ -1,6 +1,6 @@
 # 运维与配置手册
 
-核对日期：2026-11-26。项目入口见 [README](../README.md)，实现逻辑见[架构说明](ARCHITECTURE.md)。服务器命令默认在 `/vol1/1000/TG` 执行；`release.py` 在本地项目目录执行。
+核对日期：2026-11-30。项目入口见 [README](../README.md)，实现逻辑见[架构说明](ARCHITECTURE.md)。服务器命令默认在 `/vol1/1000/TG` 执行；`release.py` 在本地项目目录执行。
 
 ## 配置边界
 
@@ -192,7 +192,7 @@ python release.py --rollback tg-tgcollector:prev-实际时间戳
 
 CI **不构建生产镜像**，也构建不出来：`vendor/gpu/*.deb` 不入库（见 `.gitignore`），构建上下文缺 GPU 驱动层。它的定位是补发布门禁覆盖不到的三段——① `release.sh` 的镜像门禁要在 NAS 上真跑一次构建才有结果，CI 在 push 时跑同一句 `python -m unittest discover -s tests`；② Windows 本地永远跳过 `tests/test_release_flow.py`（整类要求 `os.name == 'posix'`），Linux runner 会让它真跑；③ lint 与 CVE 核对此前从未在任何自动化里出现过。`tests` 作业的 Python 由一条断言钉住与 `Dockerfile` 的 `FROM python:3.12-slim` 同口径，apt 装的是镜像同一批运行时库（opencv 缺 `libgl`/`libxcb` 时 import 就炸，这类失败在 Windows 上根本不会出现）。
 
-收集数下限有**两处落点、一份常量**：`tests/test_ci_collection_floor.py` 的 `MIN_COLLECTED = 950`，既作为套件里的用例跑（覆盖本地全量与候选镜像门禁），也作为独立进程跑（CI 的 `python tests/test_ci_collection_floor.py`，退出码非 0 即红）。理由是 `unittest discover` 在一个用例都没收集到时输出 `Ran 0 tests` 并返回 0——只看套件自身的断言会在 discover 坏掉的那一刻连同用例一起消失，只有套件之外的检查能报「收集为 0」。2026-11-26 最新实测：Linux CI 独立进程输出「共收集 1041 项 / 导入失败 0」，全量输出 `Ran 1041 tests in 38.678s` / `OK`；Windows 本地输出 `Ran 1041 tests in 59.113s` / `OK (skipped=5)`。两种输出分开记录，不合并或推算通过数。
+收集数下限有**两处落点、一份常量**：`tests/test_ci_collection_floor.py` 的 `MIN_COLLECTED = 950`，既作为套件里的用例跑（覆盖本地全量与候选镜像门禁），也作为独立进程跑（CI 的 `python tests/test_ci_collection_floor.py`，退出码非 0 即红）。理由是 `unittest discover` 在一个用例都没收集到时输出 `Ran 0 tests` 并返回 0——只看套件自身的断言会在 discover 坏掉的那一刻连同用例一起消失，只有套件之外的检查能报「收集为 0」。最新实测：2026-11-29 靛夜 2.0 R1-R4 候选门禁独立收集 1128 项，全量输出 `Ran 1128 tests in 44.387s` / `OK (skipped=2)`（发布回写见上节）。历史 2026-11-26 输出为 Linux CI 独立进程「共收集 1041 项 / 导入失败 0」与全量 `Ran 1041 tests in 38.678s` / `OK`。不同环境输出分开记录，不合并或推算通过数。
 
 lint 用仓库根的 `ruff.toml`，只门禁 `F`（pyflakes）+ `E9`（语法）。画像（ruff 0.17.6，2026-11-26）：全规则 2073 项，其中 `E501` 1959 项（按 `line-length = 120` 仍剩 443 项）、`F401` 16、`F841` 3、`F811` 1、`F821` 0。那 20 项 F 已在本轮清零，所以这条门禁**从第一天就是绿的**，它拦的是新引入的，不是早就在的；行长与风格类规则留待单独一轮，否则会把几个批次的安全改动混进同一个 diff。
 
@@ -202,7 +202,7 @@ lint 用仓库根的 `ruff.toml`，只门禁 `F`（pyflakes）+ `E9`（语法）
 
 ## 传输压缩
 
-文本响应走 gzip，图片/视频/缩略图**一个字节都不动**，由 `app/http_compress.py` 的自写白名单中间件负责（`app/webapi.py` 里 `http_compress.install(web_app)` 接线）。不用 `starlette.middleware.gzip.GZipMiddleware`：镜像 pin `fastapi==0.115.12` → starlette 0.46.2 的 `DEFAULT_EXCLUDED_CONTENT_TYPES` 只有 `("text/event-stream",)` 且构造参数不接受排除表，同 pin 环境实测会把 2,252,466 字节的 JPEG 压成 2,247,292 字节（省 0.23%）而该请求耗时从 52ms 涨到 145ms。判定表只在本模块的 `COMPRESSIBLE_PREFIXES` 里维护，`text/`·`application/json`·`application/javascript`·`image/svg+xml` 等命中，`text/event-stream` 显式排除（SSE 压了会攒在窗口里不到前端）。三个阈值：`MINIMUM_SIZE=1024`（以下不值得付 CPU）、`MAX_BUFFER=262144`（超过直接原样流出去，不让一个异常大的 JSON 顶到 swap）、`COMPRESS_LEVEL=6`（level 9 只多省 0.6 个百分点却慢约 40%）。压完变小才发 `Content-Encoding: gzip` 并改写 `Content-Length`、合并 `Vary: Accept-Encoding`；客户端 `Accept-Encoding` 不含 gzip（或 `gzip;q=0`）时原样返回。
+文本响应走 gzip，图片/视频/缩略图**一个字节都不动**，由 `app/http_compress.py` 的自写白名单中间件负责（`app/webapi.py` 里 `http_compress.install(web_app)` 接线）。不用 `starlette.middleware.gzip.GZipMiddleware`：本轮撤回时实测的旧 pin `fastapi==0.115.12` → starlette 0.46.2 的 `DEFAULT_EXCLUDED_CONTENT_TYPES` 只有 `("text/event-stream",)` 且构造参数不接受排除表，同 pin 环境实测会把 2,252,466 字节的 JPEG 压成 2,247,292 字节（省 0.23%）而该请求耗时从 52ms 涨到 145ms。判定表只在本模块的 `COMPRESSIBLE_PREFIXES` 里维护，`text/`·`application/json`·`application/javascript`·`image/svg+xml` 等命中，`text/event-stream` 显式排除（SSE 压了会攒在窗口里不到前端）。三个阈值：`MINIMUM_SIZE=1024`（以下不值得付 CPU）、`MAX_BUFFER=262144`（超过直接原样流出去，不让一个异常大的 JSON 顶到 swap）、`COMPRESS_LEVEL=6`（level 9 只多省 0.6 个百分点却慢约 40%）。压完变小才发 `Content-Encoding: gzip` 并改写 `Content-Length`、合并 `Vary: Accept-Encoding`；客户端 `Accept-Encoding` 不含 gzip（或 `gzip;q=0`）时原样返回。
 
 现场核对一条响应有没有被压（PowerShell）：
 
@@ -213,7 +213,7 @@ curl.exe -s -D - -o img.bin -H "Accept-Encoding: gzip" "$base/images/x/y.jpg?key
 
 第一条应有 `content-encoding: gzip` 且 `content-length` 是压缩后的字节数；第二条**必须没有** `content-encoding`。`/images` 受 `protect_media` 鉴权，不带 `key`/签名会先拿到 403，那是鉴权而不是压缩。同一件事的自动化版本是 `python -m unittest tests.test_http_compress`（21 项，含真 HTTP 层）。
 
-**换 starlette/fastapi 版本时要做的事**：`python -m unittest tests.test_release_readiness` 里的 `GZipDeferralTests` 会拦两件事——接线被换回 `GZipMiddleware`、或白名单被改成引用 `DEFAULT_EXCLUDED_CONTENT_TYPES`。真要验证行为随版本怎么变，本机不必装 docker：用 uv 现建一份与镜像同 pin 的环境即可（`uv venv --python 3.12 .zwork/venv-pin` 后逐条 `uv pip install --python .zwork/venv-pin/Scripts/python.exe "fastapi==0.115.12" "uvicorn==0.34.2" …`；`-r requirements.txt` 整装在 Windows 会撞 `uvloop does not support Windows`）。两个坑记着：补 `numpy`（生产靠 onnxruntime 传递引入，`requirements.txt` 没有它）与 `tzdata`（Windows 没有系统 tz 数据库，Linux 镜像走 `/usr/share/zoneinfo` 所以不需要），否则会出现 3 项 TZ 断言假红 + 4 项导入失败。补齐后该环境的全量结果与本机 3.14 一致（共收集 1020 / 通过 1015 / 跳过 5）。
+**换 starlette/fastapi 版本时要做的事**：`python -m unittest tests.test_release_readiness` 里的 `GZipDeferralTests` 会拦两件事——接线被换回 `GZipMiddleware`、或白名单被改成引用 `DEFAULT_EXCLUDED_CONTENT_TYPES`。真要验证行为随版本怎么变，本机不必装 docker：用 uv 现建一份与镜像同 pin 的环境即可（`uv venv --python 3.12 .zwork/venv-pin` 后逐条 `uv pip install --python .zwork/venv-pin/Scripts/python.exe "fastapi==0.165.0" "starlette==1.10.0" "uvicorn==0.34.2" …`；`-r requirements.txt` 整装在 Windows 会撞 `uvloop does not support Windows`）。两个坑记着：补 `numpy`（生产靠 onnxruntime 传递引入，`requirements.txt` 没有它）与 `tzdata`（Windows 没有系统 tz 数据库，Linux 镜像走 `/usr/share/zoneinfo` 所以不需要），否则会出现 3 项 TZ 断言假红 + 4 项导入失败。补齐后旧 pin 环境的历史全量结果为共收集 1020 / 通过 1015 / 跳过 5，不代表现行测试数。
 
 ## 常见排障
 

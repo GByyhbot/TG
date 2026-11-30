@@ -33,7 +33,7 @@
    - 全部颜色、字号、圆角、阴影、层级必须来自 `app/static/tokens.css`；断点严格收口为 `640 / 760 / 1100`；禁止新增 `!important`、禁止拼接 `innerHTML` 引入 XSS。
    - 保持 100% 既有交互与 API 契约（图库瀑布流、URL 同步筛选、相册视图、选择模式/框选/批量操作、灯箱键盘控制、移动端图片重签退避重试、管理台全部功能与 CSRF/401 逻辑）。
 5. **测试基线不得倒退**：
-   - 全量测试收集数必须满足 `tests/test_ci_collection_floor.py`（`MIN_COLLECTED >= 950`，当前基线 ~1,045）。
+   - 全量测试收集数必须满足 `tests/test_ci_collection_floor.py`（`MIN_COLLECTED >= 950`，2026-11-30 实测当前基线 1,128）。
    - 重构时若某项旧护栏断言依赖“CSS/JS 必须内联在 `.py` 文件里”，**必须同步升级该护栏以检查迁移后的静态文件与 HTTP 行为**，严禁直接删除护栏。
 
 ---
@@ -123,7 +123,7 @@
 ### 3.5 Phase 1 测试与验证
 
 - 新增 `tests/test_model_runtime_gpu.py`，覆盖：
-  1. `320n.onnx` GPU 编译失败仅冷却自身，不影响 `cn_clip_visual.onnx` 命中 `ov-gpu`；
+  1. `320n.onnx` 在创建 GPU 会话前直接被排除，固定走 onnxruntime CPU；单模型冷却隔离由 `cn_clip_text.onnx` 失败、`cn_clip_visual.onnx` 仍命中 `ov-gpu` 验证；
   2. 设备级失败后 `_OV_CORE` 被重置为 `None`，冷却结束后重建 `ov.Core()` 并成功恢复；
   3. `NEO_CACHE_DIR` 不可写时自动回退 `/tmp/ov_neo_cache` 而不抛异常；
   4. `backend_info()` 保留原有字段且返回新增诊断字段；
@@ -243,6 +243,7 @@ ruff check .
      - AI 分类页展示各模型（`cn_clip_visual` / `320n` / `cn_clip_text`）的实时推理后端与「重新探测 GPU」入口；
      - 图库检测页明确标注「OCR 文字广告扫描按 1 GiB 内存边界固定使用 CPU 子进程，不占用核显 GPU」。
    - **门户 `app/static/portal.js`**：同步支持 `核显 GPU 就绪（空闲待机）` 文案展示。
+   - **口径说明**：上述概览副文是现行 UI 契约，仍写作 `CLIP·NudeNet · OCR：CPU`；实际推理以 `inference_models` 为准，`320n.onnx` 固定走 onnxruntime CPU，不代表 NudeNet 使用 GPU。
 
 ### 5.4 文档同步
 

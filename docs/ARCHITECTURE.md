@@ -1,6 +1,6 @@
 # TG 图库采集器架构
 
-核对日期：2026-11-26。本文描述当前实现，操作命令见[运维手册](OPERATIONS.md)，项目入口见 [README](../README.md)。不记录密码、Token 或其他凭据。
+核对日期：2026-11-30。本文描述当前实现，操作命令见[运维手册](OPERATIONS.md)，项目入口见 [README](../README.md)。不记录密码、Token 或其他凭据。
 
 ## 1. 系统目标
 
@@ -86,10 +86,10 @@ flowchart LR
 - `notify.py`：启动、恢复、错误和日报通知。
 - `healthcheck.py`：Docker 健康检查入口。
 - `preflight.py`：发布前数据库副本迁移检查。
-- `version.py`、`build_info.json`：运行版本和源码清单。
+- `version.py`：运行版本；`build_info.json` 是发布时由 `release.py` 生成的源码清单产物，不是仓库源码（`release.py:38-45`、`:228-229`）。
 - `static/tokens.css`：全站设计令牌唯一来源（深色 `--bg-base:#0e1024` + 浅色双主题，品牌渐变 `--grad` 靛→紫→青），所有页面经 `/tokens.css` 引用；admin.css 与各页样式只保留结构与组件规则。图库卡片为瀑布流（按原始宽高比，grid row-span 保序布局，宽高缺失回退 4/5 并在加载后校正）。
 - `static/ui.css`：共享组件层（`.ui-card`/`.ui-toast`/`.ui-progress`/`.ui-skeleton`/`.ui-dialog-*` 等），采用与有意保留的清单见 [INVENTORY.md](../INVENTORY.md)；`static/admin.js` 为单 IIFE、只出口 `window.TGAdmin`，控制台各页脚本另见 `admin-ai.js`/`admin-junk.js`/`admin-stats.js`/`admin-tabs.js`（页内不再有 `<script>` 体）。
-- 静态资源经 `static_rev` 按内容 hash 加 `?v=` 并以 `immutable` 缓存；`/sw.js` 例外——Service Worker 注册 URL 固定、不能用内容 hash 做版本，故用 `no-cache` 每次导航重新校验。传输压缩（L14）由 `app/http_compress.py` 承担：**自写 content-type 白名单**（`text/*`、`application/javascript`、`application/json`、`image/svg+xml` 等，另排除 `text/event-stream`）的纯 ASGI 中间件，判定只依赖本模块的名单，不引用 starlette 的 `DEFAULT_EXCLUDED_CONTENT_TYPES`——镜像 pin `fastapi==0.115.12` → starlette 0.46.x 的排除表只有 `text/event-stream`，挂 `GZipMiddleware` 会让 1 核容器压缩图片流（批次 4 撤回原因，见 IMPROVEMENT_PLAN §16，重做记录见 §27）。图片走 passthrough 分支，一次拷贝都不做；缓冲上限 256 KiB。护栏 `tests/test_http_compress.py`（真实 HTTP 打 `image/jpeg` 无 `content-encoding`）+ `tests/test_release_readiness.py::GZipDeferralTests`。
+- 静态资源经 `static_rev` 按内容 hash 加 `?v=` 并以 `immutable` 缓存；`/sw.js` 例外——Service Worker 注册 URL 固定、不能用内容 hash 做版本，故用 `no-cache` 每次导航重新校验。传输压缩（L14）由 `app/http_compress.py` 承担：**自写 content-type 白名单**（`text/*`、`application/javascript`、`application/json`、`image/svg+xml` 等，另排除 `text/event-stream`）的纯 ASGI 中间件，判定只依赖本模块的名单，不引用 starlette 的 `DEFAULT_EXCLUDED_CONTENT_TYPES`——批次 4 撤回时实测的旧 pin `fastapi==0.115.12` → starlette 0.46.x 的排除表只有 `text/event-stream`，挂 `GZipMiddleware` 会让 1 核容器压缩图片流（批次 4 撤回原因，见 IMPROVEMENT_PLAN §16，重做记录见 §27）。图片走 passthrough 分支，一次拷贝都不做；缓冲上限 256 KiB。护栏 `tests/test_http_compress.py`（真实 HTTP 打 `image/jpeg` 无 `content-encoding`）+ `tests/test_release_readiness.py::GZipDeferralTests`。
 - `protect_media` 中间件对 `/admin*`、`/api/*`、`/images/*` 兜底 `Cache-Control: private, no-store`，但**不覆盖路由自己声明过的缓存头**：`/admin.css`、`/admin.js`、`admin-ai/junk/stats/tabs.js` 的 `immutable` 曾因前缀一刀切被盖成 no-store（M2 永久缓存形同虚设），现只对「带 `.css`/`.js` 扩展名的 `/admin*` 静态资源」放行，页面与 API 语义不变。
 
 ## 5. 核心数据流
@@ -175,9 +175,9 @@ stateDiagram-v2
 
 主进程维护配置监听、历史补采、索引、连接监控、数据库维护、磁盘告警、去重、清理、日报、停滞监控和频道重检任务。频道重检（默认每 6 小时）重跑频道解析：连续 3 轮解析失败的来源经管理台安全写回路径（备份 + dump 回验）从 config.yaml 自动移除并通知，判定带健康轮守卫（本轮至少一个来源成功才计数），防止网络故障误删。管理后台保存或外部修改有效配置后，运行快照、下载限速、规则与 AI 缓存会自动刷新；频道变化会重新解析并补采。所有常驻任务都纳入关闭流程。每日任务（日报、全库去重等）按「已过当日计划时刻且当天没跑成」触发，事件循环被卡过窗口后当天会补跑；已跑日期写入 `data/daily-last-run.json`，因此补跑去重跨容器重启生效，失败则按 10 分钟节流重试而不是每 30 秒刷一次。频道重检的 `channel_recheck_seconds=0` 只表示禁用，任务不再整体退出，热改回非 0 即恢复；启用后最低 600 秒，启用判定与间隔共用同一个钳制函数。数据库维护窗口里审核数据维护（候选清理）单独兜底：NAS 只读或权限导致删除失败时告警并跳过该步，`quick_check`、孤儿统计与每日备份照常执行。OCR、CLIP、向量重建、缩略图批处理、相似扫描和数据库维护通过统一重任务锁限制资源争用；任务状态写入 `background-jobs.json`，支持去重提交、取消和重启后标记中断。管理台运行快照带 60 秒 TTL 缓存并复用于 `/healthz`（`/healthz` 只复用 60 秒内的快照，超龄时向主循环重新探测，主循环无响应则报 unhealthy），避免每渲染一页都在 webapi 事件循环上等待主循环的全图库扫描；标签规则全库应用与数据库备份同样在线程池执行。快照读缓存意味着保存配置后页面数据最多延迟 60 秒刷新。
 
-进程启动后执行 gc.freeze（启动期长命对象移出 GC 回收集）并调高 GC 阈值，降低常驻 GC 开销；事件循环优先使用 uvloop（依赖缺失时回退标准 asyncio）。ONNX 推理线程与缩略图工线程可经 runtime 配置（onnx_threads / thumb_workers）。当前 Compose 限制物理内存 1 GiB、CPU 配额 1 核（2026-11-21 由 3 核压制）。Compose 未显式设置 swap，默认 MemorySwap = 2× mem_limit，实际额度需用 Docker inspect 核对。512 MiB 禁用 swap 的隔离测试已通过真实 CLIP 单张推理（历史条件），不代表所有并行任务或模型组合都能在当前额度运行。
+进程启动后执行 gc.freeze（启动期长命对象移出 GC 回收集）并调高 GC 阈值，降低常驻 GC 开销；事件循环优先使用 uvloop（依赖缺失时回退标准 asyncio）。ONNX 推理线程与缩略图工线程可经 runtime 配置（onnx_threads / thumb_workers）。当前 Compose 限制物理内存 1 GiB、CPU 配额 1 核（2026-11-21 由 3 核压制）。Compose 显式设置 `memswap_limit: 2g`（与 `mem_limit: 1g` 合计允许 2 GiB），实际额度需用 Docker inspect 核对。512 MiB 禁用 swap 的隔离测试已通过真实 CLIP 单张推理（历史条件），不代表所有并行任务或模型组合都能在当前额度运行。
 
-推理后端由 `runtime.inference_device` 控制（auto 默认 / gpu / cpu）：auto 与 gpu 经 `model_runtime` 工厂优先创建 OpenVINO GPU 会话，失败进入 10 分钟冷却并回退 onnxruntime CPU，冷却结束自动重试（成功即复位）；`cpu` 直达 CPU。2026-11-21 核显推理上线：Compose 直通 `/dev/dri`（video/render 组），镜像内置 compute-runtime 26.35.39758.10 + IGC 2.41.5，deb 由 `scripts/fetch_gpu_debs.sh` 按 sha256 清单拉取校验。历史根因：2026-09-28 在宿主自带 26.27 驱动的容器中，原始 CLIP、FP16 与仅含 ReLU 的微型模型编译均报 `CL_OUT_OF_HOST_MEMORY`，微型模型也失败说明与模型大小无关；后定位为 26.27 在 Gen12 核显容器内设备枚举段错误的驱动 bug（openvino#38101），升级 compute-runtime ≥ 26.35 解决。GPU JIT 编译缓存在持久卷 `/data/ov_cache`（实测约 201 MB，重启不失效）。
+推理后端由 `runtime.inference_device` 控制（auto 默认 / gpu / cpu）：auto 与 gpu 经 `model_runtime.create_cpu_session` 统一工厂优先创建 OpenVINO GPU 会话，失败按模型隔离冷却 10 分钟并回退 onnxruntime CPU，到期自动重试（成功即复位）；仅设备级故障才全模型冷却并重建 Core；`cpu` 直达 CPU。`320n.onnx` 在 GPU 排除名单中，始终使用 onnxruntime CPU。2026-11-21 核显推理上线：Compose 直通 `/dev/dri`（video/render 组），镜像内置 compute-runtime 26.35.39758.10 + IGC 2.41.5，deb 由 `scripts/fetch_gpu_debs.sh` 按 sha256 清单拉取校验。历史根因：2026-09-28 在宿主自带 26.27 驱动的容器中，原始 CLIP、FP16 与仅含 ReLU 的微型模型编译均报 `CL_OUT_OF_HOST_MEMORY`，微型模型也失败说明与模型大小无关；后定位为 26.27 在 Gen12 核显容器内设备枚举段错误的驱动 bug（openvino#38101），升级 compute-runtime ≥ 26.35 解决。GPU JIT 编译缓存在持久卷 `/data/ov_cache`（实测约 201 MB，重启不失效）。
 
 compile 配置选型（2026-11-21 实测，`scripts/gpu_config_bench.py`，100 张真实库图 + 生产同款预处理，P50 为主）：
 
@@ -189,7 +189,7 @@ compile 配置选型（2026-11-21 实测，`scripts/gpu_config_bench.py`，100 �
 
 核显 CLIP 单张延迟锚点：项目自测 ~140ms，本次 100 样本 p50 ~114ms（CPU 650-950ms）。
 
-CLIP / NudeNet 在 GPU 上经 `OVSession` 适配器执行（兼容 onnxruntime 会话的 run/get_inputs 接口），CPU 路径 2 个计算线程并关闭线程空转；移除错误的 Azure GPU 回退逻辑。OCR 的 CPU 推理走 onnxruntime 子进程（2026-11-20 由 OpenVINO 迁出：OV 运行时内存地板 ~460MB，在 512 MiB 容器内叠加主进程必触发 memcg OOM 击杀 OCR 子进程；ORT 峰值 362MB、检出框数一致），2 个计算线程、1 个流，cv2/OMP 线程同步限为 2。缩略图默认并发从 4 降为 2，减少同时解码大图的内存峰值，可通过 `THUMB_WORKERS` 调整。
+CLIP 在 GPU 上经 `OVSession` 适配器执行（兼容 onnxruntime 会话的 run/get_inputs 接口），CPU 路径 2 个计算线程并关闭线程空转；NudeNet 的 `320n.onnx` 因动态输入在 OpenVINO GPU run 期崩溃，固定走 onnxruntime CPU；移除错误的 Azure GPU 回退逻辑。OCR 的 CPU 推理走 onnxruntime 子进程（2026-11-20 由 OpenVINO 迁出：OV 运行时内存地板 ~460MB，在 512 MiB 容器内叠加主进程必触发 memcg OOM 击杀 OCR 子进程；ORT 峰值 362MB、检出框数一致），2 个计算线程、1 个流，cv2/OMP 线程同步限为 2。缩略图默认并发从 4 降为 2，减少同时解码大图的内存峰值，可通过 `THUMB_WORKERS` 调整。
 
 AI 队列保留：持久化新图片分类、失败重试及分类版本状态，避免已完成图片重复推理。空队列每 30 秒检查一次，不会持续执行模型。
 
@@ -221,7 +221,7 @@ AI 队列保留：持久化新图片分类、失败重试及分类版本状态�
 - SQLite 适合当前单进程规模；没有并发写入或跨主机需求时无需迁移 PostgreSQL。
 - 相似图全库扫描仍随图库规模增长，应在规模明显上升后再引入经过穷举校验的分段索引。
 - AI 阈值应以独立人工留出集评估；没有足够正负样本时保持保守阈值。
-- `main.py`（3,759 行）仍较大；`admin.py` 已于 2026-11-28 完成视图层拆分（业务层 689 行 + `views/` 包约 1,630 行，REFACTOR_AND_GPU_PLAN.md Phase 3 §5.1）。当前实测：main.py 3759 / admin.py 689 / db.py 1943 / webapi.py 1689 / admin_web.py 1554。main.py 的拆分仍按 [IMPROVEMENT_PLAN.md](../IMPROVEMENT_PLAN.md) 批次 9 与 docs/review/2026-11-24/backend.md §3 的蓝图进行，并保持现有接口和回归测试。
+- `main.py`（3,759 行）仍较大；`admin.py` 已于 2026-11-28 完成视图层拆分（业务层 689 行 + `views/` 包约 1,710 行，REFACTOR_AND_GPU_PLAN.md Phase 3 §5.1）。当前实测：main.py 3759 / admin.py 689 / db.py 1943 / webapi.py 1689 / admin_web.py 1564。main.py 的拆分已随批次 9 销账，不在当前计划内；docs/review/2026-11-24/backend.md §3 仅保留为历史架构建议。
 
 ## 10. 维护原则
 

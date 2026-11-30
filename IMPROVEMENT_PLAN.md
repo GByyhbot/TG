@@ -1,6 +1,6 @@
 # TG Image Ingestor 全面完善方案
 
-- **分析日期**：2026-11-24 · **代码基线**：HEAD `9f32cb7`（2026-11-22）· 测试基线：`python -m unittest discover -s tests -q` → **280 项通过（3 项 Windows 环境性跳过）**（本机隔离 venv 实跑）· **当前 460 项通过（共收集 463，3 项 Windows 环境性跳过）**（2026-11-25，见 §12-§14）
+- **分析日期**：2026-11-24 · **代码基线**：HEAD `9f32cb7`（2026-11-22）· 测试基线：`python -m unittest discover -s tests -q` → **280 项通过（3 项 Windows 环境性跳过）**（本机隔离 venv 实跑）· **2026-11-25 快照 460 项通过（共收集 463，3 项 Windows 环境性跳过）**（见 §12-§14）· **最新候选 1128 项，输出 `Ran 1128 tests in 44.387s` / `OK (skipped=2)`**（2026-11-29 发布回写，见 docs/OPERATIONS.md）
 - **方法**：三路独立深读（后端核心 26 模块 / 前端全部页面与静态资源 / 测试·运维·仓库卫生）→ 全部「高」级发现由主审逐条人工复核 → 汇总为本方案。与 2026-09-29、2026-11-06、2026-11-08 三轮已实施项**不重复**（见 PROJECT_ANALYSIS.md §8-10）。
 - **证据全文**：[docs/review/2026-11-24/backend.md](docs/review/2026-11-24/backend.md)（69 条：高 8/中 32/低 29 + 拆分蓝图）、[frontend.md](docs/review/2026-11-24/frontend.md)（63 条：高 7/中 36/低 20 + 对比度实算表 + 测试钉死契约清单）、[ops.md](docs/review/2026-11-24/ops.md)（测试/文档/运维/仓库四域 36 条编号发现 + 大量「核对一致」项）。本方案所有编号（H-x/M-x/L-x/T-x/D-x/O-x）均指向对应报告，附文件:行号。
 
@@ -61,7 +61,7 @@
 
 每批独立提交、独立验证；批次 0-1 是「止血与可用性」，2-4 是 UI 专项（用户点名重点），5-6 后端与安全，7-8 测试与文档，9 架构演进。总量估算约 15-20 个工作日。
 
-### 批次 0 · 线上止血（0.5 天，5 个 1-3 行修复 + 5 条回归测试）🔥
+### 批次 0 · 线上止血（0.5 天，5 个 1-3 行修复 + 5 条回归测试）🔥 ✅ 2026-11-24 完成（实施记录见 §11）
 
 | # | 改法 | 依据 |
 | --- | --- | --- |
@@ -74,10 +74,10 @@
 
 **验证**：全量 unittest ≥286（280+新增）；`curl /api/random?api_key=...` 与 `/api/wallpaper` 返回 200/302。
 
-### 批次 1 · 可用性与事件循环解堵（1-2 天）
+### 批次 1 · 可用性与事件循环解堵（1-2 天）✅ 已完成（H-04 于 2026-11-26 收口；实施记录见 §11、§19-§20）
 
 1. ~~**H-04 EBUSY 验证（先做，一行）**~~ **已完成并修复（2026-11-26）**：挂载点确认存在，但失败点是 **EROFS** 而非 EBUSY（见 §19）；机主选定目录挂载方案，compose 已改 `./config:/app/config:rw` + `TG_CONFIG=/app/config/config.yaml`，`_write_config` 不动（见 §20）。原方案里的 `./conf` 目录名与 `admin.py:2117-2124` 行号均已过时。
-2. **H-06**：`main.py:939` 落盘阶段（mkdir、冲突探测、move、relative_to）合并为 `_persist_file()` 整体 `asyncio.to_thread`——跨 bind mount 的 `shutil.move` 退化为同步 copy，当前每张图都阻塞主循环（Telethon 心跳/Web/后台任务全部等待）。
+2. **H-06 ✅ 已完成**：落盘阶段改为 `_resolve_library_path()` + `asyncio.to_thread`，跨 bind mount 的 move 与原子替换在线程池执行，不再阻塞主循环；未引入原方案设想的 `_persist_file()`（现行实现见 `app/main.py:629-637`、`:982-1026`）。
 3. **H-07**：admin_web 全部同步等待主循环的 handler（`_run_async` → `future.result(60)`）改普通 `def`（FastAPI 自动进线程池）或 `to_thread`；`api_status` 等 40+ 处（admin_web.py:409-414 等）。同理修 L-04（`_status_cache` 无锁并发穿透）。
 4. **M-01**：`sequential_updates` 默认 `false`（config.example.yaml + main.py:209 + 线上 config.yaml 三处）——当前一个频道大图下载阻塞所有频道消息派发，`PROCESS_SLOTS` 并发形同虚设。**行为变更，见 §6 决策 2。**
 5. **M-02**：`main.py:1092` `CHANNEL_BY_ID` 先建新 map 再原子整体替换，消除重检/保存配置窗口内新消息静默丢弃。
@@ -136,7 +136,7 @@
 - M28：相似/回收站页签 `aria-current` 只留顶栏，页签改弱高亮（当前双「当前页」语义错误）。
 - M27：主导航四页统一顺序「工具箱/图库/相似审核/控制台」+ 抽 `render_nav(active)` 单一来源。
 
-### 批次 4 · UI 组件与模板收敛（3-5 天）🧹 ✅ 2026-11-26 完成（实施记录见 §15；L17 格式化随批次 7 的 stylelint 一起做）
+### 批次 4 · UI 组件与模板收敛（3-5 天）🧹 ✅ 2026-11-26 完成（实施记录见 §15；未引入 stylelint）
 
 1. **ui.css 组件迁移（M1，决策见 §6-3）**：推荐「分页迁移」而非删除——admin.css 表单 → `.ui-field/.ui-input/...`；五页卡片（`.sim-card/.trash-card/.login-card/.card`）→ `.ui-card`；图库 `.toast-box` → `.ui-toast-box`（两者 `bottom:84px;z:1100` 完全一致，明显是复制未收敛）；similar/trash 补 `.ui-skeleton`；删除 ui.css 中已被 ui-dialog 取代的 `.ui-modal` 死块。每迁一页加「旧类不得再出现」护栏。
 2. **admin.css 治理**：M21 做「最终值回填」把 MP v3 层写回原选择器、`!important` 归零；M18 删元素级全局规则（裸 `button{`/`label{`/`input{`）；M22 删 5 处重复全局（`:focus-visible/.sr-only/reduced-motion/[hidden]` 只留 tokens.css）；M23 硬编码颜色全部映射令牌（含 junk 灯箱整段、`var(--text,#e7edf9)` 回退值）；M19 删死 CSS ≈45 行（`.stale/#maintenance/.hero-*` 等）；M20 内联 style 清理（`<th style="width:18%">`→ colgroup、`display:none`→`hidden`、进度条改 CSS 变量）；L17 一次性格式化。
@@ -167,7 +167,7 @@
 - M-28 ✅ 2026-11-26：`/images` StaticFiles 加扩展名白名单（`.svg` 刻意排除），名单收敛到 `app/common.py` 的 `IMAGE_EXTENSIONS` + `is_image_name()`；`tests/test_images_extension_allowlist.py` 8 项（含真实 HTTP 往返）。
 - M-07（批次 1 已列）+ O-06 ✅ 2026-11-26：release.py SSH 改 `load_system_host_keys + load_host_keys + RejectPolicy`，配 `--show-host-key` / `--trust-host-key --expect-fingerprint` 带外接入；O-04 + H-02 ✅：`.dockerignore` 补齐凭据段并与 `.gitignore` 双向对齐，零引用的 `.botproxy_auth_token.txt` 移入 `data/legacy/`。
 
-### 批次 7 · 测试与 CI（2-3 天）🧪
+### 批次 7 · 测试与 CI（2-3 天）🧪 ✅ 已完成（实施记录见 §24-§31；真实 SIGTERM stop 仍未复验，不冒充已验证）
 
 - **新增（批次 6 实测引出）**：SIGTERM 优雅停机处理器——线上实测 `docker compose stop` 只用 0.643s、退出码 143（默认处置），说明在途推理/备份没有收尾机会；`stop_grace_period: 30s` 目前是空上限。补一个信号处理器：停止接单 → 等 `heavy_lock` 释放 → checkpoint/关闭 DB，再退出 0。→ ✅ 2026-11-26 完成（实施记录见 §24；NAS 真实 `compose stop` 复验要等下次发布/recreate，需单独授权）。
 
@@ -179,21 +179,15 @@
 5. **测试质量**：T-06/T-07 全局路由表与缓存状态改 patch；29 个钉文本用例在文档标注「结构护栏」属性（T-05）。→ ✅ 2026-11-26 完成（见 §31：29 项属性已写入前端报告与对应测试文件；路由表及五类全局缓存改 `patch.object`，全量实跑见 §31）。
 6. **L14 传输压缩重做（批次 4 撤回，见 §16）**：两条可选路径——(a) 升 `fastapi`/`starlette` pin 到排除表含 image/video/audio/font 的版本；(b) 自写 content-type 白名单中间件（`text/*`、`application/javascript`、`application/json`、`image/svg+xml`），不依赖 Starlette 内部表。无论哪条，都必须**在候选镜像内**测 `image/jpeg` 响应无 `content-encoding`，而不是拿本机 site-packages 当依据。→ ✅ 2026-11-26 走 (b)（实施记录见 §27）。走 (b) 前的替代证据是用 uv 现建一份**当时与镜像同 pin 的 3.12 环境**（fastapi 0.115.12 / starlette 0.46.2 / uvicorn 0.34.2）跑通 `tests/test_http_compress.py` 21 项与当时全量 1020 项，并在该环境里实测出「`GZipMiddleware` 会把 2.25MB JPEG 压成 2.247MB 且耗时 145ms vs 白名单 52ms」；当前依赖已升级，候选镜像复验以发布日志为准。
 
-### 批次 8 · 文档与仓库卫生（0.5-1 天）
+### 批次 8 · 文档与仓库卫生（0.5-1 天）✅ 2026-11-30 文档收尾完成（对账范围、修正与代码/配置边界见 §32）
 
 - **文档漂移 9 项**：D-01 快照 TTL 10s→60s；D-02 镜像策略改「自动保留 3 release + 2 prev」；D-03 删 `review-backups/` 幽灵目录；D-04 测试数 213→以命令输出为准 + 核对日期；D-05 模块行数更新；D-06 `admin.host` 仍被读取的说明；D-07 config.example.yaml 补 `ai_classify/public_api/gallery_tags/botproxy auth/stall_alert` 等整段；D-08 build_info.json 发布产物说明；D-09 PROJECT_ANALYSIS §2 标注历史。
 - **仓库卫生**：H-01 `.gitignore` 补 `.audit_client.py/.sync_temp_dir/.zcode/.zwork/tools/_*.py/.pytest_cache/.venv/data/thumbs/...`（当前 5 个未跟踪项一次 `git add -A` 即入库）；H-03 以 .gitignore 为基线对齐 .dockerignore；O-07/O-08/O-09 发布脚本三处（端口硬编码、失败镜像标签、cp -a 改 rsync --delete）。
 - README「验证与维护」补 `node tests/gallery_race.cjs`。
 
-### 批次 9 · 架构演进（长期，单独排期）
+### 批次 9 · 架构演进（长期）✅ 已销账：不做，不在当前计划内
 
-按 backend.md §3 的完整蓝图执行（含每组的函数清单、行号区间、依赖注入方式与风险等级）：
-
-- **main.py（3,582 行 → 组合根 ≈150 行）**：15 组拆分，顺序：先修已知缺陷（原位）→ G13 图库维护原语 → G10 相似维护 → G12 标签/缩略图 → G7 状态快照（纯函数零风险）→ G1/G2/G14/G3 配置与调度框架 → G9/G11 junk/AI 编排 → G4 采集管线（先原位拆 `_persist_file`）→ G6 历史补采 → G5 频道热更（最后动 `CFG` 全局）→ G15 周期任务。
-- **admin.py（2,521 行）**：C ConfigStore（先验证 H-04）→ A 表单解析 → D AI 配置 → E 运行时桥接收口 → B 页面渲染按页拆 `admin_views/` 包。
-- **护栏**：main.py 被 tests 以 `app.main.XXX` 打补丁，每迁移一组跑 `grep -rn "main\." tests/` 核对再导出路径；每步全量测试。
-- **模板引擎决策（§6-4）**：若采纳 Jinja2，admin.py 14 个 render_* 迁移 + autoescape 根治转义问题，`{% include "shell.html" %}` 根治导航/壳层重复。
-- **可观测性（L-22）**：结构化日志 + `/metrics`（队列长度、重任务锁等待、WAL 大小）；L-21 类型标注（main.py 100 函数 0 标注，mypy `--check-untyped-defs` 可直接发现 H-03 类缺陷）。
+原 backend.md §3 的 main.py / admin.py 拆分蓝图、L-21/L-22 与 frontend M33 ② 均保留为历史建议，不转为待办或后续排期。旧批三 G4 采集管线整体迁移同步销账，不执行，也不迁移到 `app/ingest.py`；已完成的 H-06/M-24 局部修复作为实施历史保留。
 
 ---
 
@@ -251,11 +245,11 @@
 - 批次 2 ← 前端 H2/H3/H6、M2/M6/M8/M9/M10/M24/M31、L20
 - 批次 3 ← 前端 H4/H5/H7、M3/M4/M5/M7/M13/M14/M15/M16/M17/M25/M26/M27/M28/M29/M30/M32/M36、L1-L13
 - 批次 4 ← 前端 M1/M11/M12/M18/M19/M20/M21/M22/M23/M33/M34、L14/L17/L18/L19
-- 批次 5 ← 后端 M-03/M-04/M-09（仅 Cookie Secure 开关，CSRF 在批次 6）/M-10/M-11/M-12/M-13/M-14/M-15/M-18/M-19/M-20/M-21/M-22/M-24（复核，代码随 29ea14a 入库）/M-25/M-26/M-30/M-31/M-32、L-01…L-20、L-23…L-29（L-21/L-22 → 批次 9，M-28 → 批次 6）
+- 批次 5 ← 后端 M-03/M-04/M-09（仅 Cookie Secure 开关，CSRF 在批次 6）/M-10/M-11/M-12/M-13/M-14/M-15/M-18/M-19/M-20/M-21/M-22/M-24（复核，代码随 29ea14a 入库）/M-25/M-26/M-30/M-31/M-32、L-01…L-20、L-23…L-29（L-21/L-22 原计划归批次 9，现已销账；M-28 → 批次 6）
 - 批次 6 ← 运维 O-01/O-02/O-03/O-04/O-06、后端 M-09（CSRF 部分）/M-28、卫生 H-02/H-03
 - 批次 7 ← 运维 T-01/T-02/T-03/T-04/T-05/T-06/T-09
 - 批次 8 ← 运维 D-01…D-09、H-01、O-07/O-08/O-09
-- 批次 9 ← backend.md §3 拆分蓝图、L-21/L-22、frontend M33 ②
+- 批次 9 ← backend.md §3 拆分蓝图、L-21/L-22、frontend M33 ②（已销账，不做）
 
 ---
 
@@ -373,7 +367,7 @@
 
 **验证**：`python -m compileall app -q` 通过；全量 `python -m unittest discover -s tests -q` → `Ran 590 tests in 12.932s` / `OK (skipped=3)`，即 **587 项通过（共收集 590，3 项 Windows 环境性跳过，0 失败）**，较 §14 的 463 净增 127；批次 4 的 11 个直接护栏模块单跑合计 **124 项全绿**（component_adoption 16 / control_scoping 16 / no_important 12 / inline_style 12 / admin_js_scope 13 / dead_css 8 / admin_css_tokens 8 / no_duplicate_globals 5 / admin_escape 16 / web_gzip 9 / web_service_worker 9），其余增量来自 `test_admin_page_routes` 两条页级冒烟与既有模块的口径改写（净增数不等于新增断言数，个别既有用例被合并或删除）。`node --check` 覆盖 `app/static/*.js` 全部 10 个文件通过；`node tests/gallery_race.cjs` → `PASS: stale category and pagination responses are discarded`；`node tests/gallery_masonry.cjs` → `gallery masonry: ok (9 metric reads, 40 span writes, 2 fallback timers)`。浏览器实测（1440×900 孪生台 + 假数据预览服务逐页点）：M1/M20 的计算值对拍见 INVENTORY.md §5（外壳五项逐字节相同，差异项全部列出）；M11/M12 的八页交互（增行重编号 13 个 `name`、批量启停、频道选择器 Escape + `inert` 释放、junk 全选→`移入回收站（6）`→灯箱下一张→关窗归焦、AI 锚点 `s` 快捷键与 `is-loading` 释放、概览 `--pct:30%`、API 页 `reportValidity()` 镜像）全部通过，控制台无 JS 报错；M34 修复前后 benign 数据渲染不变（AI 删除确认文案 `确定删除标签「cosplay」？…` 原样、`onclick` 仍是单个属性、取消后遮罩 `hidden`），24 个小时柱标题 `00:00 扫描 0 张 … 23:00 扫描 1 张`。**每个新护栏都做过变异反证**：把 `!important`、裸 `label{`、字面色、未转义插值、二次转义、`PWA_SW_B64`、`add_middleware(GZipMiddleware…)` 逐样改回坏值，确认对应模块变红后才继续。本轮的 590/124 计数是当时的真实输出，发布前复核（§16）撤回 L14 后套件为 587 收集 / 584 通过 / 3 跳过。
 **测量口径限制（诚实记录）**：browser-use 仍不能改视口，实测窗口单档；本地 `webapi` 上管理页路由不可达，故批次 4 全部管理页验证走「渲染产物 + 静态预览」两级，真机 NAS 与三档视口对照仍留批次 7；M1 的 toast/进度条观感变更（字号 13→14px、进度条填充改站点渐变、轨道底色 .10→.07）是**已记录的设计侧收敛**，若机主不接受可整段回退，回退点是 INVENTORY.md §4 表。
-**明确未做**：L17 `admin.css` 一次性格式化——纯风格重排涉及 615 行（43 行含 ≥3 条规则、114 行残留缩进），而本仓约 10 个护栏是直接正则扫 `admin.css` 源（`no_important`/`dead_css`/`control_scoping`/`admin_css_tokens`/`breakpoints`），格式化会与它们正面冲突；且当前仓库没有 CSS 格式化工具与 CI 门禁，先格式化只会再烂回去。→ 随批次 7 一起：先引入 stylelint + 格式化配置 + 门禁，再一次性重排。同批遗留：L15 模板空行、L16 令牌别名 lint、L19 统一弹窗 `aria-label` 固定「确认对话框」、`.ui-table` 组件化、M33②③ Jinja2 迁移。
+**明确未做**：L17 `admin.css` 一次性格式化——纯风格重排涉及 615 行（43 行含 ≥3 条规则、114 行残留缩进），而本仓约 10 个护栏是直接正则扫 `admin.css` 源（`no_important`/`dead_css`/`control_scoping`/`admin_css_tokens`/`breakpoints`），格式化会与它们正面冲突；且当前仓库没有 CSS 格式化工具与 CI 门禁，先格式化只会再烂回去。→ 当时计划随批次 7 引入 stylelint + 格式化配置 + 门禁，但批次 7 未引入 stylelint，L17 保持未做。同批遗留：L15 模板空行、L16 令牌别名 lint、L19 统一弹窗 `aria-label` 固定「确认对话框」、`.ui-table` 组件化、M33②③ Jinja2 迁移。
 
 **批次 4 状态**：条目除 L14（发布前复核撤回，见 §16）与 L17 外全部清账（M1、M18-M23、M11/M12、M33①、M34、L18、计划项「sw.js 外移」）。一次性审计与预览工具（`data/preview/`）随批次结束删除，其结论已全部写进本文与 INVENTORY.md。下一步接批次 5（后端正确性与数据层：M-03/M-04/M-19/M-10-M-12/M-20/M-21/M-24/M-32/M-18）。
 
@@ -419,7 +413,7 @@
 
 1. M-24 的 `.partial` 原子落盘与孤儿重建忽略 `*.partial` 实际随批次 2-4 的合并提交 `29ea14a` 入库（`app/main.py:1009`、`app/similar_review.py:121`、`app/main.py:2683`），本批只复核确认，没有新提交。
 2. M-09 只完成 Cookie `Secure` 开关；CSRF 同源校验与 M-28 一并留在批次 6。
-3. L-21（类型标注覆盖）与 L-22（结构化日志 / `/metrics`）改动面太大，按原计划留在批次 9。
+3. L-21（类型标注覆盖）与 L-22（结构化日志 / `/metrics`）改动面太大，原计划留在批次 9；批次 9 已于 2026-11-30 销账，两项不再作为待办。
 4. L-04 复核时已满足，未产生改动。
 5. L-02 只做了「静默失败改可见」，「合并写者」子句未做。
 6. L-24 的 `PRAGMA mmap_size` 评估后**否决**：库文件在 SMB 挂载上，mmap 遇网络中断以 SIGBUS 直接打死进程；只把 `temp_store`/`wal_autocheckpoint`/`busy_timeout`/`cache_size` 并入 `configure_conn`，否决理由写进 `docs/OPERATIONS.md`。
@@ -1014,8 +1008,8 @@ harness 本身被这轮改坏两次、都已修：一是 M9 的原始变异让 `
 **套件与 lint**：本机 `python -m unittest tests.test_resource_recovery tests.test_concurrency_and_sql tests.test_single_source_and_dead_code tests.test_release_readiness -q` → `Ran 96 tests in 5.771s / OK`（共收集 96、跳过 0、失败 0）。全量 `python -m unittest discover -s tests -q` → `Ran 1037 tests in 74.205s / OK (skipped=5)`，即 **共收集 1037 / 通过 1032 / 跳过 5 / 失败 0**，较 §27 的 1020 净增 17，逐条对得上（AST 逐文件比对 HEAD：新增 17、删除或改名 0）——`MainWiringTests` 4、`MainExecRatchetTests` 4、`ReleaseShellHygieneTests` 3、`RecoveryTests` 下载语义 3（AuthKeyDuplicated / Cancelled / `retry_attempts=0`）、`ResourcePolicyTests` 闸门口径 2、`SlotLimiterTests` 的「main 只导入不重定义」1。`ruff 0.17.6 check .` → `All checks passed!`（`ruff format` 不是门禁，仓库整体本就不 format-clean，未引入）。
 
 **明确未做 / 边界**：
-1. **`app.main` 依旧不可导入**，接线类断言只能是 AST 结构护栏（钉「调用点存在 + 关键字参数正确」，不钉运行时真发生）；真实行为由被迁模块自己的用例覆盖。彻底解开要等批次 9 把 import 期副作用挪进显式 `main()`。
-2. **剩余 11 处 exec 站点未清**，明细：`test_logic_audit.py` 2、`test_maintenance_schedule.py` 2、`test_admin_cookie_flags.py`、`test_background_control.py`、`test_concurrency_and_sql.py`、`test_silent_failures.py`、`test_similar_review.py`、`test_similar_scan_scope.py`、`test_tag_rule_apply.py` 各 1。棘轮只保证不再增长，削减要和批次 9 的拆分一起走。
+1. **`app.main` 依旧不可导入**，接线类断言只能是 AST 结构护栏（钉「调用点存在 + 关键字参数正确」，不钉运行时真发生）；真实行为由被迁模块自己的用例覆盖。原预期由批次 9 把 import 期副作用挪进显式 `main()`；批次 9 现已销账，不再作为待办。
+2. **剩余 11 处 exec 站点未清**，明细：`test_logic_audit.py` 2、`test_maintenance_schedule.py` 2、`test_admin_cookie_flags.py`、`test_background_control.py`、`test_concurrency_and_sql.py`、`test_silent_failures.py`、`test_similar_review.py`、`test_similar_scan_scope.py`、`test_tag_rule_apply.py` 各 1。棘轮只保证不再增长；原计划与批次 9 拆分一起削减，批次 9 现已销账，不再作为待办。
 3. **NAS 上 `model_check` 的 GPU 首跑没有证据**（本机无 `docker`，当时只有 shell 层实测与 `bash -n`）——这一条已在 §29 用真实测量收口：结论是**不该在门禁里跑 GPU**，GPU 信号改由设备探针提供。发布需单独授权。
 4. `release.sh` 那 5 行 shell 在本机 posix 分支之外没有自动化覆盖（`test_release_flow.py` 要求 `os.name == 'posix'`，Windows 恒跳过），CI 的 Linux runner 才是它第一次真跑的地方。
 
@@ -1118,4 +1112,35 @@ harness 本身被这轮改坏两次、都已修：一是 M9 的原始变异让 `
 
 ---
 
-*证据报告：[backend.md](docs/review/2026-11-24/backend.md) · [frontend.md](docs/review/2026-11-24/frontend.md) · [ops.md](docs/review/2026-11-24/ops.md)（H1 已标注证伪）。本方案自 2026-11-24 起按批次实施，进度见 §11-§31。*
+## 32. 2026-11-30 第二十轮实施记录（批次 8 文档收尾）
+
+### 32.1 对账范围
+
+- 基线：远端 `main` HEAD `347dce8689892627598bf371f56b9e9dde346f78`，开工前已 `fetch` + `pull --ff-only` 确认一致。
+- 文档范围：`README.md`、`docs/` 全部文件（含 `docs/OPERATIONS.md`）、本方案、仓库根其他受版本控制 Markdown，以及 `.env.example`、`.env.admin.example`、`config.example.yaml`。
+- 对账口径：8090 统一 Web、8091 仅 Bot 代理；统一模型运行时工厂、按模型隔离冷却、320n GPU 排除走 CPU、OCR CPU 子进程；`sequential_updates=false`、botproxy fail-closed；CI 四作业与收集下限 950；批次 0-7 完成、GPU 三阶段与靛夜 2.0 R1-R4 已上线；批次 9 与旧批三 G4 已销账不做。release 号以 `docs/OPERATIONS.md` 的 2026-11-29 回写为准。
+
+### 32.2 已实施
+
+1. 修正 **20 组文档口径漂移**，只修改 10 个 Markdown 文件：README、ARCHITECTURE、OPERATIONS、ui-refactor/INVENTORY、IMPROVEMENT_PLAN、review/backend、review/frontend、PROJECT_ANALYSIS、REFACTOR_AND_GPU_PLAN、INVENTORY。
+2. 对齐当前发布与验证：2026-11-28 `release-20261128T154434`、2026-11-29 `release-20261129T061534`；最新候选 `Ran 1128 tests in 44.387s` / `OK (skipped=2)`，收集下限仍为 950。
+3. 对齐推理与资源：统一会话工厂、按模型冷却、320n 固定 CPU、OCR CPU 子进程，以及 `mem_limit: 1g` / `memswap_limit: 2g` / `cpus: 1`。
+4. 对齐模块规模与发布产物：更新 `admin_web.py` 等行数，注明 `build_info.json` 由 `release.py` 在发布时生成。
+5. 正式收尾批次状态：批次 0-7 标完成，批次 8 标 ✅；批次 9 与旧批三 G4 标“已销账：不做”，历史蓝图不再作为待办或排期。
+
+### 32.3 验证
+
+- `python tests/test_ci_collection_floor.py`：共收集 **1128** 项 / 导入失败 **0** / 下限 **950**。
+- `python -m unittest discover -s tests -q`：`Ran 1128 tests in 88.652s` / `OK (skipped=5)`。
+- `uvx ruff check .`：`All checks passed!`。
+- `git diff --check` 通过；未打开线上 `/gallery`，未调用真实 `/api/gallery`，未连接 NAS 或操作容器，未部署。
+
+### 32.4 范围边界
+
+- 本次只改 Markdown 文档，未改代码、配置、测试或注释。
+- D-07 所指 `config.example.yaml` 缺段、O-07/O-08/O-09 所指 `release.sh` 行为，以及 CI 文件中的显示性旧注释，均属代码/配置/测试红线范围，本次保持原样，不记作已完成。
+- `config.example.yaml` 缺少 `index` 段是否需要补全尚无运行期消费者证据，列入待核，不猜测、不修改。
+
+---
+
+*证据报告：[backend.md](docs/review/2026-11-24/backend.md) · [frontend.md](docs/review/2026-11-24/frontend.md) · [ops.md](docs/review/2026-11-24/ops.md)（H1 已标注证伪）。本方案自 2026-11-24 起按批次实施，进度见 §11-§32。*

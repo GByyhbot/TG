@@ -1,7 +1,7 @@
 # TG Image Ingestor 项目全面分析报告
 
 分析日期：2026-09-29 · 分析工具：源码审读 + 本地测试执行
-（2026-11-06 增补：本报告第 6 节所列改进建议已实施完毕，见文末「2026-11-06 精简与优化实施记录」）
+（2026-11-06 增补：本报告第 6 节所列改进建议已实施完毕，见文末「2026-11-06 精简与优化实施记录」。§1-§10 保留为 2026-09-29 历史快照；当前状态见 §11.7。）
 
 ---
 
@@ -17,6 +17,8 @@
 - **运维**：配置热更新（~10s 轮询）、后台任务面板、Telegram 通知/日报、健康检查、SQLite 在线备份、受控发布与自动回滚
 
 ## 2. 技术栈
+
+> 本节为 2026-09-29 历史快照。现行资源限制为 1 GiB / 1 核，CLIP 优先核显 GPU，`320n.onnx` 与 OCR 固定走 CPU；现行依赖见 `requirements.txt`。
 
 | 层 | 选型 |
 | --- | --- |
@@ -169,3 +171,58 @@ release.py/.sh  受控发布：候选镜像→无网络隔离测试→备份→�
 
 - ai-classify 页仍有少量布局类内联 style（width/flex 特定值，不影响主题）；similar 页 3 处零散内联。
 - gallery/index/login 页各自的 <style> 仍为页内块（未抽独立 css 文件），如需进一步收敛可仿 admin.css 版本化外链。
+
+---
+
+## 11. 2026-11-28 重新分析（批次 0-7 收官后的现状盘点）
+
+分析日期：2026-11-28 · 分析工具：源码审读 + 本地全量测试实跑 + git 历史对拍。核对范围：§10 记录（2026-11-08）之后的全部 42 个提交（批次 4 收尾 → 批次 7 → 发布门禁校准 → NAS 发布验收 → 两个 11-27 图库修复）。
+
+### 11.1 自 §10 以来的主要演进
+
+- **批次 0-7 全部销账**（IMPROVEMENT_PLAN.md §11-§31 共 19 轮实施记录）：批次 0 止血 → 批次 2-4 UI 专项（对比度/字号/断点/z-index/主题/品牌令牌化、无障碍焦点陷阱、ui.css 组件收敛、内联脚本外移）→ 批次 5 后端正确性与数据层 → 批次 6 安全加固（容器非 root `USER 1000:1000` + `cap_drop: [ALL]` + `pids_limit` + `memswap_limit` 显式钉住、botproxy fail-closed、CSRF 绑会话、CSP `script-src 'self'`、静态媒体扩展名白名单）→ 批次 7 测试与 CI（SIGTERM 优雅停机、路由级全栈 HTTP 测试并抓出一个长期 500、CI 四作业流水线、AST+exec 迁可导入模块、L14 传输压缩自写白名单重做）。
+- **发布工程闭环**：候选镜像门禁成型（内存判据改 cgroup v2 `anon`、`VALIDATE_MEM=768 MiB`、model_check 四 stage 探针、DB 恢复演练）；NAS 生产发布 `release-20261126T091715` 全链路验收（门禁 1041 项、`pip-audit` 清白、GPU `['CPU','GPU']`、五条关键路由 200、线上 CSP 实测含 `script-src 'self'`）。
+- **依赖 CVE 清零**：显式 pin 升至 `Pillow==13.0.0` / `fastapi==0.165.0` / `starlette==1.10.0` / `aiohttp==3.14.5`，CI 周期（每周一）复核。
+
+### 11.2 当时规模（2026-11-28 历史快照，非当前）
+
+| 项 | 数值 |
+| --- | --- |
+| app/ Python 模块 | 43 个，18,631 行（main.py 3,740 / admin.py 2,222 / db.py 1,943 / webapi.py 1,631 / admin_web.py 1,555） |
+| 前端静态资源 | 3,095 行（JS + CSS，admin.css 615 / admin.js 570 / ui.css 488 / tokens.css 285） |
+| tests/ | 98 个测试文件，17,635 行；CI 收集数下限 950 |
+| 仓库体积 | pack 1.30 MiB；敏感文件零入库（data/ 下 24MB 本地运行数据全部 gitignore，仅 .gitkeep 入库） |
+
+### 11.3 本次实测验证
+
+- 全量 `unittest discover`：**Ran 1045 / FAILED (failures=3, skipped=5)**。3 项失败全部集中在 `tests/test_time_single_source.py`（TZ 环境驱动的偏移、local_stamp、上海零点边界）。
+- **根因是本地环境而非代码**：本地测试 venv（Python 3.13.14）缺 `tzdata` 包 → `ZoneInfo('Asia/Shanghai')` 解析失败 → `common.local_tz()` 按设计 fail-safe 回退 UTC，测试期望 +8 故红。git 对拍 `a2e6135`（批次 5）与当前实现逐字相同，排除代码回归；生产容器（Linux 系统 zoneinfo）与 Linux CI 均绿，线上无影响。批次 5 时该模块本地 15 项全绿，说明当时环境里有 tzdata、后来丢失——典型的「本地环境漂移」。
+- `uvx ruff check .` 通过；`tests/test_ci_collection_floor.py` 输出共收集 1045 / 下限 950 通过；`git status` 干净且与 `origin/main` 同步。
+
+### 11.4 新发现的问题
+
+1. **11-27 两个提交未回写任何文档**：`2dc8fba`（图库头部控件对齐）与 `017fc6a`（手机端图库图片加载失败——新增 `/api/gallery/media` 按需重签签名链接 + 客户端指数退避重试（上限 2 次）+ token 防并发覆盖 + `mediaUrl()` 归一化到页面源，修复签名链接过期后手机端图床 403）。IMPROVEMENT_PLAN.md 无对应轮次记录，这两个修复在 11-28 时**尚未发布 NAS**（线上仍是 2026-11-26 的 `release-20261126T091715`），已于 2026-11-29 随 `release-20261129T061534` 上线。
+2. **本地测试基线红**（11.3 的 tzdata 事项）：建议把 `tzdata` 加进 requirements.txt（纯 Python 小包，Linux 上无害）或至少装进本地 venv 并记录最小测试依赖集——这正是 2026-09 分析 §6「缺 requirements-dev 说明」遗留项的实例。
+3. **文档数字漂移（批次 8 D 组残留，2026-11-30 已收尾）**：README 与 ARCHITECTURE 的测试数、模块行数已对齐现行代码；本报告 §2 已标注历史口径。D-07 `config.example.yaml` 仍缺 `public_api/ai_classify/gallery_tags/notify.stall_alert` 等整段，属配置文件，按批次 8 文档收工令不在本次可改范围内。批次 8 其余文档项已随各批次落地（D-01 快照 60s TTL、D-02 镜像保留 3 release + 2 prev、D-06 admin.port 说明、H-01 gitignore 补齐均核实完成）。
+
+### 11.5 遗留项全景（按依赖排序）
+
+| # | 事项 | 状态 |
+| --- | --- | --- |
+| 1 | 浏览器交互复验：CSP 收紧后的确认弹窗、分类新增/删除、回收站交互（§31.5 本地 AX 点击 `NATIVE_BROWSER_VIEWPORT_UNAVAILABLE` 未完成） | 待 Browser 面板可用 |
+| 2 | SIGTERM 优雅停机的 NAS 真实 `docker compose stop` 复验（§24） | 待下次发布授权，与 #4 同窗口 |
+| 3 | 11-27 两个图库修复回写实施记录 + README/ARCHITECTURE/D-09 数字刷新 | 文档工作已完成；D-07 属配置边界 |
+| 4 | 下次发布携带两个图库修复上线 | ✅ 2026-11-29 已随 `release-20261129T061534` 上线 |
+| 5 | 批次 9 架构演进与旧批三 G4 整体迁移 | ✅ 已销账：不做，不在当前计划内 |
+
+### 11.6 总体评价
+
+相对 2026-09-29 首次分析，项目完成了一次系统性跃升：当时指出的「路由级测试为零」「发布门禁缺自动化」「依赖从未审计 CVE」三类结构性风险已全部关闭，安全姿态从「只读根文件系统 + 签名链接」升级到「非 root 零能力容器 + CSP 收紧 + CSRF 绑会话 + fail-closed 鉴权」；发布从手工脚本进化为带内存/DB 演练门禁的可审计流程。当前主要矛盾已从「补短板」转为「防漂移」：文档数字、本地测试环境、实施记录回写这三类小漂移若不定期对账，会重新侵蚀本轮建立的「文档可信」优势。批次 9 与旧批三 G4 已于 2026-11-30 销账，不做，不再作为后续计划。
+
+### 11.7 2026-11-30 文档收尾补记
+
+- **现行规模**：受版本控制的 `app/` Python 文件 49 个、18,322 行；`tests/` 文件 103 个、19,180 行。`main.py` 3,759 行、`admin.py` 689 行、`db.py` 1,943 行、`webapi.py` 1,689 行、`admin_web.py` 1,564 行。
+- **现行验证**：`tests/test_ci_collection_floor.py` 实跑共收集 1128 项、导入失败 0、下限 950；全量 `python -m unittest discover -s tests -q` 输出 `Ran 1128 tests in 88.652s` / `OK (skipped=5)`；`uvx ruff check .` 通过。§11.3 的 1045 项与 3 项时区失败仅为 2026-11-28 历史环境记录。
+- **现行发布**：2026-11-29 `tg-tgcollector:release-20261129T061534`，靛夜 2.0 R1-R4 已上线；2026-11-28 三阶段发布为 `release-20261128T154434`。权威回写见 `docs/OPERATIONS.md`。
+- **批次状态**：批次 0-7 已完成；批次 8 本次仅做文档收尾并正式完成；批次 9 与旧批三 G4 已销账、不做。
+- **范围边界**：本次未改代码、配置或测试。`config.example.yaml` 的 D-07 缺段与 `release.sh` 的 O-07/O-08/O-09 不属文档收尾范围，保持原样，不记作已完成。

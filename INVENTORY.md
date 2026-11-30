@@ -131,8 +131,8 @@ M18 已把 admin.css 的控件规则全部锚定成 `:where(form,.ui-form) input
   4 空格缩进（从 f-string 抽出时的遗留），重排是纯风格 diff。而本仓约 10 个护栏是直接正则扫
   `admin.css` 源（`test_ui_no_important` / `test_ui_dead_css` / `test_ui_control_scoping` /
   `test_ui_admin_css_tokens` / `test_ui_breakpoints`），格式化与它们正面冲突；仓库当前也没有
-  CSS 格式化工具与 CI 门禁，先格式化只会再烂回去。→ 随批次 7：先落地 stylelint + 格式化配置 +
-  门禁，再一次性重排。
+  CSS 格式化工具与 CI 门禁，先格式化只会再烂回去。→ 原计划随批次 7 落地 stylelint + 格式化配置 +
+  门禁，但批次 7 未引入 stylelint，L17 保持未做。
 - L15（模板输出空行）、L16（令牌别名 lint）、L19（统一弹窗 `aria-label` 固定「确认对话框」）、
   M33②③（`render_*` 迁 Jinja2）同样不在本批次范围，理由见 IMPROVEMENT_PLAN.md §15。
 - 本表数字可用 §1 的匹配口径复算；复算脚本见本文件历史版本（一次性审计工具，不入库）。
@@ -171,7 +171,7 @@ AI & Validation / Stats Charts / Junk & Lightbox / Responsive）。语义等价�
 §5.2.2 建议管理台表格统一采用 ui.css `.ui-table-wrap`/`.ui-table` 基座。评估后**暂不执行**：
 ui.css 的 th/td 内边距（`var(--space-3)`）与 admin 既有 `10px 8px` 不同，直接套基座会改像素（违反红线 4）；
 逐表覆写又退化成「类名仪式 + 零清理」。且 admin.css 的表格基线来自裸元素规则 `table{}`/`th,td{}`，
-被概览页未收敛的表格共用，无法局部摘除。维持现状，待批次 9 拆层时一并处理。
+被概览页未收敛的表格共用，无法局部摘除。维持现状；原计划待批次 9 拆层时处理，批次 9 现已销账，不再作为待办。
 
 ### 8.3 tgFetch 收口
 
@@ -187,7 +187,7 @@ ui.css 的 th/td 内边距（`var(--space-3)`）与 admin 既有 `10px 8px` 不�
 `GPU 回退 %d 次 · CLIP·NudeNet · OCR：CPU`，title 追加最近错误与冷却倒计时，卡片内出现
 「重新探测 GPU」按钮（服务端渲染 + admin.js 轮询两侧同步出现/隐藏）。AI 分类页新增各模型实时后端
 （`status.inference_models`）与同款重探入口；图库检测页标注「OCR 固定使用 CPU 子进程」；
-门户推理行支持空闲待机文案。护栏：`tests/test_gpu_diagnostics_ui.py` 12 项。
+门户推理行支持空闲待机文案。护栏：`tests/test_gpu_diagnostics_ui.py` 12 项。概览副文中的 `CLIP·NudeNet` 是现行 UI 契约，不表示 320n 走 GPU；逐模型口径以 `status.inference_models` 为准，`320n.onnx` 固定走 onnxruntime CPU。
 
 ### 8.5 auth.css 双 scope
 
