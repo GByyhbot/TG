@@ -115,11 +115,6 @@ class MappingTests(unittest.TestCase):
         self.assertTrue(any("color:var(--text-sub)" in d
                             for ctx, sel, d in iter_rules(ADMIN_CSS) if sel == ".junk-lightbox .jl-cap"))
 
-    def test_detection_review_button_has_no_dark_fallback(self):
-        self.assertEqual(
-            [["color:var(--text)", "background:var(--primary-soft)"]],
-            rules_of(".detection-actions .detection-review", ADMIN_CSS))
-
 
 if __name__ == "__main__":
     unittest.main()

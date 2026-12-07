@@ -191,7 +191,6 @@ ADMIN_ACTIONS = frozenset({
     "rebuild_orphan_index",
     "generate_thumbs",
     "repair_thumbs",
-    "apply_tag_rules",
     "run_cleanup",
     "rebuild_dhash",
     "scan_similar",
@@ -253,7 +252,6 @@ def load_config() -> dict:
     cfg.setdefault("maintenance", {})
     cfg.setdefault("botproxy", {})
     cfg.setdefault("webapi", {})
-    cfg.setdefault("tag_rules", [])
     cfg.setdefault("cleanup", {})
     cfg.setdefault("ai_classify", {})
     cfg.setdefault("model", {})

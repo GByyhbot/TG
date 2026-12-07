@@ -111,7 +111,7 @@ main {
   margin-bottom:32px;
   scroll-margin-top:16px;
 }
-.dashboard-head,.row-head,.heading-line,.subhead,.config-heading {
+.dashboard-head,.row-head,.heading-line,.subhead {
   display:flex;
   align-items:center;
   justify-content:space-between;
@@ -318,6 +318,12 @@ main {
   align-items:flex-start;
   gap:var(--space-4);
   flex-wrap:wrap;
+  margin-bottom:11px;
+}
+.section-head p {
+  margin:5px 0 0;
+  color:var(--muted);
+  font-size:var(--fs-13);
 }
 .section-head.task-output {
   display:block;
@@ -473,14 +479,6 @@ tbody tr:last-child td {
 /* ═══ Forms & Categories：配置段 / 分类行 / 表单控件 ═══ */
 .config-section {
   scroll-margin-top:calc(var(--shell-h) + 12px);
-}
-.config-heading {
-  margin-bottom:11px;
-}
-.config-heading>div>p {
-  margin:5px 0 0;
-  color:var(--muted);
-  font-size:var(--fs-13);
 }
 .search-box {
   position:relative;
@@ -849,7 +847,7 @@ details[open] .chevron {
   .dashboard {
     padding:16px;
   }
-  .dashboard-head,.config-heading,.action-title,.backup-panel {
+  .dashboard-head,.action-title,.backup-panel {
     align-items:flex-start;
     flex-direction:column;
   }
@@ -1424,13 +1422,7 @@ details[open] .chevron {
   font-size: var(--fs-12);
   margin-top: 2px;
 }
-/* ===== 标签规则页 ===== */
-.rules-grid {
-  display:grid;
-  grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));
-  gap:16px;
-  margin-top:18px;
-}
+/* ===== 规则行 / 表单动作组（AI 配置表单与清理表单共用） ===== */
 .rule-row {
   display:flex;
   flex-direction:column;
@@ -1495,11 +1487,6 @@ details[open] .chevron {
 }
 .log-note:empty {
   display:none;
-}
-@media(max-width:760px) {
-  .rules-grid {
-    grid-template-columns:1fr;
-  }
 }
 /* M19：原「运行概览·图库维护」块（.maintain-note + #maintenance ×6）已删——
    模板里既没有 class="maintain-note" 也没有 id="maintenance"，规则永远不命中。 */
@@ -2540,14 +2527,6 @@ details[open] .chevron {
   line-height:1.4;
   box-sizing:border-box;
 }
-.detection-actions .detection-review {
-  color:var(--text);
-  background:var(--primary-soft);
-}
-.detection-actions .detection-review:hover {
-  border-color:color-mix(in srgb,var(--primary) 45%,var(--line));
-  box-shadow:0 0 0 2px color-mix(in srgb,var(--primary) 16%,transparent);
-}
 @media(max-width:640px) {
   .detection-actions {
     display:grid;
@@ -3027,7 +3006,7 @@ body.picker-open {
     padding:18px;
     margin-bottom:18px;
   }
-  .dashboard-head,.config-heading {
+  .dashboard-head {
     flex-wrap:wrap;
     align-items:flex-start;
   }

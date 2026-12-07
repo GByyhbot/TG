@@ -22,8 +22,14 @@ class _Server:
     def _record_auth_failure(self, _address):
         pass
 
-    def _load_tag_rules(self):
+    def _load_channels(self):
         return []
+
+    def _backup_names(self):
+        return []
+
+    def _status(self):
+        return {}
 
 
 def _request(path, method="GET", query="", body=b""):
@@ -68,12 +74,12 @@ class AdminFeedbackTests(unittest.IsolatedAsyncioTestCase):
 
         self.router = build_admin_router(_Server())
 
-    async def test_deleted_tag_rule_shows_success_on_original_page(self):
-        endpoint = _endpoint(self.router, "/admin/tag-rules", "GET")
-        result = endpoint(_request("/admin/tag-rules", query="deleted=1"))
+    async def test_saved_categories_show_success_on_original_page(self):
+        endpoint = _endpoint(self.router, "/admin/categories", "GET")
+        result = endpoint(_request("/admin/categories", query="saved=1"))
         response = await result if asyncio.iscoroutine(result) else result
         self.assertEqual(response.status_code, 200)
-        self.assertIn("规则已删除", response.body.decode("utf-8"))
+        self.assertIn("配置已保存并应用。", response.body.decode("utf-8"))
 
     async def test_ai_validation_form_error_returns_to_validation_section(self):
         endpoint = _endpoint(self.router, "/admin/ai-classify/validation/generate", "POST")

@@ -27,7 +27,6 @@ INDEX_HTML = """<!doctype html>
 <main id="main-content" class="ui-portal">
   <section class="ui-hero">
     <h1 class="ui-hero-title">TG 图片采集中心</h1>
-    <p class="ui-hero-sub">统一入口 — 浏览图库 · 登录采集账号 · 管理运行状态</p>
     <div class="ui-hero-stats" id="heroStats" hidden>
       <span class="ui-chip" id="hero-last">最近入库 –</span>
     </div>

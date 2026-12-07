@@ -2,7 +2,16 @@
 """管理台视图层 · AI 分类与评估页（Phase 3 自 admin.py 拆出）。"""
 
 from .dashboard import backend_text
-from .shell import _confirm_attr, esc, page_script, render_shell
+from .shell import (
+    _confirm_attr,
+    check_field,
+    esc,
+    field,
+    page_script,
+    render_notice,
+    render_shell,
+    section_head,
+)
 
 
 
@@ -102,10 +111,9 @@ def render_ai_validation_section(
           </div>
         </div>'''
     return f'''<div id="ai-validation" class="task-output ai-validation-panel" data-label="{esc(selected_label, quote=True)}" data-generating="{1 if generation_running else 0}">
-      <div class="ai-validation-head">
-        <div><span class="eyebrow">VALIDATION</span><h2>人工验证集</h2><p>人工结果用于计算指标和调整每个标签的识别阈值。</p></div>
-        <div class="ai-validation-progress" aria-label="已完成 {progress}%"><strong>{progress}%</strong><span>复核进度</span></div>
-      </div>
+      {section_head("VALIDATION", "人工验证集", desc="人工结果用于计算指标和调整每个标签的识别阈值。",
+                    actions=f'<div class="ai-validation-progress" aria-label="已完成 {progress}%"><strong>{progress}%</strong><span>复核进度</span></div>',
+                    extra_class="ai-validation-head")}
       <div class="ai-validation-stats">
         <article><span>候选总数</span><strong>{total}</strong></article>
         <article><span>已经复核</span><strong>{reviewed}</strong></article>
@@ -169,11 +177,7 @@ def render_ai_classify_page(
     error="",
 ):
     """渲染「AI 自动分类」独立页面：本地视觉+关键词分类 / 标签与阈值配置。"""
-    notice = ""
-    if message:
-        notice = f'<div class="notice success" role="status"><span aria-hidden="true">\u2713</span><div><b>操作成功</b><p>{esc(message)}</p></div></div>'
-    elif error:
-        notice = f'<div class="notice error" role="alert"><span aria-hidden="true">!</span><div><b>操作失败</b><p>{esc(error)}</p></div></div>'
+    notice = render_notice(message, error)
     cfg = cfg or {}
     enabled = "checked" if bool(cfg.get("enabled", True)) else ""
     keywords = cfg.get("keywords") or []
@@ -412,7 +416,7 @@ def render_ai_classify_page(
     body = f"""
     {notice}
 
-    <div class="section-head"><div><span class="eyebrow">AI</span><h2>AI 自动分类</h2><p>图像内容识别自动打标签（不移动文件 / 不改分类目录）。本地视觉特征 + 关键词语义零依赖实时分类。入库新图自动叠加本地分类。</p></div></div>
+    {section_head("AI", "AI 自动分类", desc="图像内容识别自动打标签，不移动文件、不改分类目录。")}
 
     <div class="ai-tabs" role="group" aria-label="AI 分类功能区">
       <button type="button" class="ai-tab-btn active" data-pane="overview" aria-pressed="true">概览</button>
@@ -431,15 +435,20 @@ def render_ai_classify_page(
     {ai_gpu_diag}
 
     {queue_block}
-    <div class="section-head task-output"><div><span class="eyebrow">TASK</span><h2>分类任务</h2><p>{res_detail}<br><small>时间：{res_time}<br>{telemetry}<br>{telemetry24}</small></p>{res_progress}{hourly_block}
+    {section_head(
+        "TASK",
+        "分类任务",
+        desc=f"{res_detail}<br><small>时间：{res_time}<br>{telemetry}<br>{telemetry24}</small>",
+        actions=f"""{res_progress}{hourly_block}
       <form method="post" action="/admin/action?from=aiclassify" class="rule-actions">
         <input type="hidden" name="csrf" value="{esc(csrf_token, quote=True)}">
         <button type="submit" name="action" value="ai_classify" class="btn primary"{res_btn_disabled}>开始全库分类</button>
         {stop_btn}
         <button type="submit" name="action" value="rebuild_embeddings" class="btn">重建标签向量</button>
         <button type="submit" name="action" value="reset_ai_classify" class="btn danger" data-ui-confirm="将删除全部已分类数据并重新识别全库，确定执行？" data-ui-danger="true">删除分类数据重新识别</button>
-      </form>
-    </div></div>
+      </form>""",
+        extra_class="task-output",
+    )}
 
     </div>
 
@@ -448,18 +457,17 @@ def render_ai_classify_page(
 
       <div class="ai-pane" data-pane="labels">
 
-      <div class="field check ai-f-full"><label class="check-label"><input type="checkbox" name="enabled" value="1" {enabled}> 启用 AI 自动分类</label></div>
+      {check_field("启用 AI 自动分类", f'<input type="checkbox" name="enabled" value="1" {enabled}>', extra_class="ai-f-full")}
 
-      <div class="field ai-f-full"><label>本地关键词规则（每行：关键词:标签，命中文件名 / 频道名自动打标签）</label><textarea class="kw-text" name="keywords" rows="7" placeholder="cos:cosplay&#10;jk:jk&#10;丝袜:丝袜&#10;写真:写真">{esc(kw_text)}</textarea></div>
+      {field("本地关键词规则（每行：关键词:标签，命中文件名 / 频道名自动打标签）", f'<textarea class="kw-text" name="keywords" rows="7" placeholder="cos:cosplay&#10;jk:jk&#10;丝袜:丝袜&#10;写真:写真">{esc(kw_text)}</textarea>', extra_class="ai-f-full")}
 
       <div class="field ai-f-block"><label><b>本地 CLIP 模型（可选，ONNX · CPU 运行 · 识别服装/风格）</b></label></div>
 
-      <div class="field check ai-f-200"><label class="check-label"><input type="checkbox" name="model_enabled" value="1" {model_on}> 启用本地 CLIP</label></div>
+      {check_field("启用本地 CLIP", f'<input type="checkbox" name="model_enabled" value="1" {model_on}>', extra_class="ai-f-200")}
 
-      <div class="field ai-f-model"><label>模型文件（部署时固定）</label><input type="text" value="{esc(str(model_path), quote=True)}" disabled placeholder="/data/model/cn_clip_visual.onnx"></div>
+      {field("模型文件（部署时固定）", f'<input type="text" value="{esc(str(model_path), quote=True)}" disabled placeholder="/data/model/cn_clip_visual.onnx">', extra_class="ai-f-model")}
 
-
-      <div class="field ai-f-150"><label>每张最多标签</label><input type="number" min="1" max="8" name="model_max_tags" value="{model_max_tags}"></div>
+      {field("每张最多标签", f'<input type="number" min="1" max="8" name="model_max_tags" value="{model_max_tags}">', extra_class="ai-f-150")}
 
       <div class="field ai-f-block"><label><b>标签管理（AI 输出标签，可增删改；点「保存配置」生效，新增 / 修改识别词后点「重建标签向量」）</b></label></div>
 
@@ -502,8 +510,6 @@ def render_ai_classify_page(
     # AI 页不加载 admin.js（无仪表盘轮询）；主题切换由 ui-theme.js、页签由 admin-tabs.js 负责
     return render_shell(
         title="AI 分类 · TG 图库控制台",
-        heading="TG 图库控制台",
-        subtitle="AI 自动分类",
         active="/admin/ai-classify",
         body=body,
         csrf_token=csrf_token,

@@ -72,7 +72,7 @@
         barChart(document.getElementById('chart-channels'), d.channels.map(function(c){return {name:c.name,value:c.count,suffix:''};}));
         barChart(document.getElementById('chart-tags'), (d.tags||[]).slice(0,20).map(function(t){return {name:t.name,value:t.count,suffix:''};}));
         var noTag = (d.tags||[]).length===0;
-        if(noTag) document.getElementById('chart-tags').innerHTML='<p class="chart-empty">暂无标签数据（可先在 AI 分类或标签规则中打标）</p>';
+        if(noTag) document.getElementById('chart-tags').innerHTML='<p class="chart-empty">暂无标签数据（可先在 AI 分类中打标）</p>';
       })
       .catch(function(e){
         document.getElementById('stats-meta').textContent='加载失败';

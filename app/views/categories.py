@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """管理台视图层 · 分类配置页（Phase 3 自 admin.py 拆出）。"""
 
-from .shell import _field_mark, esc, render_notice, render_shell
+from .shell import _field_mark, esc, field, render_notice, render_shell, section_head
 
 
 
@@ -50,16 +50,11 @@ def _category_row_html(*, index=0, name="", category="", sources=(), enabled=Tru
 
               </div>
 
-              <label class="field"><span>显示名称</span><input class="name-input" name="name_{index}" value="{name_attr}" maxlength="80" autocomplete="off" required{name_attrs}><small>用于控制台与通知显示</small>{name_err}</label>
+              {field("显示名称", f'<input class="name-input" name="name_{index}" value="{name_attr}" maxlength="80" autocomplete="off" required{name_attrs}>', hint="用于控制台与通知显示", tail=name_err)}
 
-              <label class="field"><span>存储目录</span><input class="category-input" name="category_{index}" value="{category_attr}" maxlength="80" autocomplete="off" required{category_attrs}><small>图片保存到该分类目录</small>{category_err}</label>
+              {field("存储目录", f'<input class="category-input" name="category_{index}" value="{category_attr}" maxlength="80" autocomplete="off" required{category_attrs}>', hint="图片保存到该分类目录", tail=category_err)}
 
-
-              <label class="field wide"><span>频道来源</span>
-
-                <textarea class="sources-input" name="sources_{index}" rows="4"{sources_attrs} placeholder="@channel_name&#10;https://t.me/channel_name&#10;-1001234567890">{sources_text}</textarea><div class="sources-actions"><button type="button" class="picker-btn" data-tg-admin-action="open-channel-picker">从我的频道选择</button></div><small>每行一个 @用户名、t.me 链接或频道 ID</small>{sources_err}
-
-              </label>
+              {field("频道来源", f'<textarea class="sources-input" name="sources_{index}" rows="4"{sources_attrs} placeholder="@channel_name&#10;https://t.me/channel_name&#10;-1001234567890">{sources_text}</textarea><div class="sources-actions"><button type="button" class="picker-btn" data-tg-admin-action="open-channel-picker">从我的频道选择</button></div>', hint="每行一个 @用户名、t.me 链接或频道 ID", tail=sources_err, extra_class="wide")}
 
               <details class="rules wide"{details_open}>
 
@@ -122,13 +117,8 @@ def _render_categories_section(csrf_token, rows):
     """
     return f"""<section class="config-section" id="categories" aria-labelledby="categories-title">
 
-    <div class="config-heading">
-
-      <div><span class="eyebrow">CONFIGURATION</span><h2 id="categories-title">分类监控</h2><p>修改后保存即可热更新，无需重启容器。</p></div>
-
-      <div class="search-box ui-form"><label for="category-search" class="sr-only">搜索分类</label><input type="search" id="category-search" placeholder="搜索名称、目录或来源" autocomplete="off"></div>
-
-    </div>
+    {section_head("CONFIGURATION", "分类监控", title_id="categories-title",
+                  actions='<div class="search-box ui-form"><label for="category-search" class="sr-only">搜索分类</label><input type="search" id="category-search" placeholder="搜索名称、目录或来源" autocomplete="off"></div>')}
 
     <form method="post" action="/admin/save" id="config-form">
 
@@ -171,8 +161,6 @@ def render_categories_page(
   {_render_categories_section(csrf_token, rows)}"""
     return render_shell(
         title="分类配置 · TG 图库控制台",
-        heading="TG 图库控制台",
-        subtitle="分类监控与规则配置",
         active="/admin/categories",
         body=body,
         csrf_token=csrf_token,

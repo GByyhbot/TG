@@ -154,10 +154,6 @@ class ControlAnchorScanner(HTMLParser):
 
 CHANNELS = [{"name": "精选", "category": "coser", "enabled": True,
              "sources": ["@one"], "chat_id": "1"}]
-RULES = [{"id": 7, "name": "高清精选", "category": "coser", "enabled": True, "tags": "精选",
-          "min_width": 1200, "max_width": 0, "min_height": 800, "max_height": 0,
-          "min_size_mb": 0.4, "max_size_mb": 6, "date_from": "2024-01-01", "date_to": "",
-          "phash_distance": 6, "dhash_distance": 4, "history_limit": 2000, "phash_enabled": "on"}]
 ITEMS = [{"id": 1, "path": "library/2026/11/a.jpg", "reason": "低分辨率",
           "width": 320, "height": 240, "size_kb": 88, "days": 30}]
 
@@ -170,7 +166,6 @@ def render_admin_pages():
         "config": admin.render_page("tok"),
         "stats": admin.render_stats_page("tok"),
         "categories": admin.render_categories_page(CHANNELS, "tok"),
-        "tag-rules": admin.render_tag_rules_page("tok", RULES),
         "api": admin.render_api_page("tok"),
         "export": admin.render_export_page("tok", [], 0),
         "ai-classify": admin.render_ai_classify_page(

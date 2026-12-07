@@ -28,7 +28,6 @@ from app import ai_jobs
 from app import ai_validation
 from app import channel_guard
 from app import notify
-from app import tag_rules
 from app import webapi
 from app.db import Database, configure_conn
 from app.limiter import SlotLimiter
@@ -64,57 +63,6 @@ def _exec(nodes, extra_env=None):
     env.update(extra_env or {})
     exec(compile(ast.Module(body=nodes, type_ignores=[]), 'extracted.py', 'exec'), env)
     return env
-
-
-# ---------------------------------------------------------------
-# L-17：未知尺寸不得满足 min_* 条件
-# ---------------------------------------------------------------
-
-class UnknownSizeRuleTests(unittest.TestCase):
-    RULES = tag_rules.load_rules({'tag_rules': [{
-        'name': '高清精选', 'min_width': 3000, 'min_height': 2000,
-        'min_size_mb': 3, 'tags': '精选,高清',
-    }]})
-
-    def test_unknown_size_no_longer_matches_min_rules(self):
-        # 反向对照：旧写法 `r["min_width"] and width and width < r["min_width"]`
-        # 在 width=0 时整条条件失效，未知尺寸直接命中「高清精选」。
-        self.assertEqual(tag_rules.match_tags(self.RULES, width=0, height=0, size_bytes=0), [])
-        self.assertEqual(tag_rules.match_tags(self.RULES, width=4000, height=0, size_bytes=0), [])
-        self.assertEqual(tag_rules.match_tags(self.RULES, width=4000, height=3000, size_bytes=0), [])
-
-    def test_real_dimensions_still_match(self):
-        self.assertEqual(
-            tag_rules.match_tags(self.RULES, width=4000, height=3000, size_bytes=5 * 1024 * 1024),
-            ['精选', '高清'])
-
-    def test_max_conditions_tolerate_unknown(self):
-        # 未知值证明不了越界，max_* 必须继续放行，否则缩略图类规则全部失效。
-        rules = tag_rules.load_rules({'tag_rules': [
-            {'name': '小图', 'max_width': 500, 'max_size_mb': 1, 'tags': '小图'}]})
-        self.assertEqual(tag_rules.match_tags(rules, width=0, height=0, size_bytes=0), ['小图'])
-        self.assertEqual(tag_rules.match_tags(rules, width=800, height=600, size_bytes=0), [])
-
-    def test_rules_without_size_conditions_unaffected(self):
-        rules = tag_rules.load_rules({'tag_rules': [
-            {'name': '按频道', 'channel': '@c1', 'tags': '来源'}]})
-        self.assertEqual(tag_rules.match_tags(rules, channel_key='@c1'), ['来源'])
-        self.assertEqual(tag_rules.match_tags(rules, channel_key='@c2'), [])
-
-    def test_no_bare_and_width_guard_left(self):
-        # 棘轮：`r["min_*"] and width and ...` 这种「未知即通过」的写法不得回归。
-        fn = _node(_tree((ROOT / 'app' / 'tag_rules.py').read_text(encoding='utf-8-sig')),
-                   'match_tags', (ast.FunctionDef,))
-        offenders = []
-        for node in ast.walk(fn):
-            if not isinstance(node, ast.BoolOp):
-                continue
-            texts = [ast.unparse(v) for v in node.values]
-            if any('min_' in t for t in texts) and any(
-                    t in ('width', 'height', 'size_bytes') for t in texts):
-                offenders.append(node.lineno)
-        self.assertEqual(offenders, [],
-                         f'L-17：第 {offenders} 行仍把未知尺寸当作满足 min_*')
 
 
 # ---------------------------------------------------------------

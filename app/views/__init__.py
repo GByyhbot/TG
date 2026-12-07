@@ -14,7 +14,9 @@ from .shell import (  # noqa: F401
     UI_THEME_JS_VERSION,
     _confirm_attr,
     _field_mark,
+    check_field,
     esc,
+    field,
     field_error_attrs,
     parse_field_error,
     page_script,
@@ -22,6 +24,7 @@ from .shell import (  # noqa: F401
     render_navigation,
     render_notice,
     render_shell,
+    section_head,
 )
 from .dashboard import (  # noqa: F401
     BACKEND_TEXT_MAP,
@@ -45,10 +48,8 @@ from .tools import (  # noqa: F401
     _read_public_api_key,
     _render_api_panel,
     _render_cleanup_section,
-    _tag_rule_fields,
     render_api_page,
     render_export_page,
     render_junk_page,
     render_stats_page,
-    render_tag_rules_page,
 )

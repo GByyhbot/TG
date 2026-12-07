@@ -28,7 +28,7 @@ from urllib.parse import parse_qs, quote, urlencode, urlsplit
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
-from .admin import MAX_BODY_BYTES, parse_channel_form, render_page, render_api_page, render_categories_page, render_stats_page, render_tag_rules_page, render_export_page, render_ai_classify_page, render_ai_validation_section, render_junk_page
+from .admin import MAX_BODY_BYTES, parse_channel_form, render_page, render_api_page, render_categories_page, render_stats_page, render_export_page, render_ai_classify_page, render_ai_validation_section, render_junk_page
 
 from . import junk_detect as _junk
 from . import ai_classify as _ai
@@ -745,100 +745,6 @@ def build_admin_router(server):
             return _secured(RedirectResponse(url=f"/admin/api?error={_quote(str(error))}", status_code=303))
 
 
-    @router.get("/admin/tag-rules")
-    def admin_tag_rules_page(request: Request):
-        login_resp = _auth_or_login(request)
-        if login_resp is not None:
-            return login_resp
-        query = parse_qs(str(request.url.query))
-        message = ""
-        error = ""
-        if query.get("saved") == ["1"]:
-            message = "规则已保存并生效（对新入库图片生效）。"
-        if query.get("deleted") == ["1"]:
-            message = "规则已删除。"
-        if query.get("applied") == ["1"]:
-            message = "已开始将规则应用到现有图库，可稍后在运行概览查看后台任务进度。"
-        if query.get("error") == ["1"]:
-            error = "操作失败，请检查输入后重试。"
-        elif query.get("error"):
-            error = query.get("error")[0]
-        html_text = render_tag_rules_page(
-            _csrf(request),
-            server._load_tag_rules(),
-            message=message,
-            error=error,
-        )
-        return _secured(HTMLResponse(content=html_text))
-
-    @router.post("/admin/tag-rules/add")
-    async def admin_tag_rules_add(request: Request):
-        login_resp = _auth_or_login(request)
-        if login_resp is not None:
-            return login_resp
-        try:
-            form = await _handle_post(request)
-            _check_csrf(form, request)
-            rules = server._load_tag_rules()
-            rule = {k: (form.get(k, [""])[0]) for k in ("name", "category", "channel", "min_width", "max_width", "min_height", "max_height", "min_size_mb", "max_size_mb", "date_from", "date_to", "tags")}
-            rule["enabled"] = form.get("enabled", ["1"])[0] == "1"
-            if not (rule.get("tags") or "").strip():
-                return _secured(RedirectResponse(url="/admin/tag-rules?error=1", status_code=303))
-            rules.append(rule)
-            server._save_tag_rules(rules)
-            return _secured(RedirectResponse(url="/admin/tag-rules?saved=1", status_code=303))
-        except Exception as error:
-            log.exception("添加标签规则失败")
-            from urllib.parse import quote as _quote
-            return _secured(RedirectResponse(url=f"/admin/tag-rules?error={_quote(str(error))}", status_code=303))
-
-    @router.post("/admin/tag-rules/save")
-    async def admin_tag_rules_save(request: Request):
-        login_resp = _auth_or_login(request)
-        if login_resp is not None:
-            return login_resp
-        try:
-            form = await _handle_post(request)
-            _check_csrf(form, request)
-            rules = server._load_tag_rules()
-            try:
-                idx = int(form.get("index", [""])[0])
-            except (TypeError, ValueError):
-                return _secured(RedirectResponse(url="/admin/tag-rules?error=1", status_code=303))
-            if not 0 <= idx < len(rules):
-                return _secured(RedirectResponse(url="/admin/tag-rules?error=1", status_code=303))
-            rule = {k: (form.get(k, [""])[0]) for k in ("name", "category", "channel", "min_width", "max_width", "min_height", "max_height", "min_size_mb", "max_size_mb", "date_from", "date_to", "tags")}
-            rule["enabled"] = form.get("enabled", ["1"])[0] == "1"
-            rules[idx] = rule
-            server._save_tag_rules(rules)
-            return _secured(RedirectResponse(url="/admin/tag-rules?saved=1", status_code=303))
-        except Exception as error:
-            log.exception("保存标签规则失败")
-            from urllib.parse import quote as _quote
-            return _secured(RedirectResponse(url=f"/admin/tag-rules?error={_quote(str(error))}", status_code=303))
-
-    @router.post("/admin/tag-rules/delete")
-    async def admin_tag_rules_delete(request: Request):
-        login_resp = _auth_or_login(request)
-        if login_resp is not None:
-            return login_resp
-        try:
-            form = await _handle_post(request)
-            _check_csrf(form, request)
-            rules = server._load_tag_rules()
-            try:
-                idx = int(form.get("index", [""])[0])
-            except (TypeError, ValueError):
-                return _secured(RedirectResponse(url="/admin/tag-rules?error=1", status_code=303))
-            if 0 <= idx < len(rules):
-                rules.pop(idx)
-            server._save_tag_rules(rules)
-            return _secured(RedirectResponse(url="/admin/tag-rules?deleted=1", status_code=303))
-        except Exception as error:
-            log.exception("删除标签规则失败")
-            from urllib.parse import quote as _quote
-            return _secured(RedirectResponse(url=f"/admin/tag-rules?error={_quote(str(error))}", status_code=303))
-
     @router.get("/admin/ai-classify")
     def admin_ai_classify(request: Request):
         login_resp = _auth_or_login(request)
@@ -1071,21 +977,6 @@ def build_admin_router(server):
             log.exception("删除 AI 分类标签失败")
             from urllib.parse import quote as _quote
             return _secured(RedirectResponse(url=f"/admin/ai-classify?error={_quote(str(error))}", status_code=303))
-
-    @router.post("/admin/tag-rules/apply")
-    async def admin_tag_rules_apply(request: Request):
-        login_resp = _auth_or_login(request)
-        if login_resp is not None:
-            return login_resp
-        try:
-            form = await _handle_post(request)
-            _check_csrf(form, request)
-            server._action("apply_tag_rules")
-            return _secured(RedirectResponse(url="/admin/tag-rules?applied=1", status_code=303))
-        except Exception as error:
-            log.exception("应用标签规则失败")
-            from urllib.parse import quote as _quote
-            return _secured(RedirectResponse(url=f"/admin/tag-rules?error={_quote(str(error))}", status_code=303))
 
     @router.post("/admin/cleanup")
     async def admin_cleanup_save(request: Request):

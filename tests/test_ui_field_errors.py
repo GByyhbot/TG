@@ -140,9 +140,6 @@ class _StubServer:
     def _record_auth_failure(self, address):
         pass
 
-    def _load_tag_rules(self):
-        return []
-
 
 def _make_login_request(body=b""):
     from starlette.requests import Request

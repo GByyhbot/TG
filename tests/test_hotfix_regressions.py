@@ -180,9 +180,6 @@ class RequireAuthCountingTests(unittest.IsolatedAsyncioTestCase):
         def _record_auth_failure(self, address):
             self.recorded.append(address)
 
-        def _load_tag_rules(self):
-            return []
-
     async def _make_router(self):
         from app.admin_web import build_admin_router
 

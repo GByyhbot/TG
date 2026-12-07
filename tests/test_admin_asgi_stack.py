@@ -256,7 +256,7 @@ def _csrf_from_html(html_text):
 
 class AdminStackCspTests(_StackMixin):
     PAGE_ROUTES = (
-        '/admin', '/admin/categories', '/admin/tag-rules', '/admin/ai-classify',
+        '/admin', '/admin/categories', '/admin/ai-classify',
         '/admin/api', '/admin/stats', '/admin/export', '/admin/junk',
         '/admin/similar', '/admin/trash',
     )

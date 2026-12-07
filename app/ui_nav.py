@@ -1,8 +1,8 @@
 """主导航单一来源（frontend.md M27）。
 
-顶栏四枚入口此前在门户/图库写成「工具箱 · 图库 · 控制台 · 相似审核」，
-在管理壳层与两个静态页写成「工具箱 · 图库 · 相似审核 · 控制台」——同一组链接两种顺序，
-移动端折行后落点还不同。这里只定义一次顺序、图标与「当前页」判定：
+顶栏只留「工具箱 · 图库 · 控制台」三枚入口：控制台的 9 个页面全部由分组侧边栏承接，
+顶栏再重复列出「相似审核」会让同一目的地在同屏出现两次。这里只定义一次顺序、图标与
+「当前页」判定：
 
 - Python 侧页面（门户 / 图库 / 管理壳层）直接调用 :func:`render_nav`；
 - 静态 HTML（相似审核 / 回收站）在文件里留 ``<!--UI_NAV-->`` 占位，
@@ -10,7 +10,7 @@
   这样静态页既不引入模板依赖，也不会出现第六份手写副本。
 
 「当前页」按最长前缀命中，整条导航至多一个 ``aria-current="page"``：
-``/admin/similar`` 归「相似审核」而不是「控制台」。
+``/admin/similar`` 与 ``/admin/trash`` 都归「控制台」。
 """
 
 from html import escape
@@ -21,7 +21,6 @@ NAV_PLACEHOLDER = "<!--UI_NAV-->"
 NAV_ITEMS = (
     ("/", "🧰 工具箱"),
     ("/gallery", "🖼 图库"),
-    ("/admin/similar", "🔍 相似审核"),
     ("/admin", "⚙ 控制台"),
 )
 
@@ -60,7 +59,7 @@ def inject_static_nav(html_text: str, active: str = "") -> str:
 # aria-current 仍归顶栏主导航——与 frontend.md M28 的「顶栏唯一当前页」约定一致。
 ADMIN_NAV_GROUPS = (
     ("运行与数据", (("/admin", "运行概览"), ("/admin/stats", "图库统计"))),
-    ("采集与智能", (("/admin/categories", "分类配置"), ("/admin/tag-rules", "标签规则"), ("/admin/ai-classify", "AI 分类"))),
+    ("采集与智能", (("/admin/categories", "分类配置"), ("/admin/ai-classify", "AI 分类"))),
     ("审核与清理", (("/admin/junk", "图库检测"), ("/admin/similar", "相似审核"), ("/admin/trash", "回收站"))),
     ("系统与开放", (("/admin/api", "API 管理"), ("/admin/export", "数据导出"))),
 )

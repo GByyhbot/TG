@@ -35,7 +35,6 @@ from app.admin import (  # noqa: E402
     _confirm_attr,
     _render_api_panel,
     _render_dashboard,
-    _tag_rule_fields,
     render_ai_classify_page,
     render_ai_validation_section,
     render_export_page,
@@ -117,12 +116,6 @@ class InjectionTests(unittest.TestCase):
         self.assert_carried_as_data(out, attr="aria-label")     # 删除按钮
         self.assert_carried_as_data(out, attr="value")          # name / category 输入框
         self.assertIn(NICE, out)                                # <h3> 标题与 textarea 文本
-
-    def test_tag_rule_form(self):
-        out = _tag_rule_fields({"name": PAYLOAD, "category": PAYLOAD, "channel": PAYLOAD,
-                                "tags": PAYLOAD, "date_from": PAYLOAD})
-        self.assert_no_injected_element(out, "标签规则表单")
-        self.assert_carried_as_data(out, attr="value")
 
     def test_export_page(self):
         out = render_export_page(CSRF, [{"category": PAYLOAD, "count": 2, "bytes": 2048}], 1)

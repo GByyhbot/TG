@@ -1,8 +1,17 @@
 # -*- coding: utf-8 -*-
-"""管理台视图层 · 工具页（统计/API/导出/标签规则/图库检测）（Phase 3 自 admin.py 拆出）。"""
+"""管理台视图层 · 工具页（统计/API/导出/图库检测）（Phase 3 自 admin.py 拆出）。"""
 
 from ..common import config_path
-from .shell import esc, field_error_attrs, page_script, render_notice, render_shell
+from .shell import (
+    check_field,
+    esc,
+    field,
+    field_error_attrs,
+    page_script,
+    render_notice,
+    render_shell,
+    section_head,
+)
 
 
 
@@ -27,15 +36,15 @@ def _render_api_panel(csrf_token, pub_key, pub_enabled, error=""):
     key_attrs = field_error_attrs("api-key", error)
     # 密钥来自配置文件，可能含 `"`：输入框与四个 data-copy 属性共用同一份转义值（M34）
     pub_key_attr = esc(str(pub_key), quote=True)
+    head = section_head(
+        "API MANAGEMENT",
+        "API 管理",
+        title_id="public-api-title",
+        actions=f'<span class="api-badge {badge}"><i></i>{status}</span>',
+    )
     return f"""<section class="config-section" id="public-api" aria-labelledby="public-api-title">
 
-    <div class="config-heading">
-
-      <div><span class="eyebrow">API MANAGEMENT</span><h2 id="public-api-title">API 管理</h2><p>管理公开随机图片接口的启用状态与访问密钥，修改后立即生效。</p></div>
-
-      <span class="api-badge {badge}"><i></i>{status}</span>
-
-    </div>
+    {head}
 
     <div class="api-panel">
 
@@ -56,7 +65,7 @@ def _render_api_panel(csrf_token, pub_key, pub_enabled, error=""):
 
           </div>
 
-          <small class="api-hint">仅字母 / 数字 / 下划线 / 短横线（4-64 位），保存后立即生效，无需重启。</small>
+          <small class="api-hint">4-64 位字母 / 数字 / 下划线 / 短横线</small>
 
           <small class="ui-help ui-field-error" role="alert" id="err-api-key">{esc(error)}</small>
 
@@ -120,8 +129,6 @@ def render_stats_page(
   </div>"""
     return render_shell(
         title="图库统计 · TG 图库控制台",
-        heading="TG 图库控制台",
-        subtitle="图库数据统计分析",
         active="/admin/stats",
         body=body,
         csrf_token=csrf_token,
@@ -147,8 +154,6 @@ def render_api_page(
     # 主题切换在全局 ui-theme.js 中；复制按钮逻辑在 admin.js 中
     return render_shell(
         title="API 管理 · TG 图库控制台",
-        heading="TG 图库控制台",
-        subtitle="API 接口与访问密钥管理",
         active="/admin/api",
         body=body,
         csrf_token=csrf_token,
@@ -163,11 +168,7 @@ def render_export_page(
     error="",
 ):
     """渲染「数据导出」独立页面：分类清单 + CSV/JSON 下载。"""
-    notice = ""
-    if message:
-        notice = f'<div class="notice success" role="status"><span aria-hidden="true">\u2713</span><div><b>操作成功</b><p>{esc(message)}</p></div></div>'
-    elif error:
-        notice = f'<div class="notice error" role="alert"><span aria-hidden="true">!</span><div><b>操作失败</b><p>{esc(error)}</p></div></div>'
+    notice = render_notice(message, error)
     rows = []
     total_bytes = 0
     for c in categories or []:
@@ -184,7 +185,7 @@ def render_export_page(
     body = f"""
   {notice}
   <section class="config-section">
-    <div class="section-head"><div><span class="eyebrow">EXPORT</span><h2>元数据导出</h2><p>导出全库图片元数据（分类 / 频道 / 尺寸 / 体积 / 标签 / 收藏 / 时间等）。</p></div></div>
+    {section_head("EXPORT", "元数据导出", desc="导出全库图片元数据。")}
     <div class="export-actions">
       <a class="export-card csv" href="/admin/export/csv">
         <span class="export-icon" aria-hidden="true">&#11015;</span>
@@ -195,7 +196,7 @@ def render_export_page(
         <span class="export-main"><b>下载 JSON</b><small>保留全字段的结构化数据</small></span>
       </a>
     </div>
-    <div class="section-head mt-2"><div><span class="eyebrow">CATEGORIES</span><h2>分类清单</h2><p>共 {len(categories or [])} 个分类，图片 {total:,} 张，占用 {total_bytes / 1048576:.1f} MB。</p></div></div>
+    {section_head("CATEGORIES", "分类清单", desc=f"共 {len(categories or [])} 个分类，图片 {total:,} 张，占用 {total_bytes / 1048576:.1f} MB。", extra_class="mt-2")}
     <div class="scroll-x">
       <table class="export-table">
         <thead><tr><th>分类</th><th>图片数</th><th>占用</th></tr></thead>
@@ -205,97 +206,10 @@ def render_export_page(
   </section>"""
     return render_shell(
         title="数据导出 · TG 图库控制台",
-        heading="TG 图库控制台",
-        subtitle="图库元数据分类清单与导出",
         active="/admin/export",
         body=body,
         csrf_token=csrf_token,
         main_class="page-main",
-    )
-
-
-def _tag_rule_fields(rule=None, new_rule=False):
-    """标签规则的 13 个输入字段（编辑行与新增表单共用，rule 为空 dict 表示新增表单）。"""
-    rule = rule or {}
-
-    def v(key, default=""):
-        value = rule.get(key)
-        return esc(str(value if value not in (None, "") else default), quote=True)
-
-    def n(key):
-        value = rule.get(key)
-        return value if value not in (None, "") else 0
-
-    checked = " checked" if (new_rule or bool(rule.get("enabled", True))) else ""
-    return (
-        f'<div class="field"><label>规则名<input type="text" name="name" value="{v("name")}" placeholder="例如：高清精选"></label></div>'
-        f'<div class="field"><label>分类（留空=全部）<input type="text" name="category" value="{v("category")}" placeholder="全部"></label></div>'
-        f'<div class="field"><label>频道（留空=全部）<input type="text" name="channel" value="{v("channel")}" placeholder="全部"></label></div>'
-        f'<div class="field"><label>最小宽<input type="number" min="0" name="min_width" value="{n("min_width")}"></label></div>'
-        f'<div class="field"><label>最大宽<input type="number" min="0" name="max_width" value="{n("max_width")}"></label></div>'
-        f'<div class="field"><label>最小高<input type="number" min="0" name="min_height" value="{n("min_height")}"></label></div>'
-        f'<div class="field"><label>最大高<input type="number" min="0" name="max_height" value="{n("max_height")}"></label></div>'
-        f'<div class="field"><label>最小体积(MB)<input type="number" min="0" step="0.1" name="min_size_mb" value="{n("min_size_mb")}"></label></div>'
-        f'<div class="field"><label>最大体积(MB)<input type="number" min="0" step="0.1" name="max_size_mb" value="{n("max_size_mb")}"></label></div>'
-        f'<div class="field"><label>日期起(YYYY-MM-DD)<input type="date" name="date_from" value="{v("date_from")}"></label></div>'
-        f'<div class="field"><label>日期止<input type="date" name="date_to" value="{v("date_to")}"></label></div>'
-        f'<div class="field"><label>自动标签（逗号分隔）*<input type="text" name="tags" value="{v("tags")}" required placeholder="精选,高清"></label></div>'
-        f'<div class="field check"><label class="check-label"><input type="checkbox" name="enabled" value="1"{checked}> 启用</label></div>'
-    )
-
-
-def render_tag_rules_page(
-    csrf_token,
-    rules,
-    message="",
-    error="",
-):
-    """渲染「标签规则」独立页面：自动化打标签规则配置。"""
-    notice = render_notice(message, error)
-    rows_html = []
-    for idx, r in enumerate(rules):
-        if not isinstance(r, dict):
-            continue
-        rows_html.append(
-            f'<form method="post" action="/admin/tag-rules/save" class="rule-row">'
-            f'<input type="hidden" name="csrf" value="{esc(csrf_token, quote=True)}">'
-            f'<input type="hidden" name="index" value="{idx}">'
-            f'{_tag_rule_fields(r)}'
-            f'<div class="rule-actions"><button type="submit" class="btn primary">保存</button>'
-            f'<button type="submit" formaction="/admin/tag-rules/delete" class="btn danger" formnovalidate data-ui-confirm="确定删除该规则？删除后不可恢复。" data-ui-danger="true">删除</button></div>'
-            f'</form>'
-        )
-    if not rows_html:
-        rows_html.append('<p class="empty-note">还没有标签规则。新增一条规则后，入库图片将按规则自动打标签。</p>')
-    rows_block = "".join(rows_html)
-    csrf_field = esc(csrf_token, quote=True)
-    body = f"""
-  {notice}
-  <section class="config-section">
-    <div class="section-head"><div><span class="eyebrow">AUTOMATION</span><h2>自动标签规则</h2><p>按来源 / 尺寸 / 体积 / 时间匹配，命中后为入库图片自动打标签。新规则对新入库图片生效。</p></div></div>
-    <div class="rules-grid">
-      {rows_block}
-    </div>
-  </section>
-  <section class="config-section">
-    <div class="section-head"><div><span class="eyebrow">NEW RULE</span><h2>新增规则</h2><p>留空的匹配条件表示不限制。标签用逗号分隔。</p></div></div>
-    <form method="post" action="/admin/tag-rules/add" class="rule-row rule-new">
-      <input type="hidden" name="csrf" value="{csrf_field}">
-      {_tag_rule_fields({}, new_rule=True)}
-      <div class="rule-actions"><button type="submit" class="btn primary">添加规则</button></div>
-    </form>
-  </section>
-  <section class="config-section">
-    <div class="section-head"><div><span class="eyebrow">APPLY</span><h2>应用到现有图库</h2><p>将当前规则立即应用到库中所有图片（后台执行，数量大时耗时较长）。</p></div></div>
-    <form method="post" action="/admin/tag-rules/apply" class="inline-form"><input type="hidden" name="csrf" value="{csrf_field}"><button type="submit" class="btn primary">开始应用</button></form>
-  </section>"""
-    return render_shell(
-        title="标签规则 · TG 图库控制台",
-        heading="TG 图库控制台",
-        subtitle="自动化标签规则",
-        active="/admin/tag-rules",
-        body=body,
-        csrf_token=csrf_token,
     )
 
 
@@ -309,14 +223,14 @@ def _render_cleanup_section(csrf_token, cleanup=None):
     c_max_w = int(cleanup.get("max_width", 0) or 0)
     return f"""
     <section class="config-section" id="disk-cleanup">
-      <div class="section-head"><div><span class="eyebrow">CLEANUP</span><h2>磁盘自动清理</h2><p>按保留天数及图片条件清理旧图，直接释放磁盘空间。</p></div></div>
+      {section_head("CLEANUP", "磁盘自动清理", desc="按保留天数及图片条件清理旧图，直接释放磁盘空间。")}
           <form method="post" action="/admin/cleanup" class="cleanup-settings">
             <input type="hidden" name="csrf" value="{token}">
-            <div class="field check"><label class="check-label"><input type="checkbox" name="enabled" value="1" {c_enabled}> 启用自动清理</label></div>
-            <div class="field"><label>清理周期（小时）</label><input type="number" min="1" name="interval_hours" value="{c_interval}"></div>
-            <div class="field"><label>保留天数（超过即删）</label><input type="number" min="1" name="keep_days" value="{c_keep}"></div>
-            <div class="field"><label>仅删小于（MB，0=不限）</label><input type="number" min="0" step="0.1" name="min_size_mb" value="{c_min_mb}"></div>
-            <div class="field"><label>仅删宽度≤（px，0=不限）</label><input type="number" min="0" name="max_width" value="{c_max_w}"></div>
+            {check_field("启用自动清理", f'<input type="checkbox" name="enabled" value="1" {c_enabled}>')}
+            {field("清理周期（小时）", f'<input type="number" min="1" name="interval_hours" value="{c_interval}">')}
+            {field("保留天数（超过即删）", f'<input type="number" min="1" name="keep_days" value="{c_keep}">')}
+            {field("仅删小于（MB，0=不限）", f'<input type="number" min="0" step="0.1" name="min_size_mb" value="{c_min_mb}">')}
+            {field("仅删宽度≤（px，0=不限）", f'<input type="number" min="0" name="max_width" value="{c_max_w}">')}
             <div class="rule-actions">
               <button type="submit" class="btn primary">保存配置</button>
               <button type="submit" formaction="/admin/cleanup/run" formnovalidate class="btn danger">立即清理</button>
@@ -349,11 +263,7 @@ def render_junk_page(
     similar = (status or {}).get('similar_scan') or {}
     similar_detail = esc(str(similar.get('detail') or '尚未扫描'))
     similar_time = esc(str(similar.get('time') or '—'))
-    notice = ""
-    if message:
-        notice = f'<div class="notice success" role="status"><span aria-hidden="true">\u2713</span><div><b>操作成功</b><p>{esc(message)}</p></div></div>'
-    elif error:
-        notice = f'<div class="notice error" role="alert"><span aria-hidden="true">!</span><div><b>操作失败</b><p>{esc(error)}</p></div></div>'
+    notice = render_notice(message, error)
     from ..junk_detect import progress_state, REASON_LABELS, LOG_LIMIT
     scan_state = progress_state(scan_state or {}, scan_data or {})
     running = bool(scan_state.get("running"))
@@ -402,7 +312,7 @@ def render_junk_page(
             f'<div class="junk-text">{text_pv or "—"}</div>'
             f'</div></div>'
         )
-    pending_block = "".join(pending_html) if pending_html else '<p class="empty-note">还没有疑似垃圾图。点击「重新扫描全库」对全库图片做 OCR 文字检测，识别聊天截屏 / 文字广告。</p>'
+    pending_block = "".join(pending_html) if pending_html else '<p class="empty-note">还没有疑似垃圾图。</p>'
     log_lines = list(junk_log or [])[:LOG_LIMIT]
     log_total = int(junk_log_total) if junk_log_total is not None else len(log_lines)
     log_block = "".join(
@@ -438,27 +348,39 @@ def render_junk_page(
         <input type="hidden" name="csrf" value="{esc(csrf_token, quote=True)}">
         <button type="submit" class="btn" id="junk-complete-btn" {"disabled" if (running or not pending) else ""} data-ui-confirm="确认完成本轮？待确认的 {len(pending)} 张将标记为保留并归档，不再列出，下次也不再扫描；之后新入库图片将自动开始新一轮扫描。">完成本轮（{len(pending)}）</button>
       </form>'''
+    ocr_head = section_head(
+        "OCR",
+        "文字广告检测 · 全库扫描",
+        desc=f"上次扫描：{esc(last_scan) or '—'}（完成时间：{esc(last_finish) or '—'}）。"
+             "识别聊天截屏与文字广告（文字框 ≥8 个 或 文字面积占比 ≥8%），结果需人工确认后移入回收站。",
+    )
+    list_head = section_head(
+        "LIST",
+        "疑似垃圾图",
+        desc=f"共 {len(pending)} 张待确认。勾选后可移入回收站（7 天内可恢复）。",
+        actions=f'''<input type="hidden" name="csrf" value="{esc(csrf_token, quote=True)}">
+          <button type="button" class="btn secondary" id="junk-select-all">全选</button>
+          <button type="submit" class="btn danger" id="junk-delete-btn" disabled data-ui-confirm="将勾选的图片移入回收站，7 天内可在回收站恢复。确定继续？" data-ui-danger="true">移入回收站（0）</button>''',
+    )
     body = f"""
     {notice}
 
     <div class="junk-op-grid">
     <section class="config-section" id="similar-detection">
-      <div class="section-head"><div><span class="eyebrow">SIMILARITY</span><h2>相似图检测</h2><p>扫描生成候选，比较原图后再确认。建议优先保留收藏、高分辨率和较大的文件。</p></div></div>
+      {section_head("SIMILARITY", "相似图检测", desc="扫描生成候选，比较原图后再确认。建议优先保留收藏、高分辨率和较大的文件。")}
       <p id="similar-detection-status" role="status">{similar_detail}</p>
       <p class="muted">上次扫描：<span id="similar-detection-time">{similar_time}</span></p>
       <div class="detection-actions">
         <button type="button" class="btn primary" data-library-action="scan_similar">开始相似图扫描</button>
-        <a class="btn secondary detection-review" href="/admin/similar">审核候选 / 回收站 <span aria-hidden="true">→</span></a>
         <button type="button" class="btn secondary" data-library-action="rebuild_dhash">重建感知哈希索引</button>
       </div>
-      <p class="scan-help">确认删除后进入回收站，7 天内可恢复。</p>
     </section>
 
     {_render_cleanup_section(csrf_token, cleanup)}
 
     <section class="config-section" id="scan">
 
-      <div class="section-head"><div><span class="eyebrow">OCR</span><h2>文字广告检测 · 全库扫描</h2><p>上次扫描：{esc(last_scan) or "—"}（完成时间：{esc(last_finish) or "—"}）。对图库图片做 OCR 文字检测，自动识别「手机聊天截屏」与「文字广告」两类垃圾图（文字框 ≥8 个 或 文字面积占比 ≥8%）。检测结果需人工确认后删除，确认后移入回收站，保留 7 天，可在相似图审核与回收站页面恢复。OCR 固定使用 CPU 子进程（1 GiB 内存边界设计），不占用核显 GPU。</p></div></div>
+      {ocr_head}
 
       {prog}
 
@@ -475,13 +397,7 @@ def render_junk_page(
 
       <form method="post" action="/admin/junk/delete" id="junk-delete-form">
 
-      <div class="section-head"><div><span class="eyebrow">LIST</span><h2>疑似垃圾图</h2><p>共 {len(pending)} 张待确认。勾选后可移入回收站（7 天内可恢复）。</p></div>
-
-          <input type="hidden" name="csrf" value="{esc(csrf_token, quote=True)}">
-          <button type="button" class="btn secondary" id="junk-select-all">全选</button>
-          <button type="submit" class="btn danger" id="junk-delete-btn" disabled data-ui-confirm="将勾选的图片移入回收站，7 天内可在回收站恢复。确定继续？" data-ui-danger="true">移入回收站（0）</button>
-
-      </div>
+      {list_head}
 
       <div class="junk-grid" id="junk-grid">{pending_block}</div>
 
@@ -491,7 +407,7 @@ def render_junk_page(
 
     <section class="config-section" id="log">
 
-      <div class="section-head"><div><span class="eyebrow">LOG</span><h2>删除日志</h2><p>记录每次垃圾图删除动作（时间 / 图片ID / 文件路径）。</p></div></div>
+      {section_head("LOG", "删除日志", desc="记录每次垃圾图删除动作（时间 / 图片ID / 文件路径）。")}
 
       <div class="table-wrap output-table">
 
@@ -508,8 +424,6 @@ def render_junk_page(
     # 立即执行代码会在 tgFetch/tgPolling/uiConfirm 定义之前求值（M14 迁移后尤其明显）。
     return render_shell(
         title="图库检测 · TG 图库控制台",
-        heading="TG 图库控制台",
-        subtitle="文字广告检测、相似图审核与回收站",
         active="/admin/junk",
         body=body,
         csrf_token=csrf_token,

@@ -32,7 +32,7 @@ TRASH_HTML = (STATIC / "trash.html").read_text(encoding="utf-8")
 
 def admin_shell(active="/admin/stats"):
     from app.admin import render_shell
-    return render_shell(title="t", heading="h", subtitle="s", active=active, body="", csrf_token="c")
+    return render_shell(title="t", active=active, body="", csrf_token="c")
 
 
 def static_page(name, active):
@@ -70,8 +70,8 @@ class AdminSidebarLayoutTests(unittest.TestCase):
         self.assertEqual(text.count("ADMIN_NAV_GROUPS = ("), 1)
         pages = [href for _, items in ADMIN_NAV_GROUPS for href, _ in items]
         self.assertEqual(sorted(set(pages)), sorted(pages))
-        self.assertEqual(len(pages), 10)
-        for admin_page in ("/admin", "/admin/stats", "/admin/categories", "/admin/tag-rules",
+        self.assertEqual(len(pages), 9)
+        for admin_page in ("/admin", "/admin/stats", "/admin/categories",
                            "/admin/ai-classify", "/admin/junk", "/admin/similar", "/admin/trash",
                            "/admin/api", "/admin/export"):
             self.assertIn(admin_page, pages)

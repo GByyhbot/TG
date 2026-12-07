@@ -72,11 +72,39 @@ def page_script(name):
     return f'<script src="/{name}?v={_static_rev(name)}"></script>'
 
 
-def render_shell(*, title, heading, subtitle, active, body, csrf_token,
-                 extra_scripts="", include_admin_js=True, main_class="main"):
-    """全部管理页共用的 HTML 外壳：ui 顶栏（四项主导航 + 版本 + 主题）+ 控制台次级页签 + <main>。
+def section_head(eyebrow, title, desc="", actions="", title_id="", extra_class=""):
+    """卡片头唯一来源：眉标 + 标题 + 可选说明 + 右侧动作区。
 
-    heading/subtitle 参数保留兼容既有调用方（D2 裁决后品牌与副标题由顶栏承接）。"""
+    `desc` / `actions` 按**已转义**的 HTML 片段接收——AI 任务面板的说明里要嵌
+    `<br><small>` 与进度条，转义责任在调用方。
+    """
+    attrs = f' id="{esc(title_id, quote=True)}"' if title_id else ""
+    text = f'<span class="eyebrow">{esc(eyebrow)}</span><h2{attrs}>{esc(title)}</h2>'
+    if desc:
+        text += f"<p>{desc}</p>"
+    cls = f"section-head {extra_class}".strip()
+    return f'<div class="{cls}"><div>{text}</div>{actions}</div>'
+
+
+def field(label, control, hint="", tail="", extra_class=""):
+    """表单字段唯一结构：`label.field > span + 控件 + 说明`（+ 字段级错误节点）。
+
+    `control` / `tail` 是已转义的 HTML 片段，`hint` 是纯文本（由本函数转义）。
+    """
+    cls = f"field {extra_class}".strip()
+    hint_html = f"<small>{esc(hint)}</small>" if hint else ""
+    return f'<label class="{cls}"><span>{esc(label)}</span>{control}{hint_html}{tail}</label>'
+
+
+def check_field(label, control, extra_class=""):
+    """勾选行唯一结构：`div.field.check > label.check-label > 复选框 + 文案`。"""
+    cls = f"field check {extra_class}".strip()
+    return f'<div class="{cls}"><label class="check-label">{control} {esc(label)}</label></div>'
+
+
+def render_shell(*, title, active, body, csrf_token,
+                 extra_scripts="", include_admin_js=True, main_class="main"):
+    """全部管理页共用的 HTML 外壳：ui 顶栏（主导航 + 版本 + 主题）+ 分组侧边栏 + <main>。"""
     from ..version import build_info
     release_version = esc(build_info()["release"])
     admin_js = (f'<script src="/ui-dialog.js?v={ADMIN_DIALOG_JS_VERSION}"></script>'

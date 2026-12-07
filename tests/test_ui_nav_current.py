@@ -1,8 +1,8 @@
 """页签与主导航的「当前页」语义（frontend.md M28 / M27）。
 
 规则：`aria-current="page"` 只描述「你在这页」，相似审核/回收站两个静态页的顶栏已承担
-该语义，页签里的同组链接改用 `.is-context` 弱高亮；控制台壳层（render_shell）仍按
-active 精确标记，统计页保持顶栏 + 页签 2 个（test_admin.py 钉死）。
+该语义，侧栏里的同组链接改用 `.is-context` 弱高亮；控制台壳层（render_shell）仍按
+active 精确标记。
 
 M27 之后主导航不再逐页手写：静态页源码里只有 `<!--UI_NAV-->` 占位，
 所以本文件的静态页断言一律跑在「注入之后」的产物上——那才是用户拿到的 HTML。
@@ -38,7 +38,7 @@ class StaticPageCurrentSemanticsTests(unittest.TestCase):
     def test_similar_page_marks_only_topbar_as_current(self):
         page = _static_page("similar.html", "/admin/similar")
         self.assertEqual(page.count('aria-current="page"'), 1)
-        self.assertIn('href="/admin/similar" aria-current="page"', page)
+        self.assertIn('href="/admin" aria-current="page"', page)
         self.assertNotIn('aria-current', _subtabs_block(page))
 
     def test_trash_page_marks_only_topbar_as_current(self):
@@ -90,9 +90,8 @@ class NavSingleSourceTests(unittest.TestCase):
         """靛夜 2.0 R1：4 组 9 页 1:1，无「图库画廊 / 返回门户」重复入口。"""
         from app.ui_nav import ADMIN_NAV_GROUPS
         pages = [href for _, items in ADMIN_NAV_GROUPS for href, _label in items]
-        # 计划文本写「9 个」，实际分组枚举为 10 项（把相似审核从顶栏专属挪进侧栏分组）
-        self.assertEqual(len(pages), 10)
-        self.assertEqual(len(set(pages)), 10)
+        self.assertEqual(len(pages), 9)
+        self.assertEqual(len(set(pages)), 9)
         self.assertNotIn("/gallery", pages)
         self.assertNotIn("/", pages)
         self.assertIn("/admin/similar", pages)
@@ -118,7 +117,7 @@ class NavSingleSourceTests(unittest.TestCase):
             "图库": GALLERY_HTML,
             "相似审核": _static_page("similar.html", "/admin/similar"),
             "回收站": _static_page("trash.html", "/admin/trash"),
-            "控制台": render_shell(title="t", heading="h", subtitle="s", active="/admin/stats",
+            "控制台": render_shell(title="t", active="/admin/stats",
                                    body="", csrf_token="c"),
         }
         for name, page in pages.items():
@@ -126,9 +125,9 @@ class NavSingleSourceTests(unittest.TestCase):
             self.assertEqual(re.findall(r'href="([^"]+)"', block), self.ORDER, f"{name} 主导航顺序漂移")
             self.assertEqual(block.count('aria-current="page"'), 1, f"{name} 顶栏当前页数量不对")
 
-    def test_console_item_does_not_steal_similar(self):
-        # /admin/similar 命中更长的前缀，不该同时把「控制台」也标成当前页
-        self.assertEqual(current_nav("/admin/similar"), "/admin/similar")
+    def test_console_item_owns_every_admin_page(self):
+        # 顶栏只剩「控制台」承接全部 /admin 子页，侧栏负责页内定位
+        self.assertEqual(current_nav("/admin/similar"), "/admin")
         self.assertEqual(current_nav("/admin/stats"), "/admin")
         self.assertEqual(current_nav("/"), "/")
         self.assertEqual(current_nav("/gallery"), "/gallery")

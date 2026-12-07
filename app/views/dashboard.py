@@ -277,8 +277,6 @@ def render_page(
 """
     return render_shell(
         title="TG 图库控制台",
-        heading="TG 图库控制台",
-        subtitle="采集状态、分类规则与维护操作集中管理",
         active="/admin",
         body=body,
         csrf_token=csrf_token,

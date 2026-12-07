@@ -149,7 +149,6 @@ from .views import (  # noqa: E402,F401
     _render_cleanup_section,
     _render_dashboard,
     _rule_value,
-    _tag_rule_fields,
     backend_text,
     esc,
     field_error_attrs,
@@ -168,7 +167,6 @@ from .views import (  # noqa: E402,F401
     render_page,
     render_shell,
     render_stats_page,
-    render_tag_rules_page,
 )
 
 
@@ -376,11 +374,6 @@ class AdminServer:
             self.reload_callback,
             config.get("channels", []) or [],
         )
-    def _load_tag_rules(self):
-        import yaml
-        with self.config_path.open("r", encoding="utf-8") as file:
-            config = yaml.safe_load(file) or {}
-        return config.get("tag_rules", []) or []
     def _load_cleanup(self):
         import yaml
         with self.config_path.open("r", encoding="utf-8") as file:
@@ -405,34 +398,6 @@ class AdminServer:
 
         self._update_config(mutator)
         return self._load_cleanup()
-    def _save_tag_rules(self, rules):
-        normalized = []
-        for r in rules or []:
-            if not isinstance(r, dict):
-                continue
-            entry = {
-                "name": str(r.get("name") or "").strip(),
-                "category": str(r.get("category") or "").strip(),
-                "channel": str(r.get("channel") or "").strip(),
-                "min_width": int(r.get("min_width") or 0),
-                "max_width": int(r.get("max_width") or 0),
-                "min_height": int(r.get("min_height") or 0),
-                "max_height": int(r.get("max_height") or 0),
-                "min_size_mb": float(r.get("min_size_mb") or 0),
-                "max_size_mb": float(r.get("max_size_mb") or 0),
-                "date_from": str(r.get("date_from") or "").strip(),
-                "date_to": str(r.get("date_to") or "").strip(),
-                "tags": str(r.get("tags") or "").strip(),
-                "enabled": bool(r.get("enabled")),
-            }
-            if entry["tags"]:
-                normalized.append(entry)
-
-        def mutator(config):
-            config["tag_rules"] = normalized
-
-        self._update_config(mutator)
-        return len(normalized)
     def _load_ai_classify(self):
         import yaml
         with self.config_path.open("r", encoding="utf-8") as file:

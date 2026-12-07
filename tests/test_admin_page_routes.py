@@ -17,7 +17,7 @@ from pathlib import Path
 from app.db import Database
 
 PAGE_ROUTES = (
-    '/admin', '/admin/categories', '/admin/tag-rules', '/admin/ai-classify',
+    '/admin', '/admin/categories', '/admin/ai-classify',
     '/admin/api', '/admin/stats', '/admin/export', '/admin/junk',
     '/admin/similar', '/admin/trash',
 )
@@ -75,9 +75,6 @@ class _StubServer:
         return []
 
     def _load_channels(self):
-        return []
-
-    def _load_tag_rules(self):
         return []
 
     def _load_cleanup(self):

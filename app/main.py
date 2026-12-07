@@ -80,15 +80,12 @@ ensure_dirs()
 
 CFG = load_config()
 
-from . import tag_rules as _tag_rules
 from . import shutdown as _shutdown
 from . import ai_classify as _ai
 from . import ai_metrics as _ai_metrics
 from . import ai_validation as _ai_validation
 from . import junk_detect as _junk
 
-_RULE_CACHE = {"ts": 0.0, "rules": []}
-_RULE_TTL = 10.0
 _AI_CACHE = {"ts": 0.0, "cfg": None}
 _AI_TTL = 10.0
 
@@ -110,19 +107,6 @@ def get_ai_classify_cfg():
         _AI_CACHE["ts"] = now
     return _AI_CACHE["cfg"]
 
-
-def get_tag_rules():
-    """带 TTL 缓存的规则加载：规则改动后 10 秒内自动生效，免重启。"""
-    import time as _time
-    now = _time.monotonic()
-    if now - _RULE_CACHE["ts"] > _RULE_TTL:
-        try:
-            from .common import load_config
-            _RULE_CACHE["rules"] = _tag_rules.load_rules(load_config())
-        except Exception:
-            log.warning("标签规则配置加载失败，沿用旧规则", exc_info=True)
-        _RULE_CACHE["ts"] = now
-    return _RULE_CACHE["rules"]
 
 API_ID, API_HASH = get_credentials()
 
@@ -1054,16 +1038,6 @@ async def process_message(
             # ---------------------------------------------
 
             try:
-                auto_tags = _tag_rules.match_tags(
-                    get_tag_rules(),
-                    category=category,
-                    channel_key=channel_key,
-                    message_date=message_date or "",
-                    width=width or 0,
-                    height=height or 0,
-                    size_bytes=size_bytes or 0,
-                )
-                rule_tags = list(auto_tags)
                 # AI runs after durable ingestion in the independent queue.
                 DB.save_image_and_mark_processed(
                     category=category,
@@ -1078,10 +1052,8 @@ async def process_message(
                     width=width,
                     height=height,
                     size_bytes=size_bytes,
-                    tags=",".join(auto_tags),
                     # 新图先入库，AI 队列按版本和重试状态处理
                     ai_scanned=0,
-                    tag_sources={"rule": rule_tags},
                 )
                 # 新图入库后自动触发垃圾图增量扫描（未点「完成」前持续累计）
                 try:
@@ -1430,7 +1402,6 @@ async def apply_runtime_config(channels=None):
     configure_lazy_lane(thumb_workers())
     DOWNLOAD_LIMITER.reconfigure(CFG.get("download", {}) or {})
     _AI_CACHE.update(ts=0.0, cfg=None)
-    _RULE_CACHE.update(ts=0.0, rules=[])
     # 下载并发数热更新：闸在导入时按旧配置创建，不重设的话该设置只能靠重启生效。
     global PROCESS_SLOT_LIMIT
     slots = max(1, int((CFG.get("download", {}) or {}).get("concurrency", 2) or 2))
@@ -2077,7 +2048,6 @@ async def handle_admin_action(action, label=""):
         "rebuild_orphan_index": ("孤儿索引重建", lambda: rebuild_orphan_index(), True),
         "generate_thumbs": ("缩略图生成", lambda: generate_thumbnails(), True),
         "repair_thumbs": ("缩略图修复", lambda: generate_thumbnails(repair=True), True),
-        "apply_tag_rules": ("标签规则应用", lambda: apply_tag_rules_to_all(), True),
         "run_cleanup": ("磁盘清理", lambda: run_cleanup(force=True), True),
         "rebuild_dhash": ("感知哈希重建", lambda: rebuild_dhash_all(), True),
         "scan_similar": ("相似图检测", lambda: scan_similar_all(), True),
@@ -2538,66 +2508,6 @@ async def ai_queue_task():
         except Exception:
             log.exception('AI 队列检查失败')
         await asyncio.sleep(30)
-
-
-# =========================================================
-# 标签规则全库应用
-# =========================================================
-
-def _apply_tag_rules_worker():
-    """标签规则全库应用同步主体：在线程池执行，不占用事件循环。"""
-    rules = get_tag_rules()
-    updated = 0
-    scanned = 0
-    for row in iter_image_records():
-        if row.get("status") != "active":
-            continue
-        scanned += 1
-        new_tags = _tag_rules.match_tags(
-            rules,
-            category=row.get("category") or "",
-            channel_key=row.get("channel_key") or "",
-            message_date=row.get("message_date") or "",
-            width=row.get("width") or 0,
-            height=row.get("height") or 0,
-            size_bytes=row.get("size_bytes") or 0,
-        )
-        if not new_tags:
-            continue
-        existing = (row.get("tags") or "").strip()
-        existing_set = {t for t in existing.split(",") if t.strip()}
-        # M-25：set_tags 一次是 5 条语句的写事务，全库 1 万张就白写 1 万次。
-        # 规则来源已经等于 new_tags、且合并缓存也确实带着这些标签时直接跳过；
-        # 仍要读来源而不是只看缓存，规则收窄（该删的旧标签）才不会被跳过。
-        rule_tags = sorted(set(new_tags))
-        if set(new_tags) <= existing_set and DB.tags_of_source(row["id"], "rule") == rule_tags:
-            continue
-        merged = DB.set_tags(row["id"], ",".join(new_tags), source="rule")
-        # M-25：是否算「更新」以 set_tags 真正合并出来的结果为准，
-        # 而不是另算一遍 merge_tags（口径不同，多来源合并可能被它算漏）。
-        if set(merged) != existing_set:
-            updated += 1
-    try:
-        DB.checkpoint()
-    except Exception as exc:  # noqa: BLE001 - 收尾 WAL 不是主流程，但不能静默失败
-        log.warning("标签规则应用后 wal_checkpoint 失败（不影响本次结果）：%s", exc)
-    log.info("标签规则应用完成：扫描 %d 张，更新 %d 张", scanned, updated)
-    return scanned, updated
-
-
-async def apply_tag_rules_to_all():
-    """按当前标签规则重扫全库，合并更新每张图片的标签。
-
-    全库逐行写库：heavy=True 进重任务锁，主体放 to_thread，
-    执行期间采集与 Web 不再被阻塞。"""
-    try:
-        scanned, updated = await asyncio.to_thread(_apply_tag_rules_worker)
-        await safe_notify(
-            "notify",
-            f"标签规则应用完成：扫描 {scanned} 张，更新 {updated} 张",
-        )
-    except Exception:
-        log.exception("标签规则应用失败")
 
 
 # =========================================================
