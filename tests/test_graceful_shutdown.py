@@ -64,6 +64,13 @@ def dotted_name(node):
     return '.'.join(reversed(parts))
 
 
+def admin_server_attributes(source):
+    """main.py 里对 admin_server 发起的属性访问。"""
+    return {node.attr for node in ast.walk(ast.parse(source))
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)
+            and node.value.id == 'admin_server'}
+
+
 def compose_value(key):
     for line in COMPOSE_SOURCE.splitlines():
         text = line.strip()
@@ -255,6 +262,15 @@ class MainWiringTests(unittest.TestCase):
         self.assertEqual(sorted(positions), positions,
                          '收尾顺序被打乱：应先停接单、等在途任务，再取消常驻、checkpoint、关库')
 
+    def test_cleanup_never_touches_an_attribute_admin_server_lacks(self):
+        """2026-12-04 停机实测：admin_server.stop 抛 AttributeError，后面的收尾整段没跑到。"""
+        from app.admin import AdminServer
+        with tempfile.TemporaryDirectory() as temp_dir:
+            server = AdminServer({}, 'config.yaml', temp_dir, None, None)
+        available = set(dir(server)) | set(dir(AdminServer))
+        missing = admin_server_attributes(MAIN_SOURCE) - available
+        self.assertEqual(set(), missing, '访问了 AdminServer 上不存在的属性：%s' % sorted(missing))
+
     def test_checkpoint_failure_cannot_skip_closing_the_database(self):
         def references(node, dotted):
             for inner in ast.walk(node):
@@ -362,6 +378,9 @@ class WiringRegressionTests(unittest.TestCase):
         'accepts_work_during_shutdown': ('if SHUTDOWN_GATE.reject(BACKGROUND_JOBS, label, persist=_persist_background_jobs,',
                                          'if False and SHUTDOWN_GATE.reject(BACKGROUND_JOBS, label, persist=_persist_background_jobs,', False),
         'no_drain': ('await SHUTDOWN_GATE.drain(HEAVY_TASK_LOCK)', 'pass  # 变异：不等在途任务', False),
+        # 靶子不带缩进：原行的 8 个空格留给插入的第一行，第二行自带缩进，改完仍是合法 Python。
+        'admin_stop_call': ('SHUTDOWN_GATE.begin("进程退出清理")',
+                            'await asyncio.to_thread(admin_server.stop)\n        SHUTDOWN_GATE.begin("进程退出清理")', False),
         # 靶子带上缩进：不带缩进的同一行在 3114（维护窗口）也出现过一次，
         # 用 count=1 替换会改错位置，护栏就变成对着未变异的代码放行。
         'close_inside_checkpoint_try': ('            await asyncio.to_thread(DB.checkpoint, "TRUNCATE")',

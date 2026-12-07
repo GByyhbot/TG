@@ -3700,11 +3700,7 @@ async def main():
         # 异常退出（主连接炸掉）也走同一套：先置闸门，清理期间不会再有新任务进来。
         SHUTDOWN_GATE.begin("进程退出清理")
 
-        if admin_server is not None:
-            await asyncio.to_thread(
-                admin_server.stop
-            )
-
+        # 管理台已挂在 webapi 同端口（8df0f4b 起不再有独立服务），这里没有可停的对象——留着 admin_server.stop 会抛 AttributeError，把后面的 drain / 断开 / checkpoint / 关库整段跳过
         # 等在途重任务：M-03 之后锁释放就等于线程真跑完，任务自己的状态落盘也就完成了。
         try:
             await SHUTDOWN_GATE.drain(HEAVY_TASK_LOCK)
