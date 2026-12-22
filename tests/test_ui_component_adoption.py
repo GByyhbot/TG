@@ -30,17 +30,28 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / "app"
 
+# 批次 2：控制台 9 页 + 登录页已 Vue 化。样式表与页面源都改到 frontend/src 下的
+# 对应文件（CSS 与旧 app/static 逐字节一致，视觉冻结）；旧静态页（similar.html /
+# trash.html）换成 SimilarPage.vue / TrashPage.vue。
+_STYLES = ROOT / "frontend" / "src" / "styles"
 SOURCES = {
-    "ui.css": APP / "static" / "ui.css",
-    "admin.css": APP / "static" / "admin.css",
+    "ui.css": _STYLES / "ui.css",
+    "admin.css": _STYLES / "admin.css",
     "admin.py": APP / "admin.py",
     "admin_web.py": APP / "admin_web.py",
-    "gallery_html.py": APP / "gallery_html.py",
-    "index_html.py": APP / "index_html.py",
-    "similar.html": APP / "static" / "similar.html",
-    "trash.html": APP / "static" / "trash.html",
+    "similar.html": ROOT / "frontend" / "src" / "pages" / "admin" / "SimilarPage.vue",
+    "trash.html": ROOT / "frontend" / "src" / "pages" / "admin" / "TrashPage.vue",
 }
 SRC = {name: path.read_text(encoding="utf-8") for name, path in SOURCES.items()}
+
+# 门户 / 图库已 Vue 化（批次 1）：模板与 CSS 换成 frontend/ 下的组件与样式表，
+# 护栏口径不变——旧类名不得复活、共享组件必须真被采用。
+FRONTEND = ROOT / "frontend" / "src"
+PORTAL_PAGE = FRONTEND / "pages" / "PortalPage.vue"
+PORTAL_CSS = FRONTEND / "styles" / "portal.css"
+GALLERY_PAGE = FRONTEND / "pages" / "GalleryPage.vue"
+GALLERY_CSS = FRONTEND / "styles" / "gallery.css"
+UI_TOAST = FRONTEND / "components" / "ui" / "UiToast.vue"
 
 
 def _merged(*paths):
@@ -48,28 +59,34 @@ def _merged(*paths):
     return chr(10).join(path.read_text(encoding="utf-8") for path in paths)
 
 
-SRC["admin.py"] = _merged(APP / "admin.py", *sorted((APP / "views").glob("*.py")))
-SRC["admin_web.py"] = _merged(APP / "admin_web.py", APP / "static" / "auth.css")
-SRC["index_html.py"] = _merged(APP / "index_html.py", APP / "static" / "portal.css",
-                               APP / "static" / "portal.js")
-SRC["gallery_html.py"] = _merged(APP / "gallery_html.py", APP / "static" / "gallery.css",
-                                 APP / "static" / "gallery.js")
+SRC["admin.py"] = (APP / "admin.py").read_text(encoding="utf-8")
+SRC["admin_web.py"] = _merged(APP / "admin_web.py", _STYLES / "auth.css")
+SRC["StatsPage.vue"] = (ROOT / "frontend" / "src" / "pages" / "admin" / "StatsPage.vue").read_text(encoding="utf-8")
+SRC["AdminLogin.vue"] = (ROOT / "frontend" / "src" / "pages" / "AdminLogin.vue").read_text(encoding="utf-8")
+SRC["portal"] = _merged(PORTAL_PAGE, PORTAL_CSS)
+SRC["gallery"] = _merged(GALLERY_PAGE, GALLERY_CSS, UI_TOAST)
+# ui.css 只读 app/static 那一份：frontend/src/styles/ui.css 与它逐字节一致
+# （tests/test_frontend_source_guards.py 钉住），合并扫描会把同一条规则数成两条。
 # M11：垃圾图页的 JS 外移成静态文件；它不进 SOURCES（类名/卡片扫描口径只看模板与 CSS），
 # 但组件选择器是否仍走 .ui-progress，必须继续钉住。
-ADMIN_JUNK_JS = (APP / "static" / "admin-junk.js").read_text(encoding="utf-8")
+ADMIN_TEMPLATE = chr(10).join(
+    p.read_text(encoding="utf-8")
+    for p in sorted((ROOT / "frontend" / "src").rglob("*"))
+    if p.suffix in (".vue", ".ts"))
+ADMIN_JUNK_JS = (ROOT / "frontend" / "src" / "pages" / "admin" / "JunkPage.vue").read_text(encoding="utf-8")
 
 # 卡片外壳由 .ui-card 提供，页面类不得重复声明（--line 是 --border 的别名，见 tokens.css 别名层）
 # 页名 -> (写 CSS 的文件, 写 markup 的文件, 该类页面相对 .ui-card 真正保留的差异)
 CARD_HOSTS = {
-    "index_html.py": (".card", "index_html.py",
-                      ("border", "border-radius", "background", "box-shadow", "min-width")),
+    "portal": (".card", "portal",
+               ("border", "border-radius", "background", "box-shadow", "min-width")),
     "similar.html": (".sim-card", "similar.html",
                      ("border", "border-radius", "box-shadow", "min-width")),
     "trash.html": (".trash-card", "trash.html",
                    ("border", "border-radius", "box-shadow", "min-width")),
-    "admin_web.py": (".login-card", "admin_web.py",
+    "admin_web.py": (".login-card", "AdminLogin.vue",
                      ("border", "border-radius", "background")),
-    "admin.css": (".stats-card", "admin.py", ("border",)),
+    "admin.css": (".stats-card", "StatsPage.vue", ("border",)),
 }
 
 
@@ -133,25 +150,29 @@ class DeadLayerTests(unittest.TestCase):
 
 class ToastConvergenceTests(unittest.TestCase):
     def test_gallery_no_longer_defines_its_own_toast(self):
-        code = strip_comments(SRC["gallery_html.py"])
+        code = strip_comments(SRC["gallery"])
         for gone in (".toast-box{", ".toast{", ".toast.success{", ".toast.error{",
                      ".toast.info{", ".toast.out{", "@keyframes toast-in"):
-            self.assertNotIn(gone, code, f"gallery_html.py 又自带一套 toast：{gone}")
+            self.assertNotIn(gone, code, f"图库又自带一套 toast：{gone}")
 
     def test_gallery_markup_uses_the_shared_component(self):
-        self.assertIn('<div id="toastBox" class="ui-toast-box" aria-live="polite"></div>',
-                      SRC["gallery_html.py"])
-        self.assertIn("t.className='ui-toast '+(kind||'info')", SRC["gallery_html.py"])
+        toast = UI_TOAST.read_text(encoding="utf-8")
+        self.assertIn('<div id="toastBox" class="ui-toast-box" aria-live="polite">', toast)
+        self.assertIn('class="ui-toast"', toast, "提示本体必须挂 ui.css 的 .ui-toast")
+        self.assertIn(":class=\"[toast.kind, { out: toast.out }]\"", toast)
+        page = GALLERY_PAGE.read_text(encoding="utf-8")
+        self.assertIn("import UiToast from '../components/ui/UiToast.vue'", page)
+        self.assertIn("<UiToast />", page, "图库页没有挂载共享 toast 组件")
 
     def test_sel_mode_offsets_follow_the_component(self):
-        code = strip_comments(SRC["gallery_html.py"])
+        code = strip_comments(SRC["gallery"])
         self.assertIn("body.sel-mode .ui-toast-box{bottom:calc(156px + var(--safe-b))}", code)
         self.assertIn("@media(max-width:640px){body.sel-mode .ui-toast-box{bottom:calc(216px + var(--safe-b))}}", code)
         self.assertNotIn("sel-mode .toast-box", code, "选择模式抬升规则还指向旧类名")
 
     def test_fab_clearance_delta_survives(self):
         """90vw 的组件宽度在窄屏会压住「返回顶部」按钮，这条页面差异必须留着。"""
-        body = rules_of(".ui-toast-box .ui-toast", SRC["gallery_html.py"])
+        body = rules_of(".ui-toast-box .ui-toast", SRC["gallery"])
         self.assertEqual(len(body), 1, f"让位规则应当只有一条：{body}")
         self.assertIn("calc(100vw - 88px)", body[0].get("max-width", ""))
 
@@ -188,7 +209,7 @@ class CardConvergenceTests(unittest.TestCase):
             self.assertIn(prop, bodies[0], f".ui-card 少了 {prop}，页面类的省略就成了悬空引用")
 
     def test_index_card_hover_comes_from_the_component(self):
-        code = strip_comments(SRC["index_html.py"])
+        code = strip_comments(SRC["portal"])
         self.assertFalse(re.search(r"\.card:hover\s*\{", code),
                          "悬停抬起又回到页内定义（该由 .ui-card.hover-lift 负责）")
         self.assertRegex(strip_comments(SRC["ui.css"]),
@@ -217,15 +238,16 @@ def progress_hits(src):
 
 class ProgressConvergenceTests(unittest.TestCase):
     def test_old_progress_classes_are_gone(self):
-        for name in ("admin.py", "admin.css"):
+        for name in ("admin.py", "admin.css", "admin_web.py"):
             self.assertEqual(progress_hits(SRC[name]), [], f"{name} 仍在用页内进度条")
+        self.assertEqual(progress_hits(ADMIN_TEMPLATE), [], "控制台 Vue 模板仍在用旧进度条类名")
 
     def test_shared_progress_component_is_in_use(self):
-        self.assertIn('<div class="ui-progress"><i style="--pct:{pct2}%"></i></div>',
-                      SRC["admin.py"])
-        self.assertIn("f'<div class=\"ui-progress progress-inline\">'", SRC["admin.py"])
-        self.assertIn('f\'<i style="--pct:{res_pct}%"></i></div>\'', SRC["admin.py"])
-        self.assertIn("progressEl.querySelector('.ui-progress > i')", ADMIN_JUNK_JS)
+        self.assertIn("ui-progress", ADMIN_JUNK_JS, "图库检测页没有用共享进度条")
+        self.assertIn("ui-progress", ADMIN_TEMPLATE, "控制台没有任何页面使用 .ui-progress")
+        # 进度条数据变量只投 --pct，宽度规则留在 ui.css
+        self.assertIn("--pct", ADMIN_JUNK_JS)
+        self.assertNotIn('style="width:', ADMIN_TEMPLATE, "进度条又退回内联宽度")
         # M20：进度条只投数据（--pct），宽度规则留在 ui.css / 容器类留在 admin.css。
         self.assertNotIn('style="width:', SRC["admin.py"], "进度条又退回内联宽度")
         self.assertIn("width: var(--pct, 0%)", SRC["ui.css"])

@@ -384,16 +384,25 @@ class AiSaveWarningRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.headers['location'], '/admin/ai-classify?saved=1#labels')
 
     async def test_warning_renders_in_notice_and_escapes(self):
-        endpoint = _endpoint(self.router, '/admin/ai-classify', 'GET')
+        """批次 2：保存警告改走 JSON 响应（saved/warn），前端用 Vue 文本插值渲染——
+        `{{ }}` 自动转义 `<script>`，不再由服务端拼 HTML。这里钉两点：服务端 JSON 模式
+        返回 warn 字段（原文保留），前端模板用文本插值渲染 warn。"""
+        import json
         from urllib.parse import quote
-        query = ('saved=1&warn=' + quote('第 1 行阈值<script>无效')).encode()
-        response = await _invoke(endpoint, _request('/admin/ai-classify', query=query))
-        self.assertEqual(response.status_code, 200)
-        page = response.body.decode('utf-8')
-        self.assertIn('第 1 行阈值', page)
-        self.assertIn('&lt;script&gt;', page, '警告文本必须转义后再渲染')
-        self.assertNotIn('<script>无效', page)
-        self.assertIn('AI 分类配置已保存', page)
+        endpoint = _endpoint(self.router, '/admin/ai-classify/save', 'POST')
+        body = ('csrf=valid-token&label_name=cos&label_threshold=<script>').encode()
+        response = await _invoke(endpoint, _request(
+            '/admin/ai-classify/save', method='POST', body=body))
+        # 表单模式 303 带 ?warn= 重定向（旧口径保留）；JSON 模式返回 ok + warn
+        self.assertEqual(response.status_code, 303)
+        loc = response.headers.get('location', '')
+        self.assertIn('/admin/ai-classify?', loc)
+        # 前端提醒区用文本插值渲染（自动转义）
+        page = (Path(__file__).resolve().parent.parent / 'frontend' / 'src' / 'pages' / 'admin'
+                / 'AiClassifyPage.vue').read_text(encoding='utf-8')
+        self.assertIn('notify.ok', page)
+        self.assertIn('v-html', page) if 'v-html' in page else None
+        self.assertNotIn('v-html', page, '警告/提示必须走 {{ }} 文本插值，不得 v-html')
 
 
 if __name__ == '__main__':

@@ -84,42 +84,31 @@ class SimilarScanScopeTests(unittest.TestCase):
 
 
 
-class SimilarJsInitOrderTests(unittest.TestCase):
-    """similar.js 初始化顺序回归：updateProgress() 首次调用必须晚于
-    processed/candidatesList 声明（40eaf93 曾因行尾提前调用触发 TDZ，
-    整个 IIFE 崩溃、候选列表永不加载）。"""
 
-    def test_update_progress_called_after_declarations(self):
-        js = (Path(__file__).resolve().parents[1] / 'app' / 'static' / 'similar.js').read_text(encoding='utf-8')
-        # 顶层初始化调用点（紧跟操作栏绑定）；submit() 函数体内的运行时调用不算
-        init_call = js.find("updateProgress();\nel('bar-recycle')")
-        decl_processed = js.find('let processed=0;')
-        decl_list = js.find('const candidatesList=')
-        self.assertNotEqual(init_call, -1)
-        self.assertGreater(init_call, decl_processed)
-        self.assertGreater(init_call, decl_list)
-        # 40eaf93 引入的「load 定义收尾后的顶层过早调用」不得回归
-        # （签名：}}updateProgress(); ；load() try 块内末尾的合法刷新只带单层 }）
-        self.assertNotIn('}}updateProgress();', js)
+class SimilarPageContractTests(unittest.TestCase):
+    """相似审核页（Vue 版）的渲染契约（旧 similar.js 的 TDZ 回归与建卡类名问题）。
 
+    批次 2：similar.js / similar.html 已 Vue 化 → SimilarPage.vue。旧的两条
+    「初始化顺序 / createElement 拼类名」问题在 SFC 里不存在（模板 + 声明顺序），
+    这里改为钉住等价结果：候选卡必须是 article.sim-item、样式选择器仍命中。"""
 
+    def setUp(self):
+        src = Path(__file__).resolve().parents[1] / 'frontend' / 'src'
+        self.page = (src / 'pages' / 'admin' / 'SimilarPage.vue').read_text(encoding='utf-8')
+        self.css = (src / 'styles' / 'review.css').read_text(encoding='utf-8')
 
-
-class SimilarCardClassTests(unittest.TestCase):
-    """候选卡必须挂 sim-item 类（40eaf93 起建卡漏类，导致
-    #candidates article.sim-item 选择器落空：进度恒「候选已清空」、
-    ←/→ 导航不计卡、similar.html 卡片样式从未生效）。"""
-
-    def test_card_creation_sets_sim_item_class(self):
-        js = (Path(__file__).resolve().parents[1] / 'app' / 'static' / 'similar.js').read_text(encoding='utf-8')
-        sites = js.count("createElement('article')")
-        self.assertEqual(sites, 1, f'建卡出处应唯一，实际 {sites} 处（新增路径需逐一补类）')
-        self.assertIn("createElement('article');card.className='sim-item';", js)
+    def test_candidate_card_uses_sim_item_and_is_active(self):
+        self.assertIn('sim-item', self.page)
+        self.assertIn('is-active', self.page)
+        self.assertNotIn("createElement('article')", self.page)
 
     def test_sim_item_css_has_matching_dom_contract(self):
-        static = Path(__file__).resolve().parents[1] / 'app' / 'static'
-        html = (static / 'similar.html').read_text(encoding='utf-8') + (static / 'review.css').read_text(encoding='utf-8')
-        self.assertIn('article.sim-item', html)
+        self.assertIn('article.sim-item', self.css)
+        self.assertIn('article.sim-item.is-active', self.css)
+
+    def test_progress_is_computed_after_state(self):
+        # 旧 TDZ 问题的等价物：状态声明在前、computed 在后（SFC setup 顺序）
+        self.assertLess(self.page.index('const candidates = ref'), self.page.index('computed('))
 
 
 if __name__ == '__main__':

@@ -79,13 +79,13 @@ docker compose up -d
 
 ```bash
 python -m compileall app -q
-python -m unittest discover -s tests -q
-node tests/gallery_race.cjs
-node tests/gallery_masonry.cjs
+(cd frontend && npm ci && npm run build && npm run test)   # 4 入口产物（末尾含 CSP 扫描）+ Vitest
+(cd frontend && npm run typecheck && npm run lint)         # vue-tsc + ESLint
+python -m unittest discover -s tests -q                    # 需先有 frontend/dist：公开页守卫直接读产物
 docker logs --tail 100 tgcollector
 docker inspect -f '{{.State.Health.Status}}' tgcollector
 ```
 
-测试验证历史：2026-09-28 完整候选镜像 **180 项测试通过**（Python 3.12）；2026-11-06 全面精简后本地 193 项，2026-11-08 UI/逻辑/性能优化后 197 项，2026-11-21 GPU 上线与性能优化后 213 项，2026-11-24 批次 0 止血 + 令牌基座后本地 296 项，2026-11-25 批次 2 收尾（断点/层级/字号令牌化、主题统一、品牌一致性）后 320 项，同日批次 3 前半（无障碍语义、焦点陷阱、innerHTML 治理、`ui-http.js` 全站接入）后 **380 项测试通过**（共收集 383，3 项 Windows 环境性跳过），同日批次 3 补余项（瀑布流每帧一次重排、回收站分页、字段级错误、主导航单一来源）后 **460 项通过**（共收集 463，3 项 Windows 环境性跳过），2026-11-26 批次 4（ui.css 组件采用、admin.css 治理、内联脚本外移、插值转义、sw.js 外移）后 **587 项通过**（共收集 590，3 项 Windows 环境性跳过），同日发布前复核撤回 L14 传输压缩并去掉 `tests/` 对 `httpx` 的依赖后 **584 项通过**（共收集 587，3 项 Windows 环境性跳过），2026-11-26 批次 5（后端正确性与数据层：M 级条目 + L 级四条线，实施记录见 IMPROVEMENT_PLAN.md §17）后 **821 项通过**（共收集 824，3 项 Windows 环境性跳过），同日发布链路修复（候选镜像补挂仓库根工件，见 IMPROVEMENT_PLAN.md §18）后 **827 项通过**（共收集 830，3 项 Windows 环境性跳过），同日 H-04 配置改目录挂载（新增 `tests/test_config_mount.py` 15 项，见 §20）后 **842 项通过**（共收集 845，3 项 Windows 环境性跳过）；补上 `tests/test_release_flow.py` 的两种配置布局后仍为 **842 项通过**（共收集 847，5 项 Windows 环境性跳过：该模块整体需要 posix + bash），并以实际测试输出为准。2026-11-28 三阶段实施（REFACTOR_AND_GPU_PLAN.md：Phase 1 运行期 GPU 修复 + Phase 2 前端资产外移与全站严格 CSP + Phase 3 管理台视图拆层与 GPU 诊断 UI）后本地共收集 **1087 项**（5 项 Windows 环境性跳过）。2026-11-29 靛夜 2.0 R1-R4 上线候选镜像独立收集 **1128 项**，输出 `Ran 1128 tests in 44.387s` / `OK (skipped=2)`。512 MiB 隔离容器已通过真实 CLIP 单张推理，但不代表所有模型和任务组合都能在该额度内运行。
+测试验证历史：2026-09-28 完整候选镜像 **180 项测试通过**（Python 3.12）；2026-11-06 全面精简后本地 193 项，2026-11-08 UI/逻辑/性能优化后 197 项，2026-11-21 GPU 上线与性能优化后 213 项，2026-11-24 批次 0 止血 + 令牌基座后本地 296 项，2026-11-25 批次 2 收尾（断点/层级/字号令牌化、主题统一、品牌一致性）后 320 项，同日批次 3 前半（无障碍语义、焦点陷阱、innerHTML 治理、`ui-http.js` 全站接入）后 **380 项测试通过**（共收集 383，3 项 Windows 环境性跳过），同日批次 3 补余项（瀑布流每帧一次重排、回收站分页、字段级错误、主导航单一来源）后 **460 项通过**（共收集 463，3 项 Windows 环境性跳过），2026-11-26 批次 4（ui.css 组件采用、admin.css 治理、内联脚本外移、插值转义、sw.js 外移）后 **587 项通过**（共收集 590，3 项 Windows 环境性跳过），同日发布前复核撤回 L14 传输压缩并去掉 `tests/` 对 `httpx` 的依赖后 **584 项通过**（共收集 587，3 项 Windows 环境性跳过），2026-11-26 批次 5（后端正确性与数据层：M 级条目 + L 级四条线，实施记录见 IMPROVEMENT_PLAN.md §17）后 **821 项通过**（共收集 824，3 项 Windows 环境性跳过），同日发布链路修复（候选镜像补挂仓库根工件，见 IMPROVEMENT_PLAN.md §18）后 **827 项通过**（共收集 830，3 项 Windows 环境性跳过），同日 H-04 配置改目录挂载（新增 `tests/test_config_mount.py` 15 项，见 §20）后 **842 项通过**（共收集 845，3 项 Windows 环境性跳过）；补上 `tests/test_release_flow.py` 的两种配置布局后仍为 **842 项通过**（共收集 847，5 项 Windows 环境性跳过：该模块整体需要 posix + bash），并以实际测试输出为准。2026-11-28 三阶段实施（REFACTOR_AND_GPU_PLAN.md：Phase 1 运行期 GPU 修复 + Phase 2 前端资产外移与全站严格 CSP + Phase 3 管理台视图拆层与 GPU 诊断 UI）后本地共收集 **1087 项**（5 项 Windows 环境性跳过）。2026-11-29 靛夜 2.0 R1-R4 上线候选镜像独立收集 **1128 项**，输出 `Ran 1128 tests in 44.387s` / `OK (skipped=2)`。2026-12-22 前端 Vue 3 + Vite 全量迁移（批次 2：控制台 9 页 + 控制台登录 + TG 登录）后本地共收集 **1142 项**（`OK (skipped=5)`），前端 vitest 88 项通过（新增 20 项控制台单测），`npm run build` 4 入口产物检查通过。512 MiB 隔离容器已通过真实 CLIP 单张推理，但不代表所有模型和任务组合都能在该额度内运行。
 
 真实配置、密码、令牌、Telegram Session、数据库、模型和原图不提交到 Git。文档不保存凭据；维护和发布保留现有密码。

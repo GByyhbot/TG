@@ -200,102 +200,84 @@ def _serve_static(name: str, media_type: str) -> Response:
         return Response(content='', media_type=media_type)
 
 
-@web_app.get('/tokens.css', include_in_schema=False)
-def _serve_tokens_css():
-    """全站设计令牌（靛夜）：所有页面共享的唯一变量来源。"""
-    return _serve_static('tokens.css', 'text/css; charset=utf-8')
+# ── 前端构建产物（frontend/ 的 Vite 产物；方案 docs/frontend-refactor-plan.md §2.7）──
+# 放在 app 包之外（/app/dist），避免 tests/test_ui_inline_style.py 之类的守卫把它当
+# 服务端模板扫描。产物与进程生命周期内不变，故导入时解析一次即可。
+def _frontend_dist_dir() -> str:
+    env = os.environ.get("TG_FRONTEND_DIST")
+    if env:
+        return env
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    for candidate in (os.path.join(root, "dist"), os.path.join(root, "frontend", "dist")):
+        if os.path.isdir(candidate):
+            return candidate
+    return os.path.join(root, "dist")
 
-@web_app.get('/admin.css', include_in_schema=False)
-def _serve_admin_css():
-    return _serve_static('admin.css', 'text/css; charset=utf-8')
+
+FRONTEND_DIST_DIR = _frontend_dist_dir()
+
+# 产物文件名带内容 hash（assets/[name]-[hash].[ext]），URL 变即内容变 → 永久缓存。
+# 与 _serve_static 不同：文件缺失必须真 404，不能返回「200 + 空 body」，
+# 否则浏览器会把空 CSS/JS 当成功缓存一年。
+_DIST_MEDIA_TYPES = {
+    ".js": "application/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".webp": "image/webp",
+    ".ico": "image/x-icon",
+    ".woff2": "font/woff2",
+    ".json": "application/json; charset=utf-8",
+    ".map": "application/json; charset=utf-8",
+}
 
 
-@web_app.get('/admin.js', include_in_schema=False)
-def _serve_admin_js():
-    return _serve_static('admin.js', 'application/javascript; charset=utf-8')
+def _serve_dist_asset(asset_path: str) -> Response:
+    """`/assets/*`：Vite 产物。路径穿越一律 404。"""
+    # 前缀 "/" 让 ".." 在 normpath 里被折叠掉而不是逃出 assets/；Windows 下 normpath 会把
+    # 分隔符换成反斜杠，两种分隔符都要剥，否则 join 会把结果重置到盘符根（全部 404）。
+    normalized = os.path.normpath("/" + asset_path).lstrip("/\\")
+    root = os.path.join(FRONTEND_DIST_DIR, "assets")
+    full = os.path.join(root, normalized)
+    if not full.startswith(root + os.sep):
+        raise HTTPException(status_code=404, detail="asset not found")
+    ext = os.path.splitext(full)[1].lower()
+    media_type = _DIST_MEDIA_TYPES.get(ext)
+    if media_type is None:
+        raise HTTPException(status_code=404, detail="asset not found")
+    try:
+        with open(full, "rb") as fh:
+            body = fh.read()
+    except OSError:
+        raise HTTPException(status_code=404, detail="asset not found") from None
+    return Response(content=body, media_type=media_type, headers=_STATIC_CACHE_HEADERS)
 
-@web_app.get('/ui-dialog.js', include_in_schema=False)
-def _serve_ui_dialog_js():
-    """全站统一弹窗组件（替代原生 confirm/alert/prompt）。"""
-    return _serve_static('ui-dialog.js', 'application/javascript; charset=utf-8')
 
-@web_app.get('/ui-http.js', include_in_schema=False)
-def _serve_ui_http_js():
-    """全站共享 fetch 封装与轮询治理（tgFetch / tgPolling）。"""
-    return _serve_static('ui-http.js', 'application/javascript; charset=utf-8')
+def _serve_dist_html(name: str) -> Response:
+    """公开页 HTML（portal.html / gallery.html）。产物缺失时 503 而不是空白 200。"""
+    try:
+        with open(os.path.join(FRONTEND_DIST_DIR, name), "r", encoding="utf-8") as fh:
+            markup = fh.read()
+    except OSError:
+        log.error("前端产物缺失：%s（先执行 frontend/ 的 npm run build）",
+                  os.path.join(FRONTEND_DIST_DIR, name))
+        raise HTTPException(
+            status_code=503,
+            detail="前端资源尚未构建（缺少 dist/%s）" % name,
+        ) from None
+    return HTMLResponse(markup, headers=_PUBLIC_PAGE_HEADERS)
 
+
+
+# 批次 2：控制台 / 登录页已 Vue 化。tokens.css / ui.css / admin.css / auth.css /
+# review.css 与全部旧管理脚本（admin.js / admin-tabs.js / … / trash.js / tg-login.js）
+# 不再有服务端路由，样式与脚本由 frontend/ 的 Vite 产物经 /assets/* 提供。
+# 唯一例外是 /ui-theme.js：首帧防闪色必须在任何样式表之前同步执行，且不进 Vite 产物
+# （唯一来源 app/static/ui-theme.js + static_rev 内容版本化，见 tests/test_frontend_dist.py）。
 @web_app.get('/ui-theme.js', include_in_schema=False)
 def _serve_ui_theme_js():
     """全站主题切换唯一来源（M10）：初始化 data-theme + 接管主题按钮。"""
     return _serve_static('ui-theme.js', 'application/javascript; charset=utf-8')
-
-@web_app.get('/trash.js', include_in_schema=False)
-def _serve_trash_js():
-    return _serve_static('trash.js', 'application/javascript; charset=utf-8')
-
-# Phase 2（REFACTOR_AND_GPU_PLAN §4.2.3）：前台页资产外移后的配套路由，
-# 与既有静态路由同口径：内容 hash 版本化 + immutable 永久缓存 + http_compress gzip。
-@web_app.get('/gallery.css', include_in_schema=False)
-def _serve_gallery_css():
-    """图库页专属样式（瀑布流/筛选/灯箱/选择模式）。"""
-    return _serve_static('gallery.css', 'text/css; charset=utf-8')
-
-@web_app.get('/gallery.js', include_in_schema=False)
-def _serve_gallery_js():
-    """图库页脚本（含 Service Worker 注册与灯箱事件委托）。"""
-    return _serve_static('gallery.js', 'application/javascript; charset=utf-8')
-
-@web_app.get('/portal.css', include_in_schema=False)
-def _serve_portal_css():
-    """门户页专属样式。"""
-    return _serve_static('portal.css', 'text/css; charset=utf-8')
-
-@web_app.get('/portal.js', include_in_schema=False)
-def _serve_portal_js():
-    """门户页脚本（健康探测/概览统计/推理设备展示）。"""
-    return _serve_static('portal.js', 'application/javascript; charset=utf-8')
-
-@web_app.get('/auth.css', include_in_schema=False)
-def _serve_auth_css():
-    """两个登录页共用样式（TG 登录 body.tg-auth / 控制台登录 body.admin-login）。"""
-    return _serve_static('auth.css', 'text/css; charset=utf-8')
-
-@web_app.get('/tg-login.js', include_in_schema=False)
-def _serve_tg_login_js():
-    """TG 登录页脚本（IIFE + data-auth-* 事件委托）。"""
-    return _serve_static('tg-login.js', 'application/javascript; charset=utf-8')
-
-@web_app.get('/review.css', include_in_schema=False)
-def _serve_review_css():
-    """相似审核 + 回收站页共用样式。"""
-    return _serve_static('review.css', 'text/css; charset=utf-8')
-
-@web_app.get('/admin-tabs.js', include_in_schema=False)
-def _serve_admin_tabs_js():
-    """控制台 AI 设置页的子页签切换。"""
-    return _serve_static('admin-tabs.js', 'application/javascript; charset=utf-8')
-
-# M11：控制台三个页面的页内脚本外移成静态文件（admin.py 里不再写 <script>），
-# 花括号不必再在 f-string 里翻倍，浏览器也能按内容版本缓存。
-@web_app.get('/admin-stats.js', include_in_schema=False)
-def _serve_admin_stats_js():
-    """图库统计页的条形图与趋势 SVG。"""
-    return _serve_static('admin-stats.js', 'application/javascript; charset=utf-8')
-
-@web_app.get('/admin-junk.js', include_in_schema=False)
-def _serve_admin_junk_js():
-    """图库检测页的勾选计数、扫描轮询、相似检测状态与大图灯箱。"""
-    return _serve_static('admin-junk.js', 'application/javascript; charset=utf-8')
-
-@web_app.get('/admin-ai.js', include_in_schema=False)
-def _serve_admin_ai_js():
-    """AI 分类页的复核队列、快捷键与识别反馈。"""
-    return _serve_static('admin-ai.js', 'application/javascript; charset=utf-8')
-
-@web_app.get('/ui.css', include_in_schema=False)
-def _serve_ui_css():
-    """全站共享组件层（ui.css）：统一外壳与基础组件，五页共用。"""
-    return _serve_static('ui.css', 'text/css; charset=utf-8')
 
 # =========================================================
 # 认证相关
@@ -470,15 +452,15 @@ async def protect_media(request: Request, call_next):
         response.headers['Cache-Control'] = ('private, max-age=3600' if response.status_code == 200
                                              else 'private, no-store')
         response.headers['Referrer-Policy'] = 'same-origin'
-    elif path.startswith(('/images/', '/api/', '/admin')):
+    elif path.startswith(('/images/', '/api/', '/admin', '/assets/')):
         response.headers['Referrer-Policy'] = 'same-origin'
-        # 曾经是「/admin 前缀一律覆写」，把 `_serve_static` 给 /admin.css、/admin.js、
-        # /admin-{ai,junk,stats,tabs}.js 声明的 `public, max-age=31536000, immutable` 也盖掉了：
-        # 六个按内容 hash 版本化的资源（合计 120,084 字节）在真实 HTTP 上全是 no-store，
-        # M2 的永久缓存形同虚设。这里只放过「带 .css/.js 扩展名的 /admin* 静态资源」，
-        # 页面（/admin、/admin/xxx）与 /api/、/images/ 的兜底语义一字未动。
-        # 护栏见 tests/test_http_compress.py::CompressedHTTPTests。
-        versioned_asset = path.startswith('/admin') and os.path.splitext(path)[1] in ('.css', '.js')
+        # 曾经是「/admin 前缀一律覆写」，把版本化资源的 `public, max-age=31536000, immutable`
+        # 也盖成了 no-store。批次 2 起控制台静态资源迁到 Vite 产物 /assets/*（文件名带
+        # 内容 hash，_serve_dist_asset 已声明 immutable），/admin 前缀的页面与 /api/、
+        # /images/ 的兜底语义一字未动：只放过 /assets/ 的产物与 /admin 下带 .css/.js
+        # 扩展名的静态资源（若存在）。护栏见 tests/test_http_compress.py。
+        versioned_asset = path.startswith('/assets/') or (
+            path.startswith('/admin') and os.path.splitext(path)[1] in ('.css', '.js'))
         if not versioned_asset:
             response.headers['Cache-Control'] = 'private, no-store'
     return response
@@ -1530,9 +1512,6 @@ async def tg_session_info():
 # =========================================================
 # 静态文件服务
 # =========================================================
-from .gallery_html import GALLERY_HTML
-from .login_html import LOGIN_HTML
-from .index_html import INDEX_HTML
 def _library_static_files():
     """`/images` 的静态服务：非白名单扩展名一律 404（M-28）。
 
@@ -1625,15 +1604,24 @@ async def gallery_thumbnail(thumb_path: str):
     )
 @web_app.get("/gallery", response_class=HTMLResponse)
 async def gallery_page():
-    return _public_html(GALLERY_HTML)
+    return _serve_dist_html("gallery.html")
+
 
 @web_app.get("/tg/login", response_class=HTMLResponse)
 async def tg_login_page():
-    return _public_html(LOGIN_HTML)
+    """TG 登录页：批次 2 起由 Vite 产物（tg-login.html + login-main.ts）提供。"""
+    return _serve_dist_html("tg-login.html")
+
 
 @web_app.get("/", response_class=HTMLResponse)
 async def index_page():
-    return _public_html(INDEX_HTML)
+    return _serve_dist_html("portal.html")
+
+
+@web_app.get("/assets/{asset_path:path}", include_in_schema=False)
+async def frontend_asset(asset_path: str):
+    """Vite 产物（文件名带内容 hash → immutable 永久缓存；缺失真 404）。"""
+    return _serve_dist_asset(asset_path)
 # Phase 2（REFACTOR_AND_GPU_PLAN §4.2.4）：门户 / 图库 / TG 登录三个公开页
 # 原先裸 HTMLResponse 无任何安全头；现与控制台登录页（admin_web.SECURITY_HEADERS）
 # 同一口径。script-src 'self' 是硬边界——三个页面的内联脚本/内联事件处理器

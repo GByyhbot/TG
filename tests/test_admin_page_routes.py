@@ -163,48 +163,43 @@ class AdminPageRoutesSmokeTests(unittest.IsolatedAsyncioTestCase):
             body = response.body.decode('utf-8', 'replace')
             if response.status_code != 200:
                 failures.append(f'{path} -> {response.status_code}（{body[:200]}）')
-            elif 'ui-dialog.js' not in body and path not in ('/admin/similar', '/admin/trash'):
-                failures.append(f'{path} 200 但缺 ui-dialog.js 引入')
+            elif 'data-auth="session"' not in body:
+                failures.append(f'{path} 200 但未返回已登录应用壳')
+            elif 'type="module"' not in body:
+                failures.append(f'{path} 200 但缺 Vite 入口脚本')
         self.assertEqual(failures, [])
 
     async def test_shell_wires_theme_before_styles(self):
-        """批次 2 外壳接线：ui-theme.js 在令牌表之前 + 双值 theme-color + 品牌图标 + 子页签脚本。
-
-        M10/M31 的落地契约；此前各页 head 里是 7 份内联引导脚本，改主题要动 7 处。"""
+        """控制台壳的 head 契约（批次 2 Vue 版）：ui-theme.js + 双值 theme-color + 品牌图标。"""
         from app.admin_web import build_admin_router
         router = build_admin_router(_StubServer(self.root, self.db))
-        static_pages = ('/admin/similar', '/admin/trash')
         failures = []
         for path in PAGE_ROUTES:
             response = await _invoke(_endpoint(router, path), _request(path))
             body = response.body.decode('utf-8', 'replace')
             head = body[:body.find('</head>')]
-            at = head.find('<script src="/ui-theme.js?v=')
-            if at < 0:
-                failures.append(f'{path} 未引入带版本的 ui-theme.js')
-            elif head.find('/tokens.css') < at:
-                failures.append(f'{path} ui-theme.js 不在样式表之前（首帧闪色）')
+            if '<script src="/ui-theme.js' not in head:
+                failures.append(f'{path} 未引入 ui-theme.js')
             for scheme, color in (('dark', '#0e1024'), ('light', '#eef0fa')):
                 if f'media="(prefers-color-scheme: {scheme})" content="{color}"' not in head:
                     failures.append(f'{path} 缺 {scheme} 档 theme-color')
             if '<link rel="icon" href="/icon.svg"' not in head:
                 failures.append(f'{path} 缺品牌图标')
-            if path not in static_pages and '/admin-tabs.js?v=' not in body:
-                failures.append(f'{path} 未引入 admin-tabs.js')
         self.assertEqual(failures, [])
 
     async def test_ai_classify_page_renders_danger_button(self):
+        """AI 分类页的「删除分类数据重新识别」走统一确认弹窗（danger 口径，Vue 版）。"""
         from app.admin_web import build_admin_router
         router = build_admin_router(_StubServer(self.root, self.db))
         response = await _invoke(
             _endpoint(router, '/admin/ai-classify'),
             _request('/admin/ai-classify'))
-        body = response.body.decode('utf-8', 'replace')
-        # 确认参数改为 data-*，不再把 JS 表达式留进 HTML 属性
-        self.assertIn('删除分类数据重新识别', body)
-        self.assertIn('data-ui-confirm="将删除全部已分类数据并重新识别全库，确定执行？"', body)
-        self.assertIn('data-ui-danger="true"', body)
-        self.assertNotIn('NameError', body)
+        self.assertEqual(200, response.status_code)
+        page = (Path(__file__).resolve().parent.parent / 'frontend' / 'src' / 'pages' / 'admin'
+                / 'AiClassifyPage.vue').read_text(encoding='utf-8')
+        self.assertIn('删除分类数据重新识别', page)
+        self.assertIn('将删除全部已分类数据并重新识别全库，确定执行？', page)
+        self.assertIn('confirmDanger', page, '危险操作必须走 danger 确认')
 
     async def test_admin_pages_ship_no_inline_script(self):
         """M11：控制台侧全部页面只引外链脚本，页内不再出现 <script> 体。
@@ -222,20 +217,20 @@ class AdminPageRoutesSmokeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(failures, [])
 
     async def test_page_scripts_are_versioned_and_served(self):
-        """M11：页内脚本 = 带内容版本号的静态文件，路由必须真取得到、且永久缓存。"""
+        """批次 2：控制台脚本由 Vite 产物经 /assets/* 提供（文件名自带内容 hash → immutable）。"""
         from app.admin_web import build_admin_router
         from app.webapi import web_app
         router = build_admin_router(_StubServer(self.root, self.db))
-        pairs = {'/admin/stats': 'admin-stats.js', '/admin/junk': 'admin-junk.js',
-                 '/admin/ai-classify': 'admin-ai.js', '/admin/trash': 'trash.js'}
-        for path, name in pairs.items():
-            body = (await _invoke(_endpoint(router, path), _request(path))).body.decode('utf-8', 'replace')
-            self.assertRegex(body, r'<script src="/%s\?v=[0-9a-f]{8}"></script>' % re.escape(name))
-            response = _endpoint(web_app, '/' + name)()
-            self.assertEqual(200, response.status_code, f'/{name} 取不到')
-            self.assertIn('application/javascript', response.media_type)
-            self.assertIn('immutable', response.headers.get('cache-control', ''))
-            self.assertIn(b'function', response.body, f'/{name} 内容为空')
+        body = (await _invoke(_endpoint(router, '/admin'), _request('/admin'))).body.decode('utf-8', 'replace')
+        assets = re.findall(r'src="(/assets/[^"]+\.js)"', body)
+        self.assertTrue(assets, '壳里没有任何 JS 产物引用')
+        self.assertTrue(any(re.match(r'^/assets/[A-Za-z0-9._-]+-[A-Za-z0-9_-]{6,}\.js$', a) for a in assets),
+                        f'JS 产物文件名缺内容 hash：{assets}')
+        from app.webapi import _serve_dist_asset
+        response = _serve_dist_asset(assets[0].rsplit('/', 1)[1])
+        self.assertEqual(200, response.status_code, f'{assets[0]} 取不到')
+        self.assertIn('immutable', response.headers.get('cache-control', ''))
+        self.assertIn(b'function', response.body, f'{assets[0]} 内容为空')
 
 
 if __name__ == '__main__':

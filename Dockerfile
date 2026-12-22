@@ -1,3 +1,16 @@
+FROM node:22-slim AS fe
+
+# 前端构建阶段（方案 docs/frontend-refactor-plan.md §2.7）：
+# 产物放进 /app/dist（app 包之外），门户 / 图库两个公开页由 app/webapi.py 的
+# _serve_dist_html / _serve_dist_asset 提供。
+# 只 COPY 构建需要的文件，node_modules 由 npm ci 按 package-lock.json 重建，
+# 不依赖宿主机的 node_modules（也不把它塞进构建上下文）。
+WORKDIR /fe
+COPY frontend/package.json frontend/package-lock.json /fe/
+RUN npm ci --no-audit --no-fund
+COPY frontend/ /fe/
+RUN npm run build
+
 FROM python:3.12-slim
 
 ENV PYTHONUNBUFFERED=1 \
@@ -29,6 +42,7 @@ RUN pip install --no-cache-dir --no-compile \
     -r /app/requirements.txt
 
 COPY app /app/app
+COPY --from=fe /fe/dist /app/dist
 
 # Intel 核显推理运行时（compute-runtime 26.35.39758.10 + IGC 2.41.5 + gmmlib 22.10）。
 # 飞牛自带的 26.27 及以下在容器内设备枚举段错误（Gen12 核显已知 bug，
@@ -58,7 +72,7 @@ RUN mkdir -p /root/intel && printf '0' > /root/intel/openvino_telemetry
 # CAP_DAC_OVERRIDE；一旦 cap_drop: ALL（实测连 root 自己都读不了源文件）或换成非 root，
 # 应用会在 import 阶段直接 PermissionError。这里把代码树补成"所有用户可读、目录可遍历"。
 # 放在 deb 层之后：不破坏 GPU 驱动层缓存（实测 chmod 前置会让 112MB 的 deb 层重跑）。
-RUN chmod -R a+rX,u+w /app/app /app/requirements.txt
+RUN chmod -R a+rX,u+w /app/app /app/requirements.txt /app/dist
 
 # O-01 非 root：uid/gid 1000 与 NAS 上数据目录的所有者一致。判定依据是实测而不是 mode 位——
 # uid 1000 + CapEff=0 对 /data 全部写点（tmp/thumbs/sessions/ov_cache/recycle-bin/config-backups/

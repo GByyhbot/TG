@@ -188,7 +188,7 @@ python release.py --rollback tg-tgcollector:prev-实际时间戳
 
 ## 持续集成
 
-`.github/workflows/ci.yml`（2026-11-26 新增，批次 7 · T-09）跑四个独立作业：`lint`（ruff）、`tests`（全量 unittest）、`ui`（`node tests/gallery_race.cjs`）、`audit`（`pip-audit -r requirements.txt`）。作业彼此独立，所以 CVE 红不会把用例红盖掉，反之亦然。触发条件是 push/PR 到 `main`、手动触发，以及每周一 18:30 UTC 的定时——依赖全是 pin 版本，不提交就永远不会重跑，而 CVE 是新增的。`permissions: contents: read`：CI 不部署、不持有任何凭据，发布仍然是 `release.py` + `.env.deploy` 那条一次性授权链路。
+`.github/workflows/ci.yml`（2026-11-26 新增，批次 7 · T-09）跑独立作业：`lint`（ruff）、`tests`（全量 unittest；2026-12-22 Vue 化后先 `npm --prefix frontend ci && npm --prefix frontend run build` 生成 `dist/`，公开页守卫要读它）、`frontend`（`npm run typecheck` + `lint` + `lint:css` + `vitest` + `build`，末尾跑 `check-dist.mjs` 扫产物）、`audit`（`pip-audit -r requirements.txt`）。作业彼此独立，所以 CVE 红不会把用例红盖掉，反之亦然。触发条件是 push/PR 到 `main`、手动触发，以及每周一 18:30 UTC 的定时——依赖全是 pin 版本，不提交就永远不会重跑，而 CVE 是新增的。`permissions: contents: read`：CI 不部署、不持有任何凭据，发布仍然是 `release.py` + `.env.deploy` 那条一次性授权链路。
 
 CI **不构建生产镜像**，也构建不出来：`vendor/gpu/*.deb` 不入库（见 `.gitignore`），构建上下文缺 GPU 驱动层。它的定位是补发布门禁覆盖不到的三段——① `release.sh` 的镜像门禁要在 NAS 上真跑一次构建才有结果，CI 在 push 时跑同一句 `python -m unittest discover -s tests`；② Windows 本地永远跳过 `tests/test_release_flow.py`（整类要求 `os.name == 'posix'`），Linux runner 会让它真跑；③ lint 与 CVE 核对此前从未在任何自动化里出现过。`tests` 作业的 Python 由一条断言钉住与 `Dockerfile` 的 `FROM python:3.12-slim` 同口径，apt 装的是镜像同一批运行时库（opencv 缺 `libgl`/`libxcb` 时 import 就炸，这类失败在 Windows 上根本不会出现）。
 

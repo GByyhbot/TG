@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0e1024">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#eef0fa">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<title>TG 私人图库</title>
+<!-- 主题唯一来源：必须在样式表之前同步执行（防首帧闪色）。
+     由后端 /ui-theme.js 路由提供，不进 Vite 产物（tests/test_ui_theme_single.py）。 -->
+<script src="/ui-theme.js"></script>
+</head>
+<body>
+<div id="app"></div>
+<script type="module" src="/src/gallery-main.ts"></script>
+</body>
+</html>

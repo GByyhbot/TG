@@ -15,7 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-TOKENS = Path(__file__).resolve().parent.parent / "app" / "static" / "tokens.css"
+TOKENS = Path(__file__).resolve().parent.parent / "frontend" / "src" / "styles" / "tokens.css"
 
 
 def _lin(channel):

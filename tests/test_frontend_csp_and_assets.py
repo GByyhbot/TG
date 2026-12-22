@@ -20,9 +20,6 @@ import urllib.error
 import urllib.request
 
 from app import static_rev
-from app.gallery_html import GALLERY_HTML
-from app.index_html import INDEX_HTML
-from app.login_html import LOGIN_HTML as TG_LOGIN_HTML
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATIC_DIR = os.path.join(ROOT, "app", "static")
@@ -35,18 +32,20 @@ def read(path):
 
 
 def page_sources():
-    """全站六个 HTML 输出：四个 .py 模板（导入时已做版本化重写）+ 两个静态页（服务时重写）。"""
-    from app.admin_web import LOGIN_HTML as ADMIN_LOGIN_HTML
-    similar = static_rev.apply(read(os.path.join(STATIC_DIR, "similar.html")))
-    trash = static_rev.apply(read(os.path.join(STATIC_DIR, "trash.html")))
-    return [
-        ("图库", GALLERY_HTML),
-        ("门户", INDEX_HTML),
-        ("TG 登录", TG_LOGIN_HTML),
-        ("控制台登录", ADMIN_LOGIN_HTML),
-        ("相似审核", similar),
-        ("回收站", trash),
-    ]
+    """仍由服务端直接输出的 HTML 与前端源码里的静态页模板，逐一过 CSP 零内联扫描。
+
+    门户 / 图库 / 控制台 / 控制台登录页（批次 1、2）的 HTML 已是 Vite 产物，既没有内联代码
+    也没有 static_rev 版本化引用：那两条口径分别由 tests/test_frontend_dist.py 与
+    frontend/scripts/check-dist.mjs 在构建产物上验。这里仍保留 TG 登录页（服务端拼装）、
+    以及四个 Vite 入口源模板（frontend/*.html）——入口模板若写了内联脚本，产物同样会被
+    CSP 拦下。
+    """
+    entries = []
+    for name in ("portal.html", "gallery.html", "admin.html", "tg-login.html"):
+        path = os.path.join(ROOT, "frontend", name)
+        if os.path.isfile(path):
+            entries.append((f"入口模板 {name}", read(path)))
+    return entries
 
 
 class NoInlineCodeTests(unittest.TestCase):
@@ -82,18 +81,36 @@ class VersionedAssetTests(unittest.TestCase):
     ASSET_URL_RE = re.compile(r'(?P<q>["\'])/(?P<name>[A-Za-z0-9._-]+\.(?:css|js))(?P<ver>\?v=[0-9a-f]{8})?(?P=q)')
 
     def test_every_asset_reference_is_hash_versioned(self):
+        """入口模板里保留了 /ui-theme.js（服务端静态路由 + static_rev 版本化），
+        模板内写不带 ?v= 由 static_rev.apply 补版本；其余入口（/src/* 由 Vite 改写）
+        不进本扫描。这里验证：经 apply 后每个 static_rev 资产引用都带 8 位 hash。"""
         for name, html in page_sources():
-            for match in self.ASSET_URL_RE.finditer(html):
+            rendered = static_rev.apply(html)
+            for match in self.ASSET_URL_RE.finditer(rendered):
                 asset = match.group("name")
+                if asset not in static_rev._ASSETS:
+                    continue
                 self.assertIsNotNone(match.group("ver"),
                                      f"{name} 引用 /{asset} 缺 ?v= 内容 hash")
-                self.assertIn(asset, static_rev._ASSETS, f"/{asset} 未纳入 static_rev 版本化名单")
+                # 原始模板允许不带版本（由 apply 补），但必须确实是 static_rev 管得到的
+            self.assertIsNotNone(static_rev.apply('/ui-theme.js'), "static_rev.apply 失效")
+
+    def test_legacy_static_pages_are_not_referenced_directly(self):
+        """旧静态页（similar.html / trash.html）与旧管理脚本已下线：模板中不得再出现。"""
+        legacy_assets = ("/similar.html", "/trash.html", "/admin.js", "/admin-tabs.js",
+                         "/admin-stats.js", "/admin-junk.js", "/admin-ai.js", "/trash.js",
+                         "/similar.js", "/tg-login.js", "/review.css")
+        for name, html in page_sources():
+            if name == "TG 登录":
+                continue  # TG 登录页由 login_html.py 拼装（独立路由 /tg/login 服务端渲染）
+            for legacy in legacy_assets:
+                self.assertNotIn(legacy, html, f"{name} 仍引用已下线的旧资产 {legacy}")
 
     def test_sw_js_is_the_deliberate_exception(self):
-        """sw.js 固定 URL（不能内容 hash），靠 no-cache 校验；注册调用在 gallery.js 里。"""
+        """sw.js 固定 URL（不能内容 hash），靠 no-cache 校验；注册调用在 gallery-main.ts 里。"""
         for name, html in page_sources():
             self.assertNotIn('"/sw.js?v=', html, f"{name} 给 sw.js 加了版本参数（会破坏注册）")
-            self.assertNotIn('"/sw.js"', html, f"{name} 直接引用了 sw.js（注册在 gallery.js）")
+            self.assertNotIn('"/sw.js"', html, f"{name} 直接引用了 sw.js（注册在入口脚本里）")
 
 
 class StaticRouteTests(unittest.TestCase):
@@ -137,16 +154,59 @@ class StaticRouteTests(unittest.TestCase):
             self.assertIn("immutable", headers.get("cache-control", ""),
                           f"/{asset} 缺 immutable 缓存头")
 
-    def test_new_phase2_assets_are_reachable(self):
-        for asset in ("gallery.css", "gallery.js", "portal.css", "portal.js",
-                      "auth.css", "tg-login.js", "review.css"):
-            self.assertIn(asset, static_rev._ASSETS, f"/{asset} 未纳入版本化名单")
+    def test_remaining_phase2_assets_are_reachable(self):
+        """批次 2 后 static 侧只剩一枚共享主题脚本（/ui-theme.js）；其余 CSS/JS 都进了
+        Vite 产物（/assets/* 自带 hash）。这里只钉名单里的资产确实可访问。"""
+        self.assertEqual(("ui-theme.js",), static_rev._ASSETS,
+                         "static_rev 名单应只剩 ui-theme.js（其余已迁入 Vite 产物）")
+        for asset in static_rev._ASSETS:
             status, _ = self._get(f"/{asset}?v={static_rev.rev(asset)}")
             self.assertEqual(200, status)
 
+    def test_legacy_admin_assets_are_gone_not_silently_empty(self):
+        """旧控制台 HTML/JS/CSS（admin.js/admin-tabs.js/similar.html/trash.html 等）已随批次 2
+        下线：既不在 static_rev 名单、也没有静态路由，请求必须真 404（`_serve_static` 对
+        缺失文件会 200+空 body，只看状态码的断言是假绿）。
+        """
+        from app.webapi import web_app
+        routes = {getattr(route, "path", "") for route in web_app.routes}
+        legacy = (
+            "admin.js", "admin-tabs.js", "admin-stats.js", "admin-junk.js", "admin-ai.js",
+            "trash.js", "similar.js", "review.css", "similar.html", "trash.html",
+            "tg-login.js",
+        )
+        for asset in legacy:
+            self.assertNotIn(asset, static_rev._ASSETS, f"{asset} 还留在 static_rev 版本化名单里")
+            self.assertNotIn("/" + asset, routes, f"/{asset} 还留着静态路由")
+            status, _ = self._get("/" + asset)
+            self.assertEqual(404, status, f"/{asset} 仍可访问（应为真 404，不能是 200+空 body）")
+        # 这些文件也已从磁盘删除
+        import os as _os
+        for name in legacy:
+            self.assertFalse(_os.path.exists(_os.path.join(STATIC_DIR, name)),
+                             f"app/static/{name} 还在磁盘上")
+
+    def test_public_page_assets_are_gone_not_silently_empty(self):
+        """门户 / 图库的 CSS、JS 已随批次 1 迁到 Vite 产物（/assets/*，文件名自带 hash）。
+
+        `_serve_static` 对缺失文件返回「200 + 空 body」，所以只看状态码的旧断言对已删除
+        的资产是假绿。这里两头钉：既不在版本化名单里、也没有残留路由，且请求真 404。
+        """
+        from app.webapi import web_app
+        routes = {getattr(route, "path", "") for route in web_app.routes}
+        for asset in ("gallery.css", "gallery.js", "portal.css", "portal.js"):
+            self.assertNotIn(asset, static_rev._ASSETS, f"{asset} 还留在 static_rev 版本化名单里")
+            self.assertNotIn("/" + asset, routes, f"/{asset} 还留着静态路由")
+            status, _ = self._get("/" + asset)
+            self.assertEqual(404, status, f"/{asset} 仍可访问（应为真 404，不能是 200+空 body）")
+
 
 class PublicPageCspTests(unittest.TestCase):
-    """公开页三路由的安全响应头（此前裸 HTMLResponse 无任何头）。"""
+    """公开页三路由的安全响应头（此前裸 HTMLResponse 无任何头）。
+
+    门户 / 图库的 HTML 现在来自 dist（app/webapi.py::_serve_dist_html），响应头仍由
+    `_PUBLIC_PAGE_HEADERS` 统一给出；产物缺失时是 503 而不是空白 200。
+    """
 
     @classmethod
     def setUpClass(cls):

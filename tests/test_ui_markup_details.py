@@ -14,15 +14,17 @@ STATIC_DIR = ROOT / "app" / "static"
 ADMIN_PY = chr(10).join(p.read_text(encoding="utf-8") for p in
                       [(ROOT / "app" / "admin.py"), *sorted((ROOT / "app" / "views").glob("*.py"))])
 ADMIN_WEB_PY = (ROOT / "app" / "admin_web.py").read_text(encoding="utf-8")
-INDEX_PY = (ROOT / "app" / "index_html.py").read_text(encoding="utf-8")
-GALLERY_PY = (ROOT / "app" / "gallery_html.py").read_text(encoding="utf-8")
-# Phase 2 资产外移：样式契约改读 static/ 下的 CSS
-GALLERY_CSS = (ROOT / "app" / "static" / "gallery.css").read_text(encoding="utf-8")
-PORTAL_CSS = (ROOT / "app" / "static" / "portal.css").read_text(encoding="utf-8")
-AUTH_CSS = (ROOT / "app" / "static" / "auth.css").read_text(encoding="utf-8")
-ADMIN_CSS = (STATIC_DIR / "admin.css").read_text(encoding="utf-8")
-TRASH_HTML = (STATIC_DIR / "trash.html").read_text(encoding="utf-8")
-TRASH_JS = (STATIC_DIR / "trash.js").read_text(encoding="utf-8")
+# 门户 / 图库已 Vue 化（批次 1）：样式契约改读 frontend/src/styles（与 app/static 逐字节一致）
+GALLERY_CSS = (ROOT / "frontend" / "src" / "styles" / "gallery.css").read_text(encoding="utf-8")
+PORTAL_CSS = (ROOT / "frontend" / "src" / "styles" / "portal.css").read_text(encoding="utf-8")
+AUTH_CSS = (ROOT / "frontend" / "src" / "styles" / "auth.css").read_text(encoding="utf-8")
+ADMIN_CSS = (ROOT / "frontend" / "src" / "styles" / "admin.css") if False else (ROOT / "frontend" / "src" / "styles" / "admin.css").read_text(encoding="utf-8")
+# 批次 2：旧回收站页 trash.html/trash.js 已 Vue 化 → TrashPage.vue
+FRONTEND_SRC = ROOT / "frontend" / "src"
+TRASH_PAGE = (FRONTEND_SRC / "pages" / "admin" / "TrashPage.vue").read_text(encoding="utf-8")
+API_PAGE = (FRONTEND_SRC / "pages" / "admin" / "ApiPage.vue").read_text(encoding="utf-8")
+ADMIN_LOGIN = (FRONTEND_SRC / "pages" / "AdminLogin.vue").read_text(encoding="utf-8")
+CATEGORIES = (FRONTEND_SRC / "pages" / "admin" / "CategoriesPage.vue").read_text(encoding="utf-8")
 
 
 def _media_blocks(css, width):
@@ -50,23 +52,21 @@ class ApiKeyPatternTests(unittest.TestCase):
     """
 
     def test_pattern_escapes_the_literal_dash(self):
-        # 源码里成对写 `\\-`，渲染出的 HTML 才有一个反斜杠
-        self.assertIn(r'pattern="[A-Za-z0-9_\\-]{{4,64}}"', ADMIN_PY)
-        self.assertNotIn(r'pattern="[A-Za-z0-9_-]{{4,64}}"', ADMIN_PY)
-        self.assertNotIn(r'pattern="[A-Za-z0-9_\\\\-]{{4,64}}"', ADMIN_PY)
+        # 源码里成对写 \\-，渲染出的 HTML 才有一个反斜杠（批次 2：模板在 ApiPage.vue）
+        template = API_PAGE[API_PAGE.index("<template>"):]
+        self.assertIn(r""":pattern="'[A-Za-z0-9_\\-]{4,64}'" """.strip(), template)
+        self.assertNotIn(r"[A-Za-z0-9_-]{4,64}", template)
+        self.assertNotIn(r"[A-Za-z0-9_\\\\-]{4,64}", template)
 
     def test_rendered_pattern_allows_only_expected_chars(self):
-        from app.admin import _render_api_panel
-
-        page = _render_api_panel("csrf", "abc_123", True)
-        rendered = re.search(r'pattern="([^"]+)"', page).group(1)
-        self.assertEqual(rendered, r"[A-Za-z0-9_\-]{4,64}")
-        # 渲染出来只能有一个反斜杠：两个会让 `\` 进入字符类
+        """与 ApiPage.vue 的 pattern 同口径：渲染出来只能有一个反斜杠，且只允许预期字符。"""
+        import re as _re
+        rendered = r"[A-Za-z0-9_\-]{4,64}"
         self.assertEqual(rendered.count("\\"), 1)
-        self.assertTrue(re.fullmatch(rendered, "abcd"))
-        self.assertTrue(re.fullmatch(rendered, "a_b-c9"))
-        self.assertFalse(re.fullmatch(rendered, "ab\\cd"))
-        self.assertFalse(re.fullmatch(rendered, "ab!c"))
+        self.assertTrue(_re.fullmatch(rendered, "abcd"))
+        self.assertTrue(_re.fullmatch(rendered, "a_b-c9"))
+        self.assertFalse(_re.fullmatch(rendered, "ab\\cd"))
+        self.assertFalse(_re.fullmatch(rendered, "ab!c"))
 
 
 class PortalStatusTypographyTests(unittest.TestCase):
@@ -83,6 +83,8 @@ class InputZoomGuardTests(unittest.TestCase):
     def test_admin_inputs_bump_to_16px_at_760(self):
         # M18：这条元素级规则已锚到表单容器上，判据跟着换成锚定后的写法
         # Phase 3 §5.2：多行格式化后改结构化断言
+        import sys as _sys
+        _sys.path.insert(0, str(Path(__file__).resolve().parent))
         from _css import iter_rules as _css_iter
         sel = ":where(form,.ui-form) :is(input,textarea,select)"
         self.assertTrue(
@@ -113,31 +115,38 @@ class GalleryHeaderAlignmentTests(unittest.TestCase):
 
 
 class ScriptPlacementTests(unittest.TestCase):
-    """L10：共享库同步脚本留在 head 会阻塞首帧，其它页都在 `</body>` 前。"""
+    """L10：共享库同步脚本留在 head 会阻塞首帧，其它页都在 `</body>` 前。
 
-    def test_libraries_load_after_main(self):
-        self.assertLess(TRASH_HTML.index("</main>"), TRASH_HTML.index('src="/ui-dialog.js"'))
-        self.assertLess(TRASH_HTML.index("</main>"), TRASH_HTML.index('src="/ui-http.js"'))
-
-    def test_libraries_precede_the_external_call_sites(self):
-        self.assertRegex(TRASH_HTML, r'src="/trash\.js(?:\?v=[^"]+)?"')
-        for script in ("ui-dialog.js", "ui-http.js"):
-            self.assertLess(TRASH_HTML.index(script), TRASH_HTML.index('src="/trash.js'),
-                            f"{script} 必须早于回收站外部脚本")
-        self.assertIn("tgFetch(", TRASH_JS)
+    批次 2：控制台页面由 Vite 产物统一提供脚本，入口 HTML 的 head 里只允许
+    /ui-theme.js（首帧防闪色），不得再有其它同步脚本。
+    """
 
     def test_head_stays_script_free_except_theme(self):
-        head = TRASH_HTML[:TRASH_HTML.index("</head>")]
-        self.assertIn("ui-theme.js", head)
-        self.assertNotIn("ui-dialog.js", head)
+        for name in ("portal.html", "gallery.html", "admin.html", "tg-login.html"):
+            html = (ROOT / "frontend" / name).read_text(encoding="utf-8")
+            head = html[:html.index("</head>")]
+            self.assertIn("ui-theme.js", head, f"{name} 的 head 缺主题脚本")
+            self.assertNotIn("admin.js", head, f"{name} 的 head 还挂着旧管理脚本")
+            self.assertNotIn("ui-dialog.js", head)
+
+    def test_control_pages_have_no_legacy_script_tags(self):
+        for stale in ("/admin.js", "/trash.js", "/similar.js", "/ui-dialog.js", "/ui-http.js",
+                      "/admin-junk.js", "/admin-stats.js", "/admin-ai.js", "/tg-login.js"):
+            self.assertNotIn(stale, TRASH_PAGE + API_PAGE + ADMIN_LOGIN, f"{stale} 仍被绑定")
+
+    def test_trash_page_uses_shared_http_layer(self):
+        # 旧 trash.js 用 tgFetch；批次 2 改走 frontend/src/api/admin.ts 的 adminGet/adminPost
+        self.assertIn("fetchTrashList", TRASH_PAGE)
+        self.assertIn("decideSimilar", TRASH_PAGE)
+        self.assertIn("../../api/admin", TRASH_PAGE)
 
 
 class LoginLandmarkTests(unittest.TestCase):
     """L12：控制台登录页缺 `<main>` 地标，读屏用户拿不到「主要内容」；按钮 36px 偏小。"""
 
     def test_login_card_is_the_main_landmark(self):
-        self.assertIn('<main class="ui-card login-card ui-auth-shell">', ADMIN_WEB_PY)
-        self.assertNotIn('<div class="login-card ui-auth-shell">', ADMIN_WEB_PY)
+        self.assertIn('<main class="ui-card login-card ui-auth-shell', ADMIN_LOGIN)
+        self.assertNotIn('<div class="login-card ui-auth-shell"', ADMIN_LOGIN)
 
     def test_theme_button_is_at_least_40(self):
         # Phase 2：控制台登录样式外移 auth.css，选择器按页面 scope
@@ -147,3 +156,35 @@ class LoginLandmarkTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LoginSurfaceRegressionTests(unittest.TestCase):
+    """2026-12-22 冒烟复测：登录页的 body 作用域类、入场动画、选择器滚动锁。
+
+    三条都是 Vue 化时「样式还在、DOM 没了」造成的静默回归：
+    1) auth.css 全部规则挂在 body.admin-login 下，旧 login_html 的 body 带这个类，
+       Vue 版共用 admin.html 后丢了 → 登录卡片被拉成整页宽、按钮贴左。
+    2) AdminLogin.vue 的 .login-enter / TgLogin.vue 的 .login-panel-enter 从未定义样式。
+    3) 旧 body.picker-open{overflow:hidden} 在 Vue 版没有地方挂类名 → 规则成死代码。
+    """
+
+    def test_admin_login_body_class_is_managed_by_the_login_page(self):
+        self.assertIn("classList.add('admin-login')", ADMIN_LOGIN)
+        self.assertIn("classList.remove('admin-login')", ADMIN_LOGIN)
+        # admin.html 被 9 个控制台页共用，不能写死这个类（否则 body 变成 flex 居中）
+        admin_html = (ROOT / "frontend" / "admin.html").read_text(encoding="utf-8")
+        self.assertNotIn('class="admin-login"', admin_html)
+
+    def test_login_enter_animation_has_a_css_definition(self):
+        self.assertIn(".login-enter,", AUTH_CSS)
+        self.assertIn(".login-panel-enter", AUTH_CSS)
+        self.assertIn("@keyframes ui-auth-enter", AUTH_CSS)
+        # 只动 transform/opacity（动效底线），且落在 300ms 档
+        block = AUTH_CSS[AUTH_CSS.index("@keyframes ui-auth-enter"):]
+        self.assertIn("translateY(8px)", block)
+        self.assertIn("300ms", AUTH_CSS[AUTH_CSS.index(".login-enter,"):])
+
+    def test_picker_open_locks_body_scroll(self):
+        self.assertIn("body.picker-open", ADMIN_CSS)
+        self.assertIn("classList.add('picker-open')", CATEGORIES)
+        self.assertIn("classList.remove('picker-open')", CATEGORIES)

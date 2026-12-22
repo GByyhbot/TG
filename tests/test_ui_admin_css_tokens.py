@@ -18,7 +18,7 @@ from _css import iter_rules, rules_of
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-ADMIN_CSS = (ROOT / "app" / "static" / "admin.css").read_text(encoding="utf-8")
+ADMIN_CSS = (ROOT / "frontend" / "src" / "styles" / "admin.css").read_text(encoding="utf-8")
 
 COMMENT_RE = re.compile(r"/\*.*?\*/", re.S)
 
@@ -32,7 +32,10 @@ FALLBACK_RE = re.compile(r"var\(\s*(--[a-zA-Z0-9-]+)\s*,\s*((?:[^()]|\([^()]*\))
 # M20：`--pct` / `--barh` / `--tint` 不是令牌，是 markup 用 `style="--pct:37%"` 投进 CSS 的
 # 数据。元素没带数据时必须有兜底（否则整条 var() 失效，进度条会占满整条轨道），
 # 所以这三个名字豁免「禁止回退值」——但豁免只针对非令牌，回退里同样不许出现字面色。
-DATA_VARS = {"--pct", "--barh", "--tint"}
+# 批次 2 新增的动效变量（ui-motion skill 实现）：--i（播放顺序）/ --len（描边总长）/
+# --w（毛毛虫指示条宽）/ --left（指示条偏移）是组件经 style 投进来的数据变量，同样必须
+# 带「非颜色」兜底，豁免口径与 M20 一致。
+DATA_VARS = {"--pct", "--barh", "--tint", "--i", "--len", "--w", "--left"}
 NON_COLOR_FALLBACK = re.compile(r"^[\d.]+(?:%|px|em|rem|s|ms)?$|^var\(--[a-z0-9-]+\)$")
 
 

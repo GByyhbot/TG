@@ -40,20 +40,24 @@ class InferenceFallbackObservabilityTests(unittest.TestCase):
             self.assertTrue(info['last_fallback_at'])
             self.assertIn('测试故障 B', info['last_error'] if 'last_error' in info else model_runtime._GPU_STATE['last_error'])
 
+    def _dashboard(self):
+        # 批次 2：概览卡在 DashboardPage.vue 的 inference computed 里（旧 render_page 已下线）
+        return (Path(__file__).resolve().parent.parent / "frontend" / "src" / "pages" / "admin"
+                / "DashboardPage.vue").read_text(encoding="utf-8")
+
     def test_console_card_shows_fallback_count(self):
-        from app.admin import render_page
-        page = render_page('token', status={
-            'healthy': True, 'inference_backend': 'ort-cpu',
-            'inference_fallback_count': 3, 'inference_last_fallback': '2026-11-22 01:00:00',
-        })
-        self.assertIn('GPU 回退 3 次 · CLIP·NudeNet · OCR：CPU', page)
-        self.assertIn('最近 2026-11-22 01:00:00', page)
-        self.assertIn('title="GPU 回退 3 次，最近 2026-11-22 01:00:00', page)
+        src = self._dashboard()
+        self.assertIn("GPU 回退 ${fbCount} 次 · CLIP·NudeNet · OCR：CPU", src)
+        self.assertIn("最近 ${d.inference_last_fallback}", src)
+        self.assertIn("GPU 回退 ${fbCount} 次 · CLIP·NudeNet · OCR：CPU（设计固定）", src)
+        self.assertIn("inference_fallback_count", src)
 
     def test_console_card_plain_when_no_fallback(self):
-        from app.admin import render_page
-        page = render_page('token', status={'healthy': True, 'inference_backend': 'ov-gpu'})
-        self.assertNotIn('GPU 回退', page)
+        src = self._dashboard()
+        self.assertIn("const showRetry = fbCount > 0 || cooldown > 0 || (!gpuReady && backend !== 'ov-gpu')",
+                      src)
+        self.assertIn("GPU 回退", src)  # 仅 fbCount > 0 分支里出现
+        self.assertNotIn("GPU 回退 0", src)
 
 
 class SimilarReviewConnectionReuseTests(unittest.TestCase):

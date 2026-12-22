@@ -1,0 +1,38 @@
+{
+  "extends": [
+    "stylelint-config-standard"
+  ],
+  "rules": {
+    "comment-empty-line-before": null,
+    "custom-property-empty-line-before": null,
+    "declaration-empty-line-before": null,
+    "declaration-block-no-redundant-longhand-properties": null,
+    "no-descending-specificity": null,
+    "no-duplicate-selectors": null,
+    "rule-empty-line-before": null,
+    "shorthand-property-no-redundant-values": null,
+    "value-keyword-case": null,
+    "selector-class-pattern": null,
+    "selector-not-notation": null,
+    "media-feature-range-notation": null,
+    "font-family-no-missing-generic-family-keyword": null,
+    "alpha-value-notation": null,
+    "color-function-notation": null,
+    "import-notation": null,
+    "length-zero-no-unit": null,
+    "declaration-property-value-no-unknown": null,
+    "property-no-vendor-prefix": null,
+    "at-rule-no-vendor-prefix": null,
+    "selector-no-vendor-prefix": null,
+    "value-no-vendor-prefix": null,
+    "media-query-no-invalid": null,
+    "at-rule-empty-line-before": null,
+    "selector-attribute-quotes": null,
+    "keyframes-name-pattern": null,
+    "font-family-name-quotes": null,
+    "color-function-alias-notation": null,
+    "property-no-deprecated": null,
+    "selector-id-pattern": null,
+    "block-no-empty": null
+  }
+}

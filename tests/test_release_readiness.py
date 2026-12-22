@@ -264,7 +264,12 @@ class StageArtifactTests(unittest.TestCase):
         return staged, root_files
 
     def _visible_in_candidate(self):
-        """stage 里的文件在候选镜像中的可见途径：通用挂载 / 构建时 COPY / validate 单独挂载。"""
+        """stage 里的文件在候选镜像中的可见途径：通用挂载 / 构建时 COPY / validate 单独挂载。
+
+        批次 0 起 stage 里多了子目录工件（frontend/…）。通用挂载循环是 `[ -f ]` + `basename`，
+        对子目录工件根本不成立——「名字不在跳过清单里就算可见」会把它们**恒真**判成可见，
+        所以子目录必须另有显式途径（Dockerfile 的 COPY、release.sh 的目录挂载或 docs/*.md）。
+        """
         script = _text(os.path.join(ROOT, "release.sh"))
         dockerfile = _text(os.path.join(ROOT, "Dockerfile"))
         skipped = re.search(r'case "\$\(basename "\$artifact"\)" in\s+(.*?)\)', script, re.S)
@@ -274,13 +279,22 @@ class StageArtifactTests(unittest.TestCase):
         visible, unmounted = set(), set()
         for artifact in sorted(staged):
             name = os.path.basename(artifact)
+            if "/" in artifact:
+                top = artifact.split("/", 1)[0]
+                if '-v "$STAGE/%s:/app/%s' % (top, top) in script:
+                    visible.add(artifact)
+                elif top == "docs" and name.endswith(".md") and '"$STAGE"/docs/*.md' in script:
+                    visible.add(artifact)
+                elif "COPY %s /app/%s" % (top, top) in dockerfile:
+                    visible.add(artifact)
+                else:
+                    unmounted.add(artifact)
+                continue
             if name not in blocked:
                 visible.add(artifact)
             elif "COPY %s /app/%s" % (name, name) in dockerfile:
                 visible.add(artifact)
             elif '-v "$STAGE/%s:/app/%s' % (name, name) in script:
-                visible.add(artifact)
-            elif artifact.startswith("docs/") and '"$STAGE"/docs/*.md' in script:
                 visible.add(artifact)
             else:
                 unmounted.add(artifact)
@@ -338,6 +352,11 @@ class StageArtifactTests(unittest.TestCase):
         visible, _, _, _ = self._visible_in_candidate()
         self.assertIn("config.example.yaml", visible, "通用挂载途径算不出来的话，第一条断言恒真")
         self.assertIn("requirements.txt", visible, "requirements.txt 靠 Dockerfile 的 COPY 才算可见")
+        # 子目录工件不能靠「名字不在跳过清单里」蒙混过关：frontend/ 靠 release.sh 的目录挂载，
+        # app/ 靠 Dockerfile 的 COPY；判定一旦退回旧写法，下面这两条会同时恒真。
+        self.assertIn("frontend/package.json", visible, "frontend/ 的目录挂载没被认出来")
+        self.assertIn("app/webapi.py", visible, "app/ 的 COPY 途径没被认出来")
+        self.assertIn("docs/OPERATIONS.md", visible, "docs/*.md 挂载没被认出来")
 
 
 class RequirementPinTests(unittest.TestCase):
@@ -428,6 +447,22 @@ class ReleaseShellHygieneTests(unittest.TestCase):
                       '设备清单要进发布日志，否则又回到「CPU 通过 = 一切正常」')
         self.assertIn('|| GPU_PROBE=', self.SCRIPT,
                       '探针故障不该卡住一次代码发布，但要留下原因')
+
+    def test_release_syncs_frontend_back_to_the_project_dir(self):
+        """--switch 成功的源码回写必须包含 frontend/（否则下一轮 collect 拿到旧前端）。
+
+        2026-12-22 前端 Vue 化后发现：release.py::collect() 已把 frontend/ 纳入上传清单，
+        但 release.sh 的 cp -a 回写只写了 app/ 与两个根文件 —— 镜像内是新产物，
+        $PROJECT_DIR/frontend 却是旧的；下一轮发布 collect 旧源码，构建出旧界面。
+        """
+        self.assertIn('cp -a "$STAGE/frontend/." "$PROJECT_DIR/frontend/"', self.SCRIPT)
+        # 回写只能在 STAGE != PROJECT_DIR 分支里（本地直接对项目目录跑时无需 cp）：
+        # 从分支起始行往下数到独立的 `fi` 行，而不是字符串首遇的 'fi'（注释里就有 frontend）。
+        lines = self.SCRIPT.splitlines()
+        start = next(i for i, l in enumerate(lines) if 'Keep the source checkout consistent' in l)
+        end = next(i for i in range(start, len(lines)) if lines[i].strip() == 'fi')
+        branch = '\n'.join(lines[start:end])
+        self.assertIn('$STAGE/frontend', branch)
 
     def test_scanner_is_not_vacuous(self):
         sample = ('  MEMORY=$(compose config)\n  FOO=2\n  bar "$FOO"\n  baz ${FOO}x\n'

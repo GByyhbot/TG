@@ -32,7 +32,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SW_JS = os.path.join(ROOT, "app", "static", "sw.js")
 WEBAPI_PY = os.path.join(ROOT, "app", "webapi.py")
-GALLERY_JS = os.path.join(ROOT, "app", "static", "gallery.js")
+# 图库已 Vue 化（批次 1）：注册调用在 frontend/src/gallery-main.ts
+GALLERY_MAIN = os.path.join(ROOT, "frontend", "src", "gallery-main.ts")
 
 from app.webapi import web_app  # noqa: E402
 
@@ -136,7 +137,7 @@ class ServiceWorkerRouteTests(unittest.TestCase):
 
     def test_registration_matches_route(self):
         registered = re.findall(r"""navigator\.serviceWorker\.register\(\s*['"]([^'"]+)""",
-                                read(GALLERY_JS))
+                                read(GALLERY_MAIN))
         self.assertEqual(["/sw.js"], registered)
         paths = {getattr(r, "path", None) for r in web_app.routes}
         self.assertIn("/sw.js", paths)

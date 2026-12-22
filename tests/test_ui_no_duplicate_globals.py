@@ -19,9 +19,9 @@ APP_DIR = ROOT / "app"
 
 # 全局选择器 -> 唯一允许定义它的文件（相对仓库根，POSIX 分隔符）
 GLOBAL_SELECTORS = {
-    "[hidden]": "app/static/ui.css",
-    ":focus-visible": "app/static/tokens.css",
-    ".sr-only": "app/static/tokens.css",
+    "[hidden]": "frontend/src/styles/ui.css",
+    ":focus-visible": "frontend/src/styles/tokens.css",
+    ".sr-only": "frontend/src/styles/tokens.css",
 }
 
 STYLE_RE = re.compile(r"<style[^>]*>(.*?)</style>", re.S | re.I)
@@ -34,7 +34,9 @@ def _css_sources():
     否则 `@media(...)` 的块体配对会被成对花括号带偏。
     """
     sources = []
-    for css in sorted(STATIC_DIR.glob("*.css")):
+    # 批次 2：控制台 / 登录页样式表已迁入 frontend/src/styles（Vite 产物），
+    # app/static 下只剩两枚脚本；样式扫描口径改为「前端样式表 + app 的 .py 模板」。
+    for css in sorted((ROOT / "frontend" / "src" / "styles").glob("*.css")):
         sources.append((css.relative_to(ROOT).as_posix(), css.read_text(encoding="utf-8")))
     for py in sorted(APP_DIR.glob("*.py")):
         text = py.read_text(encoding="utf-8")
@@ -91,7 +93,7 @@ class GlobalRuleSingleSourceTests(unittest.TestCase):
         blocks = []
         for name, css in self.sources:
             blocks += [name] * len(re.findall(r"@media[^{}]*prefers-reduced-motion", _normalize(css)))
-        self.assertEqual(blocks, ["app/static/tokens.css"],
+        self.assertEqual(blocks, ["frontend/src/styles/tokens.css"],
                          f"prefers-reduced-motion 只允许 tokens.css 一份，实际：{blocks}")
 
     def test_scoped_hidden_rules_stay_allowed(self):
@@ -111,15 +113,17 @@ class DeletedCopiesTests(unittest.TestCase):
     """M22 删掉的四处副本，防止下一次「顺手补一份」把它们写回来。"""
 
     def test_admin_css_has_no_copied_globals(self):
-        css = (STATIC_DIR / "admin.css").read_text(encoding="utf-8")
+        css = (ROOT / "frontend" / "src" / "styles" / "admin.css").read_text(encoding="utf-8")
         selectors = _rule_selectors(css)
         for token in (".sr-only", ":focus-visible", "[hidden]"):
             self.assertNotIn(token, selectors, f"admin.css 里又出现了全局 {token} 规则")
         self.assertNotIn("prefers-reduced-motion", css, "reduced-motion 归 tokens.css 一份")
 
     def test_login_page_has_no_copied_hidden(self):
-        text = (APP_DIR / "login_html.py").read_text(encoding="utf-8")
-        self.assertNotIn("[hidden]{display:none!important}", text)
+        """登录页（旧 login_html.py → 现 AdminLogin.vue / TgLogin.vue）不得复制全局 [hidden] 规则。"""
+        for name in ("AdminLogin.vue", "TgLogin.vue"):
+            text = (ROOT / "frontend" / "src" / "pages" / name).read_text(encoding="utf-8")
+            self.assertNotIn("[hidden]{display:none!important}", text, f"{name} 又抄了一份全局 [hidden]")
 
 
 if __name__ == "__main__":

@@ -135,6 +135,39 @@ class BuildContextTests(unittest.TestCase):
         self.assertFalse(docker_excluded('app/main.py', self.docker))
 
 
+class FrontendBuildContextTests(unittest.TestCase):
+    """批次 0：frontend/ 的源码要进构建上下文（Dockerfile 的 fe 阶段），依赖与本地产物不进。
+
+    反向的坑有两种：`frontend/` 被整目录排掉 → fe 阶段 COPY 不到源码，构建期才炸；
+    以及宿主机 `node_modules` / 本地 `dist` 跟着进上下文 → 构建上下文暴涨，还会把
+    宿主架构的二进制依赖塞进 `npm ci` 之后的层里。
+    """
+
+    def setUp(self):
+        self.docker = list_entries((ROOT / '.dockerignore').read_text(encoding='utf-8'))
+        self.git = list_entries((ROOT / '.gitignore').read_text(encoding='utf-8'))
+        self.sources = [source.strip('/') for source in
+                        copy_sources((ROOT / 'Dockerfile').read_text(encoding='utf-8'))]
+
+    def test_fe_stage_copies_the_frontend_sources(self):
+        for needed in ('frontend/package.json', 'frontend/package-lock.json', 'frontend'):
+            self.assertIn(needed, self.sources, 'Dockerfile 的 fe 阶段不再 COPY %s' % needed)
+            self.assertFalse(docker_excluded(needed, self.docker),
+                             '%s 被 .dockerignore 排掉了，fe 阶段构建期才会发现' % needed)
+
+    def test_node_modules_and_local_dist_stay_out(self):
+        for target, sample in (('frontend/node_modules', 'frontend/node_modules/vue/package.json'),
+                               ('frontend/dist', 'frontend/dist/portal.html')):
+            self.assertTrue(docker_excluded(sample, self.docker),
+                            '%s 仍会进构建上下文' % sample)
+            self.assertTrue(covered(self.git, target), '%s 仍会被 git 带走' % target)
+
+    def test_matcher_flags_a_frontend_source_that_gets_excluded(self):
+        # 反证：把 frontend/ 整目录排掉，可达性检查必须变红。
+        self.assertTrue(docker_excluded('frontend/src/portal-main.ts', self.docker + ['frontend/']))
+        self.assertFalse(docker_excluded('frontend/src/portal-main.ts', self.docker))
+
+
 class VendorAsymmetryTests(unittest.TestCase):
     def test_vendor_is_ignored_by_git_but_not_by_docker(self):
         docker = list_entries((ROOT / '.dockerignore').read_text(encoding='utf-8'))

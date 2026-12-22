@@ -87,6 +87,10 @@ validate_phase() {
   for artifact in "$STAGE"/docs/*.md; do
     [ -f "$artifact" ] && ROOT_MOUNTS+=(-v "$artifact:/app/docs/$(basename "$artifact"):ro")
   done
+  # frontend/ 是目录，上面的 `[ -f ]` 循环挂不到它；tests/ 的前端守卫（CSS/导航口径一致性）
+  # 直接读 frontend/src，镜像里读不到就会 FileNotFoundError（tests/test_release_readiness.py 钉住）。
+  # 注意只读挂载：镜像里的 /app/dist 是构建期产物，不能被 stage 覆盖。
+  [ -d "$STAGE/frontend" ] && ROOT_MOUNTS+=(-v "$STAGE/frontend:/app/frontend:ro")
   docker run --rm --network none --read-only --memory "$VALIDATE_MEM" --memory-swap "$VALIDATE_MEM" --cpus 2 --tmpfs /tmp:size=64m \
     -e TG_DATA_DIR=/tmp/tg-test -e TG_CONFIG=/tmp/no-config.yaml \
     -v "$STAGE/tests:/app/tests:ro" -v "$STAGE/release.py:/app/release.py:ro" -v "$STAGE/release.sh:/app/release.sh:ro" \
@@ -158,6 +162,10 @@ switch_phase() {
   if [ "$STAGE" != "$PROJECT_DIR" ]; then
     cp -a "$STAGE/app/." "$PROJECT_DIR/app/"
     cp "$STAGE/Dockerfile" "$STAGE/requirements.txt" "$PROJECT_DIR/"
+    # frontend/ 也要回写：下次发布的 collect() 从 $PROJECT_DIR/frontend 收集源码（镜像的
+    # fe 阶段据此重建 dist）。不同步的话 NAS 上永远是旧前端，下轮发布又构建出旧界面。
+    # 只回写源码 —— node_modules/dist 不在上传清单里，也不该被 stage 覆盖。
+    [ -d "$STAGE/frontend" ] && { mkdir -p "$PROJECT_DIR/frontend"; cp -a "$STAGE/frontend/." "$PROJECT_DIR/frontend/"; }
   fi
   printf '%s\n' "$CANDIDATE" > "$STAGE/deployed-image.txt"
   trap - ERR

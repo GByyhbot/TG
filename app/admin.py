@@ -126,48 +126,11 @@ def _threshold_value(raw):
     return value
 
 
-# ── Phase 3 视图层 re-export ──
-# 渲染函数按页拆到 app/views/（shell/dashboard/categories/ai/tools），
-# 这里原样再导出，维持 `from .admin import render_*` 的既有 import 面貌。
-from .views import (  # noqa: E402,F401
-    BACKEND_TEXT_MAP,
-    ADMIN_CSS_VERSION,
-    ADMIN_DIALOG_JS_VERSION,
-    ADMIN_JS_VERSION,
-    ADMIN_TABS_JS_VERSION,
-    TOKENS_CSS_VERSION,
-    UI_CSS_VERSION,
-    UI_HTTP_JS_VERSION,
-    UI_THEME_JS_VERSION,
-    _build_category_rows,
-    _category_row_html,
-    _confirm_attr,
-    _field_mark,
-    _read_public_api_key,
-    _render_api_panel,
-    _render_categories_section,
-    _render_cleanup_section,
-    _render_dashboard,
-    _rule_value,
-    backend_text,
-    esc,
-    field_error_attrs,
-    parse_field_error,
-    page_script,
-    render_ai_classify_page,
-    render_ai_queue,
-    render_ai_validation_section,
-    render_api_page,
-    render_categories_page,
-    render_export_page,
-    render_field_error,
-    render_junk_page,
-    render_navigation,
-    render_notice,
-    render_page,
-    render_shell,
-    render_stats_page,
-)
+# ── 视图层残留（批次 2：控制台 HTML 已 Vue 化，旧 render_* 全部下线） ──
+# 仅保留后端仍在用的纯数据小工具（公开随机图 API 密钥读取）：
+#   - 公开图 API 校验在 app/webapi.py，管理台展示在 admin_web.py::admin_api_panel。
+# app/views/* 与 app/login_html.py 已随批次 2 删除，不再 re-export 渲染函数。
+from .views.tools import _read_public_api_key  # noqa: E402,F401
 
 
 class AdminServer:

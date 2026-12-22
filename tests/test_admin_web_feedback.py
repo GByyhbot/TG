@@ -1,5 +1,6 @@
 import asyncio
 import unittest
+from pathlib import Path
 
 
 class _Server:
@@ -75,11 +76,16 @@ class AdminFeedbackTests(unittest.IsolatedAsyncioTestCase):
         self.router = build_admin_router(_Server())
 
     async def test_saved_categories_show_success_on_original_page(self):
+        """批次 2：页面壳不再承载提示文案（Vue 前端用 notify.ok 渲染），
+        GET 只回已登录应用壳；「保存成功」文案在前端 CategoriesPage.vue 的 doSave 里。"""
         endpoint = _endpoint(self.router, "/admin/categories", "GET")
         result = endpoint(_request("/admin/categories", query="saved=1"))
         response = await result if asyncio.iscoroutine(result) else result
         self.assertEqual(response.status_code, 200)
-        self.assertIn("配置已保存并应用。", response.body.decode("utf-8"))
+        self.assertIn('data-auth="session"', response.body.decode("utf-8"))
+        page = (Path(__file__).resolve().parent.parent / "frontend" / "src" / "pages" / "admin"
+                / "CategoriesPage.vue").read_text(encoding="utf-8")
+        self.assertIn("notify.ok(res.message || '配置已保存并应用。')", page)
 
     async def test_ai_validation_form_error_returns_to_validation_section(self):
         endpoint = _endpoint(self.router, "/admin/ai-classify/validation/generate", "POST")

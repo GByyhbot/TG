@@ -19,33 +19,21 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 UI_THEME = ROOT / 'app' / 'static' / 'ui-theme.js'
-ADMIN_TABS = ROOT / 'app' / 'static' / 'admin-tabs.js'
 
-# 全部带主题按钮的页面来源（Python 模板 + 静态 HTML）
-
-class _PageText:
-    """拆分后的 admin 渲染源（admin.py + views/*.py）按单一页面口径断言。"""
-    def __init__(self, name, paths):
-        self._name = name
-        self._text = chr(10).join(p.read_text(encoding="utf-8-sig") for p in paths)
-    @property
-    def name(self):
-        return self._name
-    def read_text(self, *args, **kwargs):
-        return self._text
-
-_ADMIN_VIEWS = [ROOT / 'app' / 'admin.py', *sorted(p for p in (ROOT / 'app' / 'views').glob('*.py') if p.name != '__init__.py')]
-PAGES = [
-    _PageText('admin.py+views', _ADMIN_VIEWS),
-    ROOT / 'app' / 'admin_web.py',
-    ROOT / 'app' / 'gallery_html.py',
-    ROOT / 'app' / 'index_html.py',
-    ROOT / 'app' / 'login_html.py',
-    ROOT / 'app' / 'static' / 'similar.html',
-    ROOT / 'app' / 'static' / 'trash.html',
+# 批次 2：控制台 9 页 + 登录页已 Vue 化，全部页面（含控制台）的 <head> 契约都落在
+# Vite 入口 HTML（产物逐字继承）。旧的 admin.py/views/login_html.py/similar.html/trash.html
+# 与 static 下的 admin-tabs.js 均已下线。
+PAGES = []
+FRONTEND_ENTRIES = [
+    ROOT / 'frontend' / 'portal.html',
+    ROOT / 'frontend' / 'gallery.html',
+    ROOT / 'frontend' / 'admin.html',
+    ROOT / 'frontend' / 'tg-login.html',
 ]
+FRONTEND_SOURCES = sorted(p for p in (ROOT / 'frontend' / 'src').rglob('*')
+                          if p.suffix in ('.ts', '.vue'))
 
-SCANNED_SUFFIXES = ('.py', '.html', '.js')
+SCANNED_SUFFIXES = ('.py', '.html', '.js', '.ts', '.vue')
 
 
 def _read(path):
@@ -53,13 +41,17 @@ def _read(path):
 
 
 def _page_scripts():
-    """扫描范围内的页面/脚本文件（排除 ui-theme.js 自身与缓存目录）。"""
-    for path in sorted((ROOT / 'app').rglob('*')):
-        if not path.is_file() or path.suffix not in SCANNED_SUFFIXES:
-            continue
-        if '__pycache__' in path.parts or path == UI_THEME:
-            continue
-        yield path
+    """扫描范围内的页面/脚本文件（排除 ui-theme.js 自身与缓存目录）。
+
+    frontend/ 也在扫描范围内：公开页同样不许自己读写 tg-theme。
+    """
+    for root in (ROOT / 'app', ROOT / 'frontend' / 'src'):
+        for path in sorted(root.rglob('*')):
+            if not path.is_file() or path.suffix not in SCANNED_SUFFIXES:
+                continue
+            if '__pycache__' in path.parts or 'node_modules' in path.parts or path == UI_THEME:
+                continue
+            yield path
 
 
 class UiThemeSingleSourceTests(unittest.TestCase):
@@ -80,6 +72,18 @@ class UiThemeSingleSourceTests(unittest.TestCase):
                 self.assertNotIn('</head>', window.split('tokens.css')[0],
                                  f'{path.name} ui-theme.js 不在 head 内，首帧可能闪色')
 
+    def test_public_entries_load_ui_theme_in_head_before_the_module_script(self):
+        """门户 / 图库：ui-theme.js 必须在 head 里、且早于任何模块脚本与样式表。"""
+        for path in FRONTEND_ENTRIES:
+            text = _read(path)
+            head = text[:text.index('</head>')]
+            self.assertIn('<script src="/ui-theme.js"></script>', head, f'{path.name} 未引入 ui-theme.js')
+            theme_at = head.index('<script src="/ui-theme.js">')
+            for marker in ('<script type="module"', '<link rel="stylesheet"'):
+                if marker in head:
+                    self.assertLess(theme_at, head.index(marker),
+                                    f'{path.name} 的 ui-theme.js 晚于 {marker}，首帧可能闪色')
+
     def test_pages_no_longer_touch_theme_themselves(self):
         forbidden = [
             (r'dataset\.theme\s*=', '页面自行写 data-theme'),
@@ -87,8 +91,10 @@ class UiThemeSingleSourceTests(unittest.TestCase):
             (r'getElementById\([\'"]theme[-]?[Tt]oggle[\'"]\)', '页面自行接管主题按钮'),
         ]
         violations = []
-        for path in PAGES:
+        for path in [*PAGES, *FRONTEND_ENTRIES, *FRONTEND_SOURCES]:
             text = _read(path)
+            # 无障碍动效降级不读主题（prefers-reduced-motion: reduce），不算「自行判定主题」
+            text = re.sub(r"matchMedia\(\s*['\"]\(prefers-reduced-motion[^)]*\)", "media(", text)
             for pattern, why in forbidden:
                 for m in re.finditer(pattern, text):
                     violations.append(f'{path.name}:{text[:m.start()].count(chr(10)) + 1} {why}')
@@ -108,14 +114,14 @@ class UiThemeSingleSourceTests(unittest.TestCase):
         rendered = static_rev.apply('<script src="/ui-theme.js"></script>')
         self.assertIn(f'<script src="/ui-theme.js?v={static_rev.rev("ui-theme.js")}"></script>', rendered)
 
-    def test_admin_theme_js_replaced_by_admin_tabs(self):
-        self.assertFalse((ROOT / 'app' / 'static' / 'admin-theme.js').exists())
-        self.assertFalse((ROOT / 'app' / 'webapi.py').read_text(encoding='utf-8').count('admin-theme.js'))
-        text = _read(ADMIN_TABS)
-        self.assertIn('.ai-tabs', text)
-        self.assertNotIn('tg-theme', text)
-        shell = _read(ROOT / 'app' / 'admin.py') + _read(ROOT / 'app' / 'views' / 'shell.py')
-        self.assertIn('<script src="/admin-tabs.js?v={ADMIN_TABS_JS_VERSION}"></script>', shell)
+    def test_admin_theme_js_and_admin_tabs_are_gone(self):
+        """旧 admin-theme.js / admin-tabs.js 已随控制台 Vue 化下线（AI 子页签改在 AiClassifyPage.vue）。"""
+        for name in ('admin-theme.js', 'admin-tabs.js'):
+            self.assertFalse((ROOT / 'app' / 'static' / name).exists(), f'app/static/{name} 还在')
+        self.assertNotIn('admin-theme.js', _read(ROOT / 'app' / 'webapi.py'))
+        page = _read(ROOT / 'frontend' / 'src' / 'pages' / 'admin' / 'AiClassifyPage.vue')
+        self.assertIn('ai-tab', page, 'AI 分类页的子页签丢了')
+        self.assertNotIn('tg-theme', page)
 
 
 if __name__ == '__main__':

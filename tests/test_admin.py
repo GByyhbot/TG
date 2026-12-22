@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from app.admin import AdminServer, parse_channel_form, render_page, render_categories_page
+from app.admin import AdminServer, parse_channel_form
 
 try:
     import yaml
@@ -15,27 +15,20 @@ except ImportError:
 
 
 class AdminFormTests(unittest.TestCase):
-    def test_ai_queue_escapes_error_and_shows_pause_and_retry(self):
-        from app.admin import render_ai_queue
-        page = render_ai_queue({'paused': True, 'pending':3, 'missing':2,
-                                'retry_waiting':2, 'last_error':'<script>alert(1)</script>'})
-        self.assertIn('已暂停', page)
-        self.assertIn('待处理 3', page)
-        self.assertIn('原图缺失 2', page)
-        self.assertNotIn('<script>', page)
-        self.assertIn('&lt;script&gt;', page)
+    def test_ai_queue_copy_lives_in_ai_page(self):
+        """批次 2：AI 队列提示（暂停/待处理/原图缺失）改由 AiClassifyPage.vue 渲染。"""
+        page = (Path(__file__).resolve().parent.parent / "frontend" / "src" / "pages" / "admin"
+                / "AiClassifyPage.vue").read_text(encoding="utf-8")
+        for token in ("已暂停", "待处理", "原图缺失"):
+            self.assertIn(token, page, f"AI 页缺队列文案 {token}")
 
-    def test_stats_navigation_is_rendered(self):
-        from app.admin import render_stats_page
-        page = render_stats_page('token')
-        self.assertNotIn('{render_navigation', page)
-        self.assertIn('href="/admin/stats" aria-current="page"', page)
-        # UI 重构（D2 双层导航）：顶栏「控制台」+ 次级页签「图库统计」各一个 aria-current，1→2
-        self.assertEqual(page.count('aria-current="page"'), 2)
-        # M11：图表脚本外移成静态文件，页面只负责按版本引用它。
-        self.assertRegex(page, r'<script src="/admin-stats\.js\?v=[0-9a-f]{8}"></script>')
-        stats_js = (Path(__file__).resolve().parent.parent / "app" / "static" / "admin-stats.js").read_text(encoding="utf-8")
-        self.assertIn("tgFetch('/api/stats/analytics?days='", stats_js)  # Phase 3 §5.3.1 收口
+    def test_stats_page_renders_with_shared_nav_entry(self):
+        """批次 2：图库统计页（StatsPage.vue）由控制台外壳统一渲染，数据走 adminGet。"""
+        page = (Path(__file__).resolve().parent.parent / "frontend" / "src" / "pages" / "admin"
+                / "StatsPage.vue").read_text(encoding="utf-8")
+        self.assertIn("fetchAnalytics", page)
+        self.assertIn('id="trend-days"', page)
+        self.assertIn('id="stats-meta"', page)
 
     def test_parses_enabled_category_and_deduplicates_sources(self):
         channels = parse_channel_form(
@@ -120,51 +113,37 @@ class AdminFormTests(unittest.TestCase):
                 }
             )
 
-    def test_page_escapes_channel_values(self):
-        page = render_categories_page(
-            [{
-                'name': '<script>alert(1)</script>',
-                'category': 'safe',
-                'enabled': True,
-                'sources': ['"><img src=x>'],
-            }],
-            'token',
-        )
-        self.assertNotIn('<script>alert(1)</script>', page)
-        self.assertIn('&lt;script&gt;alert(1)&lt;/script&gt;', page)
+    def test_categories_page_escapes_channel_values(self):
+        """转义口径在 Vue：模板插值 `{{ }}` 自动转义，分类页不得用 v-html。"""
+        page = (Path(__file__).resolve().parent.parent / "frontend" / "src" / "pages" / "admin"
+                / "CategoriesPage.vue").read_text(encoding="utf-8")
+        self.assertIn("{{ rowTitle(row) }}", page)
+        self.assertNotIn("v-html", page)
 
-    def test_page_renders_dashboard_and_category_rules(self):
-        page = render_page(
-            'token',
-            status={
-                'healthy': True,
-                'telegram_connected': True,
-                'category_rows': [
-                    {'category': 'hd', 'count': 7, 'size': '3 MB'},
-                ],
-            },
-            backups=['config-20260815-120000-000001.yaml'],
-        )
-        self.assertIn('TG 图库控制台', page)
-        self.assertIn('运行状态', page)
-        category_page = render_categories_page([{"name": "高清", "category": "hd", "enabled": True, "sources": ["@one"], "download": {"min_width": 1080}}], "token", status={"category_rows": [{"category": "hd", "count": 7, "size": "3 MB"}]})
-        self.assertIn('value="1080"', category_page)
-        self.assertIn('7 张', category_page)
-        self.assertIn('恢复配置备份', page)
-        self.assertIn('id="theme-toggle"', page)
-        self.assertIn('id="category-search"', category_page)
-        self.assertIn('有未保存修改', category_page)
-        self.assertIn('1 个来源', category_page)
-        self.assertIn('id="refresh-status"', page)
-        self.assertIn('data-metric="memory"', page)
-        self.assertRegex(page, r'<script src="/admin\.js\?v=[^"]+"></script>')
-        script = (Path(__file__).resolve().parents[1] / "app/static/admin.js").read_text(encoding="utf-8")
-        self.assertIn("fetch('/api/status'", script)
-        self.assertIn("credentials:'same-origin'", script)
-        self.assertIn("response.status === 401", script)
-        self.assertIn("location.assign('/admin/login?expired=1')", script)
-        self.assertNotIn("classList.add('stale')", script)
-        self.assertIn("if (statsBody)", script)
+    def test_console_pages_expose_expected_hooks(self):
+        """旧 render_page 渲染的钩子在新 Vue 页面上仍以同样 id/class/data 存在。"""
+        root = Path(__file__).resolve().parent.parent / "frontend" / "src"
+        dashboard = (root / "pages" / "admin" / "DashboardPage.vue").read_text(encoding="utf-8")
+        categories = (root / "pages" / "admin" / "CategoriesPage.vue").read_text(encoding="utf-8")
+        layout = (root / "layouts" / "AdminLayout.vue").read_text(encoding="utf-8")
+        topbar = (root / "components" / "shell" / "UiTopbar.vue").read_text(encoding="utf-8")
+        self.assertIn("运行状态", dashboard)
+        self.assertIn('id="refresh-status"', dashboard)
+        self.assertIn('data-metric="memory"', dashboard)
+        self.assertIn("恢复配置备份", dashboard)
+        self.assertIn('id="category-search"', categories)
+        self.assertIn("有未保存修改", categories)
+        self.assertIn("个来源", categories)
+        self.assertIn('id="theme-toggle"', topbar)
+        self.assertIn("theme-button", topbar)
+        # 入口 HTML 在 frontend/ 根上（root 是 frontend/src → parent 是 frontend）
+        self.assertIn("TG 图库控制台", (root.parent / "admin.html").read_text(encoding="utf-8"))
+        self.assertIn("<main", layout)
+        # 轮询与 401 口径在 DashboardPage.vue 的 loadStatus 里
+        self.assertIn("fetchDashboard", dashboard)
+        self.assertIn("error.status === 401", dashboard)
+        self.assertIn("/admin/login?expired=1", dashboard)
+        self.assertNotIn("classList.add('stale')", dashboard)
 
 
 class AdminAuthTests(unittest.TestCase):

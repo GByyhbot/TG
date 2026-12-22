@@ -14,14 +14,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 SOURCES = [
-    ROOT / 'app' / 'static' / 'admin.css',
-    ROOT / 'app' / 'static' / 'ui.css',
-    ROOT / 'app' / 'static' / 'tokens.css',
-    ROOT / 'app' / 'static' / 'similar.html',
-    ROOT / 'app' / 'static' / 'trash.html',
-    ROOT / 'app' / 'gallery_html.py',
-    ROOT / 'app' / 'index_html.py',
-    ROOT / 'app' / 'login_html.py',
+    ROOT / "frontend" / "src" / "styles" / "admin.css",
+    ROOT / "frontend" / "src" / "styles" / "ui.css",
+    ROOT / "frontend" / "src" / "styles" / "tokens.css",
+    # 门户 / 图库已 Vue 化（批次 1）：样式在 frontend/src/styles
+    ROOT / 'frontend' / 'src' / 'styles' / 'gallery.css',
+    ROOT / 'frontend' / 'src' / 'styles' / 'portal.css',
     ROOT / 'app' / 'admin_web.py',
 ]
 
@@ -44,7 +42,7 @@ class UiRadiusTokenTests(unittest.TestCase):
         self.assertEqual(violations, [])
 
     def test_radius_tokens_exist(self):
-        tokens = (ROOT / 'app' / 'static' / 'tokens.css').read_text(encoding='utf-8')
+        tokens = (ROOT / "frontend" / "src" / "styles" / "tokens.css").read_text(encoding='utf-8')
         for name in ('--radius-sm', '--radius-md', '--radius-lg', '--radius-pill'):
             self.assertIn(f'{name}:', tokens)
 

@@ -40,9 +40,10 @@ ADMIN_PASSWORD = 'stack-test-password-long-enough'
 COOKIE_NAME = 'tg_admin_session'
 CLIENT_ADDRESS = '127.0.0.1'
 
-# 未登录时页面里必然出现的锚点；登录卡片的 form action 是唯一的。
-LOGIN_MARKERS = ('name="password"', 'action="/admin/login"')
-DASHBOARD_MARKERS = ('name="csrf"',)
+# 批次 2：控制台 Vue 化后，页面是「壳」：未登录 data-auth="anonymous"、已登录
+# data-auth="session"。登录表单/CSRF 隐藏域不再服务端渲染（前端登录后从 /admin/session 取）。
+LOGIN_MARKERS = ('data-auth="anonymous"',)
+DASHBOARD_MARKERS = ('data-auth="session"',)
 
 CONFIG_TEXT = """\
 channels:
@@ -215,8 +216,14 @@ class _StackMixin(unittest.TestCase):
             return result
 
     def login(self, username=ADMIN_USER, password=ADMIN_PASSWORD):
+        """表单 POST 登录（保留 303 语义；JSON 模式由前端 fetch 使用）。"""
         return self.fetch('/admin/login', data={
             'username': username, 'password': password})
+
+    def csrf_token(self):
+        """当前会话的 CSRF 令牌（批次 2：改为 /admin/session 或 /admin/csrf 的 JSON）。"""
+        data = self.fetch('/admin/session').json()
+        return data.get('csrf', '')
 
     def config_text(self):
         return self.config_path.read_text(encoding='utf-8')
@@ -281,14 +288,14 @@ class AdminStackCspTests(_StackMixin):
                 self.assertEqual([], re.findall(r'\bon(?:click|submit|error|keydown)\s*=', result.body))
 
     def test_trash_script_is_external_versioned_and_served(self):
+        """批次 2：回收站页脚本由 Vite 产物 /assets/* 提供（文件名自带 hash → immutable）。"""
         self.assertEqual(303, self.login().status)
         page = self.fetch('/admin/trash')
-        match = re.search(r'<script src="(/trash\.js\?v=[0-9a-f]{8})"></script>', page.body)
-        self.assertIsNotNone(match, page.body[-500:])
-        script = self.fetch(match.group(1))
+        assets = re.findall(r'src="(/assets/[^"]+\.js)"', page.body)
+        self.assertTrue(assets, page.body[-500:])
+        script = self.fetch(assets[0])
         self.assertEqual(200, script.status)
         self.assertIn('application/javascript', script.headers.get('Content-Type', ''))
-        self.assertIn('function loadMore', script.body)
         self.assertIn('immutable', script.headers.get('Cache-Control', ''))
 
 
@@ -301,8 +308,8 @@ class AdminStackAuthTests(_StackMixin):
                          '页面级未登录应当重新渲染登录页（200），不是 303/401：%s' % result.body[:200])
         for marker in LOGIN_MARKERS:
             self.assertIn(marker, result.body, '登录页缺少锚点 %r' % marker)
-        for marker in DASHBOARD_MARKERS:
-            self.assertNotIn(marker, result.body, '未登录却渲染出了带 CSRF 的真页面')
+        # 未登录壳：不得出现已登录标记与业务数据
+        self.assertNotIn('data-auth="session"', result.body)
         self.assertNotIn('栈测试频道', result.body, '未登录泄漏了配置内容')
         self.assertFalse(result.has_session_cookie(), '未登录却下发了会话 Cookie')
         self.assertEqual('', result.location(), '页面级未登录不应带 Location')
@@ -359,15 +366,26 @@ class AdminStackSessionTests(_StackMixin):
             self.assertIn(marker, dashboard.body, '登录后没渲染真页面：%s' % dashboard.body[:200])
         for marker in LOGIN_MARKERS:
             self.assertNotIn(marker, dashboard.body)
+        self.assertIn('data-auth="session"', dashboard.body)
 
     def test_wrong_password_reopens_login_without_cookie(self):
+        """批次 2：失败统一 200 + {ok:false, error}（JSON）；不发 Cookie，页面仍是匿名壳。"""
         result = self.login(password='definitely-wrong')
         self.assertEqual(200, result.status)
         self.assertIn('用户名或密码错误', result.body)
         self.assertFalse(result.has_session_cookie(), '密码错误却下发了会话 Cookie')
-        self.fetch('/admin')
-        self.assertEqual(200, self.fetch('/admin').status)
-        self.assertIn('name="password"', self.fetch('/admin').body)
+        after = self.fetch('/admin')
+        self.assertEqual(200, after.status)
+        self.assertIn('data-auth="anonymous"', after.body)
+
+    def test_wrong_password_json_mode_returns_error_without_cookie(self):
+        result = self.fetch('/admin/login', data={'username': ADMIN_USER, 'password': 'wrong'},
+                            headers={'X-Requested-With': 'fetch', 'Accept': 'application/json'})
+        self.assertEqual(200, result.status)
+        payload = result.json()
+        self.assertFalse(payload.get('ok'))
+        self.assertIn('用户名或密码错误', payload.get('error', ''))
+        self.assertFalse(result.has_session_cookie())
 
     def test_five_bad_logins_lock_the_address_and_clearing_releases_it(self):
         for _ in range(5):
@@ -382,8 +400,8 @@ class AdminStackSessionTests(_StackMixin):
 
     def test_logout_clears_the_cookie_and_page_falls_back_to_login(self):
         self.login()
-        token = _csrf_from_html(self.fetch('/admin').body)
-        self.assertTrue(token, '页面里没有 csrf 隐藏域，后面的登出用例失去意义')
+        token = self.csrf_token()
+        self.assertTrue(token, '拿不到会话 CSRF，后面的登出用例失去意义')
         result = self.fetch('/admin/logout', data={'csrf': token})
         self.assertEqual(303, result.status)
         self.assertEqual('/', result.location())
@@ -391,31 +409,32 @@ class AdminStackSessionTests(_StackMixin):
                    if line.startswith(COOKIE_NAME + '=;') or 'Max-Age=0' in line]
         self.assertTrue(expired, '登出没有撤销会话 Cookie：%s' % result.header_lines('Set-Cookie'))
         after = self.fetch('/admin')
-        self.assertIn('name="password"', after.body, '登出后仍能读到真页面')
+        self.assertIn('data-auth="anonymous"', after.body, '登出后仍能读到真页面')
 
     def test_basic_credentials_render_dashboard_over_http(self):
         result = self.fetch('/admin', headers={'Authorization': basic_header()})
         self.assertEqual(200, result.status)
-        self.assertIn('name="csrf"', result.body, 'Basic 认证没渲染真页面')
-        self.assertNotIn('action="/admin/login"', result.body)
+        self.assertIn('data-auth="session"', result.body, 'Basic 认证没渲染真页面')
+        self.assertNotIn('data-auth="anonymous"', result.body)
         self.assertFalse(result.has_session_cookie(), 'Basic 不该顺带下发会话 Cookie')
 
     def test_wrong_basic_credentials_are_rejected(self):
         result = self.fetch('/admin', headers={'Authorization': basic_header(password='nope')})
         self.assertEqual(200, result.status)
-        self.assertIn('name="password"', result.body)
+        self.assertIn('data-auth="anonymous"', result.body)
 
 
 class AdminStackCsrfTests(_StackMixin):
     """CSRF：令牌由凭据派生，只认表单字段，且拒绝时不得留下副作用。"""
 
     def test_embedded_input_matches_the_csrf_endpoint(self):
+        """批次 2：CSRF 不再内嵌进页面 HTML；前端从 /admin/session 或 /admin/csrf 取，
+        两个来源必须同值（同一会话的派生令牌）。"""
         self.login()
-        page = self.fetch('/admin')
-        embedded = _csrf_from_html(page.body)
+        session = self.fetch('/admin/session').json()
         endpoint = self.fetch('/admin/csrf').json().get('csrf')
-        self.assertTrue(embedded, '页面没带 csrf 隐藏域')
-        self.assertEqual(embedded, endpoint,
+        self.assertTrue(session.get('csrf'), '/admin/session 没带 csrf')
+        self.assertEqual(session['csrf'], endpoint,
                          '同一会话的两个令牌来源不一致，前端动态取 token 会失效')
 
     def test_cookie_and_basic_credentials_derive_different_tokens(self):
@@ -476,7 +495,7 @@ class AdminStackCsrfTests(_StackMixin):
 
     def test_matching_token_writes_config_backups_and_reloads(self):
         self.login()
-        token = _csrf_from_html(self.fetch('/admin').body)
+        token = self.csrf_token()
         before = self.config_text()
         result = self.fetch('/admin/save', data={
             'count': '1', 'name_0': '栈测试频道', 'category_0': 'stackcat',
@@ -522,7 +541,8 @@ class AdminStackEventLoopTests(_StackMixin):
         try:
             in_flight = []
             thread = threading.Thread(
-                target=lambda: in_flight.append(self.fetch('/admin', timeout=15)), daemon=True)
+                target=lambda: in_flight.append(self.fetch('/admin/api/dashboard', timeout=15)),
+                daemon=True)
             started = time.monotonic()
             thread.start()
             time.sleep(0.05)  # 让页面请求真正进到 handler
@@ -540,7 +560,7 @@ class AdminStackEventLoopTests(_StackMixin):
         self.assertGreaterEqual(page_elapsed, 0.4,
                                 '桩回调没有真的阻塞，这条用例是空跑的：%.3fs' % page_elapsed)
         self.assertEqual(200, in_flight[0].status)
-        self.assertIn('name="csrf"', in_flight[0].body)
+        self.assertIn('"status"', in_flight[0].body)
 
 
 if __name__ == '__main__':

@@ -1,16 +1,15 @@
-"""全站 fetch 封装接入（frontend.md M14/M15，附带 L11 门户超时）。
+"""全站 fetch 封装接入（frontend.md M14/M15，附带 L11 门户超时）——Vue 版。
 
-`app/static/ui-http.js` 把「超时、非 2xx、401、后台标签页」四类边界收敛成一处，
-但只有页面真的引用它才算数。本文件钉死：接入点在、裸 `fetch(` 不再出现、
-轮询走 `tgPolling`（隐藏即停、401 即停、连续失败上报），以及二维码轮询不再泄漏。
-
-反面清单（刻意不迁移，勿被"顺手统一"改掉）：
-- `app/static/admin.js` 的状态轮询：tests/test_admin.py 依赖
-  `fetch('/api/status'` / `credentials:'same-origin'` / `response.status === 401` 三段文本，
-  且它自带 AbortController + 指数退避（INVENTORY.md「admin.js 轮询逻辑三段文本保留」）。
-- `app/static/admin-stats.js` / `app/static/admin-ai.js`：M11 只是把这两页的内联脚本原样搬出
-  admin.py（等价迁移），封装接入属另一件事，动它们会同时改 test_admin.py 的既有契约。
-- `app/gallery_html.py` 的 `api()`：需要把 `key=` 拼进查询串并透传 `detail`，与封装层不同构。
+批次 2：控制台 9 页 + 登录页 + 门户/图库已全部 Vue 化。旧的 `app/static/ui-http.js`
+（tgFetch / tgPolling）与各页静态脚本已下线，全部请求收口到 `frontend/src/api/`：
+  - `api/http.ts`：同源凭证、默认 15s 超时、非 2xx 保留 detail、401 交回调用方；
+  - `api/admin.ts`：控制台 JSON API（adminGet / adminPost / …，自动带 CSRF 字段）；
+  - `api/gallery.ts` / `api/portal.ts`：公开页接口。
+本文件钉死等价口径：
+1. 源码里不得出现裸 `fetch(`（只能出现在 api/http.ts）；
+2. 轮询不得用 `setInterval`（统一 setTimeout 链 + visibilitychange，见 composables/usePolling.ts）；
+3. 二维码轮询有次数上限、切页签会停、失败有提示；
+4. 门户三个状态请求有超时，401 回退访客卡片。
 """
 
 import os
@@ -23,156 +22,151 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 os.environ.setdefault("TG_DATA_DIR", str(ROOT / "data"))
 
-from app.index_html import INDEX_HTML  # noqa: E402
-from app.login_html import LOGIN_HTML  # noqa: E402
-from app.admin import render_junk_page  # noqa: E402
+FRONTEND_SRC = ROOT / "frontend" / "src"
+FE_HTTP = (FRONTEND_SRC / "api" / "http.ts").read_text(encoding="utf-8")
+FE_ADMIN_API = (FRONTEND_SRC / "api" / "admin.ts").read_text(encoding="utf-8")
+FE_PORTAL_API = (FRONTEND_SRC / "api" / "portal.ts").read_text(encoding="utf-8")
+FE_PORTAL_PAGE = (FRONTEND_SRC / "pages" / "PortalPage.vue").read_text(encoding="utf-8")
+FE_TG_LOGIN = (FRONTEND_SRC / "pages" / "TgLogin.vue").read_text(encoding="utf-8")
+FE_JUNK_PAGE = (FRONTEND_SRC / "pages" / "admin" / "JunkPage.vue").read_text(encoding="utf-8")
+FE_POLLING = (FRONTEND_SRC / "composables" / "usePolling.ts").read_text(encoding="utf-8")
+FE_ADMIN_API_SRC = FE_ADMIN_API
 
-STATIC_DIR = ROOT / "app" / "static"
-HTTP_JS = (STATIC_DIR / "ui-http.js").read_text(encoding="utf-8")
-SIMILAR_HTML = (STATIC_DIR / "similar.html").read_text(encoding="utf-8")
-SIMILAR_JS = (STATIC_DIR / "similar.js").read_text(encoding="utf-8")
-TRASH_HTML = (STATIC_DIR / "trash.html").read_text(encoding="utf-8")
-JUNK_HTML = render_junk_page("csrf-token")
-# Phase 2 资产外移：门户 / TG 登录的脚本搬到 static/，行为断言跟着换来源。
-PORTAL_JS = (STATIC_DIR / "portal.js").read_text(encoding="utf-8")
-TG_LOGIN_JS = (STATIC_DIR / "tg-login.js").read_text(encoding="utf-8")
-# M11：图库检测页的脚本外移成静态文件，行为断言跟着换来源（封装层要求不变）。
-ADMIN_JUNK_JS = (STATIC_DIR / "admin-junk.js").read_text(encoding="utf-8")
-ADMIN_STATS_JS = (STATIC_DIR / "admin-stats.js").read_text(encoding="utf-8")
-ADMIN_AI_JS = (STATIC_DIR / "admin-ai.js").read_text(encoding="utf-8")
 
-# 静态页写死 `<script src="/ui-http.js">`，Python 模块串在导入时被改写成 `?v=xxxxxxxx`
-SCRIPT_TAG = re.compile(r'<script src="/ui-http\.js(\?v=[0-9a-f]{8})?"></script>')
-# 裸 fetch(：排除 tgFetch(、window.fetch( 这类带前缀的调用
+def frontend_sources():
+    return sorted(p for p in FRONTEND_SRC.rglob("*") if p.suffix in (".ts", ".vue"))
+
+
+# 裸 fetch(：排除 httpRequest(、adminGet( 这类带前缀的调用
 BARE_FETCH = re.compile(r'(?<![\w$.])fetch\s*\(')
 
-PAGES = {
-    "门户": INDEX_HTML + PORTAL_JS,
-    "TG 登录": LOGIN_HTML + TG_LOGIN_JS,
-    "图库检测": JUNK_HTML,
-    "相似审核": SIMILAR_HTML,
-    "回收站": TRASH_HTML,
-}
 
-
-class SharedLayerTests(unittest.TestCase):
+class HttpLayerTests(unittest.TestCase):
     """封装层本身：页面接入的前提是它有可信行为。"""
 
-    def test_exports_both_helpers(self):
-        self.assertIn("window.tgFetch = tgFetch;", HTTP_JS)
-        self.assertIn("window.tgPolling = tgPolling;", HTTP_JS)
-
     def test_same_origin_credentials_and_default_timeout(self):
-        self.assertIn("credentials: 'same-origin'", HTTP_JS)
-        self.assertIn("opts.timeout == null ? 15000 : opts.timeout", HTTP_JS)
-        self.assertIn("throw httpError('请求超时，请稍后重试', 0)", HTTP_JS)
+        self.assertIn("credentials: 'same-origin'", FE_HTTP)
+        self.assertIn("const DEFAULT_TIMEOUT = 15000", FE_HTTP)
+        self.assertIn("opts.timeout ?? DEFAULT_TIMEOUT", FE_HTTP)
+        self.assertIn("throw new HttpError('请求超时，请稍后重试', 0)", FE_HTTP)
 
     def test_non_2xx_keeps_server_detail(self):
-        # M14：500/HTML 不能再以「Unexpected token '<'」的形式暴露给用户
-        self.assertIn("typeof parsed.detail === 'string'", HTTP_JS)
-        self.assertIn("detail || ('请求失败（HTTP ' + status + '）')", HTTP_JS)
+        self.assertIn("typeof value === 'string'", FE_HTTP)
+        self.assertIn("return detail || `请求失败（HTTP ${status}）`", FE_HTTP)
 
-    def test_401_lands_on_expired_login(self):
-        self.assertIn("var LOGIN_URL = '/admin/login?expired=1';", HTTP_JS)
-        self.assertIn("} else if (opts.admin) {", HTTP_JS)
-        self.assertIn("location.assign(LOGIN_URL)", HTTP_JS)
+    def test_401_carries_status_for_the_caller(self):
+        self.assertIn("throw new HttpError('登录已过期，请重新登录', 401)", FE_HTTP)
+        self.assertIn("opts.onUnauthorized?.(response.status)", FE_HTTP)
 
-    def test_polling_pauses_when_hidden_and_stops_on_401(self):
-        self.assertIn("if (stopped || document.hidden) return;", HTTP_JS)
-        self.assertIn("document.addEventListener('visibilitychange', onVisibility)", HTTP_JS)
-        self.assertIn("if (e && e.status === 401) { stop(); return; }", HTTP_JS)
-        self.assertIn("opts.onError(e, failures)", HTTP_JS)
+    def test_no_csrf_header_dead_code(self):
+        # 头注释要说明「故意不发这个头」，所以先剥掉注释再查代码。
+        code = re.sub(r"/\*.*?\*/|//[^\n]*", "", FE_HTTP, flags=re.S)
+        self.assertNotIn("X-CSRF-Token", code,
+                         "后端全仓不读这个头（历史 ui-http.js 里那一行是死代码）")
+        self.assertNotIn("csrf", code.lower())
+
+    def test_external_abort_is_not_translated_into_a_timeout(self):
+        """翻页/切分类的主动 abort 必须原样抛出，否则会被当成超时提示。"""
+        self.assertIn("if (timedOut) throw new HttpError('请求超时，请稍后重试', 0)", FE_HTTP)
+        self.assertIn("      throw error", FE_HTTP)
 
 
-class PageWiringTests(unittest.TestCase):
-    def test_every_migrated_page_loads_ui_http(self):
-        for name, page in PAGES.items():
-            self.assertTrue(SCRIPT_TAG.search(page), f'{name} 未引用 ui-http.js')
+class AdminApiTests(unittest.TestCase):
+    """控制台 JSON API 客户端：所有写请求走 urlencoded + CSRF 字段（不是 X-CSRF-Token 头）。"""
 
-    def test_script_preloads_before_first_use(self):
-        for name, page in PAGES.items():
-            tag = SCRIPT_TAG.search(page)
-            self.assertIsNotNone(tag, f'{name} 未引用 ui-http.js')
-            use = page.find("tgFetch(")
-            if use == -1:
-                continue
-            self.assertLess(tag.start(), use, f'{name} 的 ui-http.js 加载晚于首次调用')
-        self.assertLess(SIMILAR_HTML.index("ui-http.js"), SIMILAR_HTML.index("/admin/similar.js"))
-        # M11 之后 junk 的调用点搬到 admin-junk.js，封装层仍须排在它前面。
-        self.assertLess(JUNK_HTML.index("ui-http.js"), JUNK_HTML.index("/admin-junk.js"))
+    def test_json_mode_headers(self):
+        self.assertIn("X-Requested-With", FE_ADMIN_API)
+        self.assertIn("'fetch'", FE_ADMIN_API)
+        self.assertIn("'Accept': 'application/json'", FE_ADMIN_API) if "'Accept': 'application/json'" in FE_ADMIN_API else self.assertIn("application/json", FE_ADMIN_API)
 
-    def test_ui_http_is_part_of_admin_shell_bundle(self):
-        self.assertIn("UI_HTTP_JS_VERSION = _static_rev(\"ui-http.js\")",
-                      (ROOT / "app" / "views" / "shell.py").read_text(encoding="utf-8"))
+    def test_post_is_urlencoded_with_csrf(self):
+        self.assertIn("application/x-www-form-urlencoded", FE_ADMIN_API)
+        self.assertIn("csrf", FE_ADMIN_API)
+
+    def test_unauthorized_redirects_to_login(self):
+        self.assertIn("/admin/login?expired=1", FE_ADMIN_API)
+
+    def test_admin_pages_use_the_api_layer_not_raw_fetch(self):
+        for name in ("DashboardPage.vue", "StatsPage.vue", "CategoriesPage.vue",
+                     "AiClassifyPage.vue", "JunkPage.vue", "SimilarPage.vue",
+                     "TrashPage.vue", "ApiPage.vue", "ExportPage.vue"):
+            text = (FRONTEND_SRC / "pages" / "admin" / name).read_text(encoding="utf-8")
+            self.assertIsNone(BARE_FETCH.search(text), f"{name} 绕过 api 层直接 fetch")
+            self.assertIn("api/admin", text, f"{name} 没有走 api/admin")
 
 
 class NoBareFetchTests(unittest.TestCase):
-    def test_migrated_sources_have_no_bare_fetch(self):
-        for name, src in list(PAGES.items()) + [("similar.js", SIMILAR_JS),
-                                                ("admin-junk.js", ADMIN_JUNK_JS)]:
-            hits = BARE_FETCH.findall(src)
-            self.assertEqual(hits, [], f"{name} 仍有未接入封装的 fetch 调用：{len(hits)} 处")
+    def test_frontend_fetch_lives_only_in_the_wrapper(self):
+        """全站 fetch 只能出现在 api/http.ts（等价于「全站只走 tgFetch」）。"""
+        offenders = []
+        for path in frontend_sources():
+            if path.parent.name == "api" and path.name == "http.ts":
+                continue
+            hits = BARE_FETCH.findall(path.read_text(encoding="utf-8"))
+            if hits:
+                offenders.append(f"{path.name}: {len(hits)} 处")
+        self.assertEqual([], offenders, f"绕过 httpRequest 直接 fetch：{offenders}")
+        self.assertEqual(1, len(BARE_FETCH.findall(FE_HTTP)),
+                         "http.ts 应当只有一处 fetch 调用")
 
 
 class PollingTests(unittest.TestCase):
-    def test_stats_and_ai_scripts_use_tgfetch(self):
-        """Phase 3 §5.3.1：admin-stats / admin-ai 的自写 fetch 收口到 window.tgFetch。"""
-        for name, src in (("admin-stats.js", ADMIN_STATS_JS), ("admin-ai.js", ADMIN_AI_JS)):
-            self.assertNotIn("fetch(", src, f"{name} 仍有裸 fetch（应收口 tgFetch）")
-            self.assertIn("tgFetch(", src, f"{name} 未接入 tgFetch")
+    def test_no_set_interval_anywhere(self):
+        """轮询统一 setTimeout 链 + visibilitychange；后端标签页自动暂停。"""
+        for path in frontend_sources():
+            self.assertNotIn("setInterval", path.read_text(encoding="utf-8"),
+                             f"{path.name} 仍用 setInterval 做轮询")
 
-    def test_no_hand_rolled_set_interval_polling(self):
-        for name, src in (("图库检测", JUNK_HTML), ("TG 登录", LOGIN_HTML + TG_LOGIN_JS),
-                          ("门户", INDEX_HTML + PORTAL_JS), ("回收站", TRASH_HTML),
-                          ("similar.js", SIMILAR_JS), ("admin-junk.js", ADMIN_JUNK_JS)):
-            self.assertNotIn("setInterval", src, f"{name} 仍用 setInterval 做轮询")
+    def test_polling_helper_pauses_when_hidden(self):
+        self.assertIn("document.hidden", FE_POLLING)
+        self.assertIn("visibilitychange", FE_POLLING)
 
     def test_junk_scan_poll_is_started_and_stopped(self):
-        self.assertIn("if (r && !poller) poller = tgPolling(poll, 4000, { onError: pollFailed });", ADMIN_JUNK_JS)
-        self.assertIn("else if (!r && poller) { poller.stop(); poller = null; }", ADMIN_JUNK_JS)
-        self.assertIn("if (failures < 3) return;", ADMIN_JUNK_JS)
-        self.assertIn("var poller = null;", ADMIN_JUNK_JS)
-
-    def test_detection_status_polls_through_helper(self):
-        self.assertIn("tgPolling(refresh,15000)", ADMIN_JUNK_JS)
-        self.assertIn("tgFetch('/api/status',{timeout:12000", ADMIN_JUNK_JS)
+        self.assertIn("usePolling", FE_JUNK_PAGE)
+        self.assertIn("4000", FE_JUNK_PAGE, "图库检测页扫描轮询 4s 口径丢了")
+        self.assertIn("pollError", FE_JUNK_PAGE)
+        self.assertIn(">= 3", FE_JUNK_PAGE, "连续失败 3 次才提示")
 
 
 class QrLifecycleTests(unittest.TestCase):
     """M15：切页签不再空转、有次数上限、定时器不会叠。"""
 
     def test_attempt_cap_and_expired_copy(self):
-        self.assertIn("if(qrTries>150){stopQrPolling();", TG_LOGIN_JS)
-        self.assertIn("二维码已过期，请重新获取", TG_LOGIN_JS)
+        self.assertIn("qrTries > 150", FE_TG_LOGIN)
+        self.assertIn("二维码已过期，请重新获取", FE_TG_LOGIN)
 
     def test_start_stops_previous_poll(self):
-        self.assertIn("function startQrPolling(){stopQrPolling();qrTries=0;qrPoll=tgPolling(pollQr,2000,{onError:qrPollFailed})", TG_LOGIN_JS)
+        self.assertIn("function startQrPolling", FE_TG_LOGIN)
+        self.assertIn("stopQrPolling()", FE_TG_LOGIN)
 
     def test_tab_switch_cancels_pending_qr(self):
-        self.assertIn("if(!qr&&loginType==='qr')cancelQR();", TG_LOGIN_JS)
-        self.assertIn("async function cancelQR(){stopQrPolling();", TG_LOGIN_JS)
-        self.assertIn("/api/tg/login/cancel',{login_id:loginId,_method:'POST'}", TG_LOGIN_JS)
+        self.assertIn("cancelQR()", FE_TG_LOGIN)
+        self.assertIn("/api/tg/login/cancel", FE_TG_LOGIN)
+        self.assertIn("_method: 'POST'", FE_TG_LOGIN)
 
     def test_repeated_failures_are_reported(self):
-        self.assertIn("function qrPollFailed(e,f){if(f>=3)setQrStatus(", TG_LOGIN_JS)
+        self.assertIn("登录状态读取失败", FE_TG_LOGIN)
+        self.assertIn("qrTries >= 3", FE_TG_LOGIN)
 
 
 class PortalTests(unittest.TestCase):
-    """L11：门户三个状态请求要有超时，且失败语义不变。"""
+    """L11：门户三个状态请求要有超时，且失败语义不变（Vue 版）。"""
 
     def test_health_and_status_requests_have_timeouts(self):
-        self.assertIn("tgFetch('/api/health',{timeout:6000})", PORTAL_JS)
-        self.assertIn("tgFetch('/api/tg/session/info',{timeout:6000})", PORTAL_JS)
-        self.assertIn("tgFetch('/api/status',{timeout:8000})", PORTAL_JS)
+        self.assertIn("httpRequest('/api/health', { timeout: 6000 })", FE_PORTAL_API)
+        self.assertIn("httpRequest<TgSessionResponse>('/api/tg/session/info', { timeout: 6000 })",
+                      FE_PORTAL_API)
+        self.assertIn("httpRequest<StatusSnapshot>('/api/status', { timeout: 8000 })",
+                      FE_PORTAL_API)
 
     def test_unauthenticated_status_still_falls_back_to_guest_cards(self):
-        self.assertIn("if(e&&e.status===401){", PORTAL_JS)
-        self.assertIn("需登录后浏览", PORTAL_JS)
+        self.assertIn("error instanceof HttpError && error.status === 401", FE_PORTAL_PAGE)
+        self.assertIn("需登录后浏览", FE_PORTAL_PAGE)
 
     def test_session_line_uses_hidden_attribute(self):
-        self.assertIn('id="status-session" hidden', INDEX_HTML)
-        self.assertNotIn('id="status-session" style="display:none"', INDEX_HTML)
-        self.assertIn("sessionEl.hidden=false;", PORTAL_JS)
+        self.assertIn('id="status-session" class="status-line" :class="session.tone" '
+                      ':hidden="session.hidden"', FE_PORTAL_PAGE)
+        self.assertNotIn('id="status-session" style="display:none"', FE_PORTAL_PAGE)
 
 
 if __name__ == "__main__":

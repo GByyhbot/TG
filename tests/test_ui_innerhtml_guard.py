@@ -10,27 +10,19 @@ import re
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent / "app"
+APP = Path(__file__).resolve().parent.parent / "app"
+ROOT = APP
+FRONTEND_SRC = Path(__file__).resolve().parent.parent / "frontend" / "src"
 
 SOURCES = [
-    ROOT / "static" / "gallery.js",
-    ROOT / "static" / "portal.js",
-    ROOT / "static" / "tg-login.js",
     ROOT / "admin.py",
     ROOT / "admin_web.py",
     ROOT / "webapi.py",
-    ROOT / "static" / "admin.js",
-    ROOT / "static" / "similar.js",
-    ROOT / "static" / "ui-dialog.js",
     ROOT / "static" / "ui-theme.js",
-    ROOT / "static" / "admin-tabs.js",
-    ROOT / "static" / "ui-http.js",
-    # M11：这三页的 JS 从 admin.py 的 f-string 搬进静态文件，护栏跟着搬，不降标准。
-    ROOT / "static" / "admin-stats.js",
-    ROOT / "static" / "admin-junk.js",
-    ROOT / "static" / "admin-ai.js",
-    ROOT / "static" / "similar.html",
-    ROOT / "static" / "trash.html",
+    # 批次 2：控制台 9 页 + 登录页已 Vue 化，旧的 admin*.js / similar.* / trash.* /
+    # ui-dialog.js / ui-http.js / tg-login.js 全部下线；前端 .vue/.ts 同样受管
+    # （Vue 模板不是 innerHTML，命中即说明有人退回字符串拼 HTML）。
+    *sorted(p for p in FRONTEND_SRC.rglob("*") if p.suffix in (".ts", ".vue")),
 ]
 
 ASSIGN = re.compile(r"\.innerHTML\s*(\+?=)")
@@ -103,26 +95,33 @@ class InnerHtmlConcatTests(unittest.TestCase):
         )
         self.assertEqual([1, 2], [n for n, _ in dynamic_innerhtml_lines(sample)])
 
-    def test_guard_detects_plain_concat_in_python_source(self):
-        src = (ROOT / "static" / "gallery.js").read_text(encoding="utf-8")
-        self.assertNotIn("grid.innerHTML='<p class=\"grid-empty\">加载失败: '", src)
-        self.assertIn("function gridEmpty(msg)", src)
+    def test_public_pages_have_no_innerhtml_assignment_at_all(self):
+        """门户 / 图库走 Vue 模板渲染，不该再出现任何 innerHTML 赋值。"""
+        hits = []
+        for path in sorted(p for p in FRONTEND_SRC.rglob("*") if p.suffix in (".ts", ".vue")):
+            text = path.read_text(encoding="utf-8")
+            for line_no, line in enumerate(text.splitlines(), 1):
+                if ASSIGN.search(line):
+                    hits.append(f"{path.name}:{line_no} {line.strip()[:80]}")
+        self.assertEqual([], hits, "公开页出现了 innerHTML 赋值：" + " / ".join(hits))
+
+    def test_guard_detects_plain_concat_when_reintroduced(self):
+        sample = "grid.innerHTML='<p class=\"grid-empty\">加载失败: ' + msg + '</p>';\n"
+        self.assertEqual([1], [n for n, _ in dynamic_innerhtml_lines(sample)])
 
     def test_guard_detects_bare_variable_assignment(self):
         sample = "box.innerHTML = payload;\n"
         self.assertEqual([1], [n for n, _ in dynamic_innerhtml_lines(sample)])
 
     def test_exemption_list_stays_small(self):
+        """旧统计页的 SVG 拼接豁免随 admin-stats.js 一起下线：现在零豁免。"""
         marked = []
         for path in SOURCES:
             if not path.exists():
                 continue
             text = path.read_text(encoding="utf-8")
             marked += [(path.name, line.strip()) for line in text.splitlines() if EXEMPT in line]
-        self.assertEqual(2, len(marked), "统计页 SVG 图表是唯一的 innerHTML 拼接豁免点，新增需单独评审")
-        for name, line in marked:
-            self.assertEqual("admin-stats.js", name)
-            self.assertIn(".innerHTML", line)
+        self.assertEqual([], marked, "控制台 Vue 化后不应再有 innerHTML 拼接豁免点")
 
 
 if __name__ == "__main__":

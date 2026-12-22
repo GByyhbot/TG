@@ -7,7 +7,9 @@
 import re
 from pathlib import Path
 
-_STATIC = Path(__file__).resolve().parents[1] / "app" / "static"
+# 批次 2：控制台 / 登录页样式表已迁入 frontend/src/styles（Vite 产物），
+# 这里只做文本解析，路径基准改为前端样式目录。
+_STATIC = Path(__file__).resolve().parents[1] / "frontend" / "src" / "styles"
 
 
 def strip_comments(css: str) -> str:

@@ -34,7 +34,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-CSS = {name: (ROOT / "app" / "static" / f"{name}.css").read_text(encoding="utf-8")
+CSS = {name: (ROOT / "frontend" / "src" / "styles" / f"{name}.css").read_text(encoding="utf-8")
        for name in ("admin", "ui", "tokens")}
 
 CONTROLS = ("label", "input", "textarea", "select", "button")
@@ -159,22 +159,27 @@ ITEMS = [{"id": 1, "path": "library/2026/11/a.jpg", "reason": "低分辨率",
 
 
 def render_admin_pages():
-    """渲染层取页面：护栏要盯的是最终 HTML，不是模板源码。"""
-    from app import admin
+    """取控制台各页面模板（批次 2 起是 Vue SFC 的 <template> 段，不再是服务端 HTML）。
 
-    return {
-        "config": admin.render_page("tok"),
-        "stats": admin.render_stats_page("tok"),
-        "categories": admin.render_categories_page(CHANNELS, "tok"),
-        "api": admin.render_api_page("tok"),
-        "export": admin.render_export_page("tok", [], 0),
-        "ai-classify": admin.render_ai_classify_page(
-            "tok", {"labels": [{"name": "cosplay", "prompt": "穿着 cosplay 服装",
-                                "threshold": 0.24}]}),
-        "junk": admin.render_junk_page("tok", pending_items=ITEMS,
-                                       scan_data={"items": ITEMS,
-                                                  "counts": {"junk": 1, "kept": 2}}),
-    }
+    扫描目标是「最终 DOM 结构」的控件锚定：文本插值 {{ }} 不影响标签解析，
+    所以直接喂模板原文即可。
+    """
+    from pathlib import Path
+    pages = {}
+    base = ROOT / "frontend" / "src" / "pages"
+    for name, path in (
+        ("config", base / "admin" / "DashboardPage.vue"),
+        ("stats", base / "admin" / "StatsPage.vue"),
+        ("categories", base / "admin" / "CategoriesPage.vue"),
+        ("api", base / "admin" / "ApiPage.vue"),
+        ("export", base / "admin" / "ExportPage.vue"),
+        ("ai-classify", base / "admin" / "AiClassifyPage.vue"),
+        ("junk", base / "admin" / "JunkPage.vue"),
+    ):
+        text = path.read_text(encoding="utf-8")
+        template = text[text.index("<template>"):] if "<template>" in text else text
+        pages[name] = template
+    return pages
 
 
 class CssScopingTests(unittest.TestCase):
@@ -274,29 +279,28 @@ class MarkupAnchorTests(unittest.TestCase):
         self.assertIn("input", [h[0] for h in scanner.hits], f"扫描器没抓到被摘掉锚点的控件：{scanner.hits}")
 
     def test_form_less_control_groups_are_marked(self):
-        src = chr(10).join(p.read_text(encoding="utf-8") for p in
-                        [(ROOT / "app" / "admin.py"), *sorted((ROOT / "app" / "views").glob("*.py"))])
-        self.assertIn('class="search-box ui-form">', src)
-        self.assertIn('class="stats-head ui-form">', src)
+        """搜索框与统计头不在 <form> 里，必须挂 .ui-form 才能吃到控件锚定规则。"""
+        pages = render_admin_pages()
+        self.assertIn('class="search-box ui-form"', pages["categories"])
+        self.assertIn('class="stats-head ui-form"', pages["stats"])
 
 
 class OffFormControlTests(unittest.TestCase):
-    """控件规则锚定后，表单外那批控件得自己声明需要的样式。
+    """表单外控件的字号兜底（原 ui-dialog.js 提示框输入框的 iOS 聚焦放大修正）。
 
-    `ui-dialog.js` 的提示框输入框挂在 body 上、不在任何 <form> 里。实测（1440 与窄屏各测一次）：
-    M18 之前它在 ≤760 档也只有 14px——`.ui-dialog-input` 的 0-1-0 一直压着 admin.css
-    那条 0-0-1 的 `input,textarea,select{font-size:16px}`，所以 iOS 聚焦放大本来就没防住。
-    这条属于顺手补上的修正（不是恢复旧行为），钉在这里是为了让它别被下一次「删重复规则」误删。
+    批次 2 起确认弹窗由 UiConfirm.vue 渲染，**不再有输入框**（旧 ui-dialog.js 的
+    prompt 输入框没有调用点），所以那条 .ui-dialog-input 的 760 档兜底只需留在
+    ui.css 里不回流成 14px；下面的断言钉住这一点，并确认弹窗确实没有表单内输入框。
     """
 
     def test_dialog_input_carries_its_own_zoom_guard(self):
         ui = CSS["ui"]
         self.assertIn("@media(max-width:760px) { .ui-dialog-input { font-size: var(--fs-16); } }", ui)
 
-    def test_dialog_input_really_is_form_less(self):
-        js = (ROOT / "app" / "static" / "ui-dialog.js").read_text(encoding="utf-8")
-        self.assertIn('<input class="ui-dialog-input" type="text" hidden>', js)
-        self.assertNotIn("<form", js, "弹窗若已改成表单容器，上面的补写就该搬进 form 作用域")
+    def test_confirm_dialog_has_no_input_field(self):
+        vue = (ROOT / "frontend" / "src" / "components" / "ui" / "UiConfirm.vue").read_text(encoding="utf-8")
+        self.assertNotIn("<input", vue, "确认弹窗出现输入框：需要同步补上 16px 聚焦放大兜底")
+        self.assertNotIn("<form", vue)
 
 
 if __name__ == "__main__":

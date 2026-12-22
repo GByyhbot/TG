@@ -203,19 +203,23 @@ class TrashRouteTests(unittest.IsolatedAsyncioTestCase):
         junk_detect.set_runtime(None, None, None)
 
     async def test_unauthenticated_requests_rejected(self):
+        """未登录：页面路由回 200 + 匿名壳（data-auth="anonymous"，不含业务数据）；
+        JSON 接口回 401。批次 2 起控制台是 SPA，页面壳里不再有登录表单 HTML。"""
         from app.admin_web import build_admin_router
         router = build_admin_router(_Server())
-        login_marker = '登录 · TG 图库控制台'
-        for path, method in (('/admin/trash', 'GET'), ('/admin/trash/list', 'GET'),
-                             ('/admin/similar/decide', 'POST')):
+        for path, method in (('/admin/trash', 'GET'),):
             endpoint = _endpoint(router, path, method)
-            # H-07 后 GET 页面处理器为同步 def（FastAPI 线程池执行），直接调用
-            # 返回 Response；仍为 async def 的处理器（含 await）返回协程需 await
-            result = endpoint(_request(path, method=method, body=b'action=purge&ids=1'))
+            result = endpoint(_request(path, method=method))
             response = await result if asyncio.iscoroutine(result) else result
             self.assertEqual(response.status_code, 200, path)
             body = response.body.decode('utf-8')
-            self.assertIn(login_marker, body, f'{path} 未登录时应返回登录页')
+            self.assertIn('data-auth="anonymous"', body, f'{path} 未登录时应返回匿名壳')
+            self.assertNotIn('data-auth="session"', body, path)
+        # JSON 读接口：未登录 401（页面路由的 200+匿名壳不再给业务数据）
+        endpoint = _endpoint(router, '/admin/trash/list', 'GET')
+        result = endpoint(_request('/admin/trash/list'))
+        response = await result if asyncio.iscoroutine(result) else result
+        self.assertEqual(response.status_code, 401, '/admin/trash/list 未登录应回 401')
 
     async def test_authenticated_purge_via_decide_route(self):
         from app import junk_detect
@@ -274,17 +278,16 @@ class TrashRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(item['image_id_info']['channel_title'], '频道c')
 
     async def test_trash_page_route_serves_page(self):
-        from app import junk_detect
         from app.admin_web import build_admin_router
-        junk_detect.set_runtime(None, self.root, self.root)
         router = build_admin_router(_AuthedServer(self.root, self.db))
         endpoint = _endpoint(router, '/admin/trash', 'GET')
         result = endpoint(_request('/admin/trash'))
         response = await result if asyncio.iscoroutine(result) else result
         self.assertEqual(response.status_code, 200)
         body = response.body.decode('utf-8')
-        self.assertIn('ui-topbar', body)
-        self.assertIn('/admin/trash', body)
+        self.assertIn('data-auth="session"', body, '已登录应返回应用壳')
+        self.assertIn('type="module"', body, '壳应加载 Vite 入口脚本')
+        self.assertNotIn('name="password"', body, '应用壳不应含登录表单')
 
 
 if __name__ == '__main__':

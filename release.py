@@ -40,6 +40,14 @@ def collect():
     for folder in ('app', 'tests'):
         files.extend(p for p in (ROOT / folder).rglob('*')
                      if p.is_file() and '__pycache__' not in p.parts and p.suffix != '.pyc' and p.name != 'build_info.json')
+    # 前端工程源码随发布一起走：镜像的 fe 阶段要 `npm ci` + `vite build`，
+    # 而 tests/ 的前端守卫（CSS/导航口径一致性）会直接读 frontend/src。
+    # node_modules 与 dist 不上传（前者由锁文件重建，后者在镜像里构建）。
+    files.extend(p for p in (ROOT / 'frontend').rglob('*')
+                 if p.is_file()
+                 and '__pycache__' not in p.parts
+                 and 'node_modules' not in p.parts
+                 and 'dist' not in p.relative_to(ROOT / 'frontend').parts)
     files.extend(ROOT / n for n in ROOT_FILES)
     files.extend(sorted(ROOT.glob(ROOT_DOC_GLOB)))
     return sorted(files)

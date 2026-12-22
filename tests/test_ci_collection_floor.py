@@ -11,6 +11,16 @@
 下限取 950：2026-11-26 本地实测共收集 998 项（含本模块 2 项；跳过 5、通过 993），
 同一份代码在容器内是 996 收集 / 跳过 1（本模块未上传时的口径）。留 48 项余量是给
 「合并前删掉几个冗余用例」，它拦的是塌方式减少，不是质量线；删到接近时才需要下调。
+
+批次 0/1（门户 / 图库 Vue 化）之后本地实测 1156 项：随页面一起下线的是
+`tests/test_gallery_html.py`、`tests/test_gallery_masonry.py` 与三个 `.cjs`，
+新增的是 `tests/test_frontend_dist.py`（产物 CSP 与路由）以及各守卫里指向 frontend/ 的断言。
+下限不跟着调——余量变宽只说明这批没塌，不构成新的质量线。
+
+批次 2（控制台 9 页 + 两登录页 Vue 化）之后本地实测 1142 项：脚本作用域/转义/骨架/
+导航/弹窗等旧静态资产守卫迁移为 Vue 源码版本（38 个 `test_ui_*.py` 按新源重写断言），
+新增 `tests/test_frontend_admin_api.py`（JSON API 认证/CSRF/双模 18 项）与前端 vitest 20 项
+（vitest 不计入 Python 收集数）。下限 950 仍适用。
 """
 import sys
 import unittest

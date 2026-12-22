@@ -19,50 +19,48 @@ import sys
 if sys_path not in sys.path:
     sys.path.insert(0, sys_path)
 
-from app.gallery_html import GALLERY_HTML  # noqa: E402
-from app.index_html import INDEX_HTML  # noqa: E402
+FRONTEND = ROOT / "frontend" / "src"
+GALLERY_CSS = (FRONTEND / "styles" / "gallery.css").read_text(encoding="utf-8")
+REVIEW_CSS = (FRONTEND / "styles" / "review.css").read_text(encoding="utf-8")
+PORTAL_CSS = (FRONTEND / "styles" / "portal.css").read_text(encoding="utf-8")
+# 批次 2：旧 similar.html / trash.html 已 Vue 化 → SimilarPage.vue / TrashPage.vue
+SIMILAR_HTML = (FRONTEND / "pages" / "admin" / "SimilarPage.vue").read_text(encoding="utf-8")
+TRASH_HTML = (FRONTEND / "pages" / "admin" / "TrashPage.vue").read_text(encoding="utf-8")
+ADMIN_LAYOUT = (FRONTEND / "layouts" / "AdminLayout.vue").read_text(encoding="utf-8")
+UI_SIDEBAR = (FRONTEND / "components" / "shell" / "UiSidebar.vue").read_text(encoding="utf-8")
+CATEGORIES_PAGE = (FRONTEND / "pages" / "admin" / "CategoriesPage.vue").read_text(encoding="utf-8")
+AI_PAGE = (FRONTEND / "pages" / "admin" / "AiClassifyPage.vue").read_text(encoding="utf-8")
+DASHBOARD_PAGE = (FRONTEND / "pages" / "admin" / "DashboardPage.vue").read_text(encoding="utf-8")
+# 门户 / 图库已 Vue 化（批次 1）：DOM 契约在组件模板里
+LIGHTBOX = (FRONTEND / "components" / "gallery" / "Lightbox.vue").read_text(encoding="utf-8")
+SEL_BAR = (FRONTEND / "components" / "gallery" / "SelBar.vue").read_text(encoding="utf-8")
+PORTAL_PAGE = (FRONTEND / "pages" / "PortalPage.vue").read_text(encoding="utf-8")
 
-GALLERY_CSS = (STATIC / "gallery.css").read_text(encoding="utf-8")
-GALLERY_JS = (STATIC / "gallery.js").read_text(encoding="utf-8")
-REVIEW_CSS = (STATIC / "review.css").read_text(encoding="utf-8")
-PORTAL_CSS = (STATIC / "portal.css").read_text(encoding="utf-8")
-SIMILAR_HTML = (STATIC / "similar.html").read_text(encoding="utf-8")
-TRASH_HTML = (STATIC / "trash.html").read_text(encoding="utf-8")
 
-
-def admin_shell(active="/admin/stats"):
-    from app.admin import render_shell
-    return render_shell(title="t", active=active, body="", csrf_token="c")
-
-
-def static_page(name, active):
-    from app.ui_nav import inject_admin_subnav, inject_static_nav
-    return inject_admin_subnav(
-        inject_static_nav((STATIC / name).read_text(encoding="utf-8"), active), active, "csrf")
+def vue_templates():
+    """所有 .vue 的 <template> 块（标签配对检查的对象）。"""
+    for path in sorted(FRONTEND.rglob("*.vue")):
+        match = re.search(r"<template>([\s\S]*)</template>", path.read_text(encoding="utf-8"))
+        if match:
+            yield path.name, match.group(1)
 
 
 class AdminSidebarLayoutTests(unittest.TestCase):
-    """R1：双栏应用壳是管理台唯一外壳，分组侧边栏只有一个定义来源。"""
+    """R1：双栏应用壳是管理台唯一外壳，分组侧边栏只有一个定义来源（Vue 版）。"""
 
     def test_shell_uses_admin_layout_with_sidebar(self):
-        page = admin_shell()
-        self.assertIn('<div class="ui-admin-layout">', page)
-        self.assertIn('<nav class="ui-sidebar" aria-label="控制台导航">', page)
-        self.assertNotIn('class="ui-subtabs"', page, "旧横栏不得回归")
-        # 当前页精确标记一次（侧栏），顶栏主导航另有一次
-        self.assertIn('class="nav-link active" href="/admin/stats" aria-current="page"', page)
+        self.assertIn('<div class="ui-admin-layout">', ADMIN_LAYOUT)
+        self.assertIn("<UiSidebar", ADMIN_LAYOUT)
+        self.assertIn('<nav class="ui-sidebar" aria-label="控制台导航">', UI_SIDEBAR)
+        self.assertNotIn('class="ui-subtabs"', ADMIN_LAYOUT, "旧横栏不得回归")
+        # 侧栏当前页用 .is-context 弱高亮，aria-current 只归顶栏
+        self.assertIn("props.markCurrent ? 'nav-link active' : 'nav-link is-context'", UI_SIDEBAR)
 
     def test_static_pages_use_layout_and_placeholder(self):
-        from app.ui_nav import ADMIN_SIDEBAR_PLACEHOLDER
-        for name, active in (("similar.html", "/admin/similar"), ("trash.html", "/admin/trash")):
-            raw = (STATIC / name).read_text(encoding="utf-8")
-            self.assertIn('<div class="ui-admin-layout">', raw, name)
-            self.assertEqual(raw.count(ADMIN_SIDEBAR_PLACEHOLDER), 1, name)
-            self.assertNotIn("ui-subtabs", raw, name)
-            self.assertNotIn("ui-sidebar-group", raw, f"{name} 不得手写侧栏分组")
-            page = static_page(name, active)
-            self.assertIn('<nav class="ui-sidebar"', page)
-            self.assertEqual(page.count('aria-current="page"'), 1, f"{name} 当前页语义只能归顶栏")
+        """旧静态页的占位注入已删：控制台页面都是 RouterView 里的子页，外壳统一由 AdminLayout 提供。"""
+        for name, page in (("SimilarPage.vue", SIMILAR_HTML), ("TrashPage.vue", TRASH_HTML)):
+            self.assertNotIn("ui-sidebar-group", page, f"{name} 不得手写侧栏分组")
+            self.assertNotIn("ui-admin-layout", page, f"{name} 不得自带外壳（外壳在 AdminLayout）")
 
     def test_sidebar_groups_defined_once_and_complete(self):
         from app.ui_nav import ADMIN_NAV_GROUPS
@@ -75,6 +73,11 @@ class AdminSidebarLayoutTests(unittest.TestCase):
                            "/admin/ai-classify", "/admin/junk", "/admin/similar", "/admin/trash",
                            "/admin/api", "/admin/export"):
             self.assertIn(admin_page, pages)
+        # 前端侧栏同源：ADMIN_NAV_GROUPS 也在 adminNav.ts 里定义一次
+        admin_nav_ts = (FRONTEND / "shared" / "adminNav.ts").read_text(encoding="utf-8")
+        self.assertIn("ADMIN_NAV_GROUPS", admin_nav_ts)
+        for href in pages:
+            self.assertIn(f"'{href}'", admin_nav_ts)
 
 
 class GalleryImmersiveTests(unittest.TestCase):
@@ -88,16 +91,16 @@ class GalleryImmersiveTests(unittest.TestCase):
         self.assertNotIn("overflow-y", rule)
 
     def test_lightbox_has_touch_swipe_and_meta_bar(self):
-        self.assertIn("lb.addEventListener('touchstart'", GALLERY_JS)
-        self.assertIn("lb.addEventListener('touchend'", GALLERY_JS)
-        self.assertIn("Math.abs(dx)>50&&Math.abs(dx)>Math.abs(dy)*1.5", GALLERY_JS)
-        self.assertIn('id="lightboxMeta"', GALLERY_HTML)
-        self.assertIn('id="lightboxOpen"', GALLERY_HTML)
+        self.assertIn('@touchstart.passive="onTouchStart"', LIGHTBOX)
+        self.assertIn('@touchend.passive="onTouchEnd"', LIGHTBOX)
+        self.assertIn("Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5", LIGHTBOX)
+        self.assertIn('id="lightboxMeta"', LIGHTBOX)
+        self.assertIn('id="lightboxOpen"', LIGHTBOX)
         self.assertIn(".lightbox.lb-loading img{opacity:.35}", GALLERY_CSS)
 
     def test_selection_dock_collapses_outside_sel_mode(self):
         self.assertIn("body:not(.sel-mode) .sel-bar{", GALLERY_CSS)
-        self.assertIn("☑ 批量管理", GALLERY_HTML)
+        self.assertIn("☑ 批量管理", SEL_BAR)
 
 
 class PortalBentoTests(unittest.TestCase):
@@ -107,23 +110,23 @@ class PortalBentoTests(unittest.TestCase):
         self.assertIn(".cards{grid-template-columns:repeat(3,minmax(0,1fr))}", PORTAL_CSS)
 
     def test_hero_has_no_duplicate_stat_chips(self):
-        self.assertNotIn('id="hero-total"', INDEX_HTML)
-        self.assertNotIn('id="hero-channels"', INDEX_HTML)
-        self.assertIn('id="hero-last"', INDEX_HTML)
-        self.assertIn('id="status-web"', INDEX_HTML)
-        self.assertIn('id="status-inference"', INDEX_HTML)
-        self.assertIn('id="status-session"', INDEX_HTML)
-        # 状态条已上移进 Hero（在 </section> 之前）
-        hero = INDEX_HTML.split("</section>")[0]
+        self.assertNotIn('id="hero-total"', PORTAL_PAGE)
+        self.assertNotIn('id="hero-channels"', PORTAL_PAGE)
+        self.assertIn('id="hero-last"', PORTAL_PAGE)
+        self.assertIn('id="status-web"', PORTAL_PAGE)
+        self.assertIn('id="status-inference"', PORTAL_PAGE)
+        self.assertIn('id="status-session"', PORTAL_PAGE)
+        # 状态条已上移进 Hero（在第一个 </section> 之前）
+        hero = PORTAL_PAGE.split("</section>")[0]
         self.assertIn('id="status-web"', hero)
 
     def test_guest_banner_has_login_cta(self):
-        self.assertIn('class="guest-login"', INDEX_HTML)
-        self.assertIn("立即登录控制台", INDEX_HTML)
+        self.assertIn('class="guest-login"', PORTAL_PAGE)
+        self.assertIn("立即登录控制台", PORTAL_PAGE)
 
     def test_quick_links_carry_descriptions(self):
-        self.assertIn("<b>我的收藏</b>", INDEX_HTML)
-        self.assertIn("只看标星图片", INDEX_HTML)
+        self.assertIn("<b>我的收藏</b>", PORTAL_PAGE)
+        self.assertIn("只看标星图片", PORTAL_PAGE)
 
 
 class ReviewDeskTests(unittest.TestCase):
@@ -194,32 +197,29 @@ class TagBalanceTests(unittest.TestCase):
                          f"{name} 存在未闭合标签: {checker.stack}")
 
     def test_dashboard_page_tags_balance(self):
-        from app.admin import render_page
-        page = render_page("token", status={"healthy": True, "inference_backend": "ov-gpu",
-                                            "inference_gpu_available": True})
-        self._assert_balanced("dashboard", page)
+        self._assert_balanced("DashboardPage.vue", DASHBOARD_PAGE)
 
     def test_categories_page_tags_balance(self):
-        from app.admin import render_categories_page
-        page = render_categories_page(channels=[], csrf_token="token", status={}, error="")
-        self._assert_balanced("categories", page)
+        self._assert_balanced("CategoriesPage.vue", CATEGORIES_PAGE)
 
     def test_gallery_and_portal_tags_balance(self):
-        self._assert_balanced("gallery", GALLERY_HTML)
-        self._assert_balanced("index", INDEX_HTML)
+        # Vue 组件就地渲染（无 teleport），模板标签配对错乱会直接吞掉后面的节点
+        templates = list(vue_templates())
+        self.assertGreaterEqual(len(templates), 8, "前端组件模板数量异常，扫描可能落空")
+        for name, markup in templates:
+            self._assert_balanced(name, markup)
 
     def test_login_pages_tags_balance(self):
-        from app.admin_web import LOGIN_HTML as ADMIN_LOGIN
-        from app.login_html import LOGIN_HTML as TG_LOGIN
-        self._assert_balanced("admin-login", ADMIN_LOGIN)
-        self._assert_balanced("tg-login", TG_LOGIN)
+        """Vue 模板扫描已覆盖 AdminLogin.vue / TgLogin.vue（见 vue_templates）。"""
+        names = [name for name, _ in vue_templates()]
+        for want in ("AdminLogin.vue", "TgLogin.vue"):
+            self.assertIn(want, names, f"{want} 不在模板扫描清单里")
 
 
 class ReviewPatchRegressionTests(unittest.TestCase):
-    """复审修补（8 项）的回归护栏。"""
+    """复审修补（8 项）的回归护栏（Vue 版）。"""
 
-    GALLERY_JS = (STATIC / "gallery.js").read_text(encoding="utf-8")
-    ADMIN_JS = (STATIC / "admin.js").read_text(encoding="utf-8")
+    ADMIN_SRC = DASHBOARD_PAGE
 
     def test_lightbox_close_clickable_and_safe_area(self):
         self.assertIn(".lightbox-top .lightbox-close{pointer-events:auto}", GALLERY_CSS)
@@ -228,18 +228,18 @@ class ReviewPatchRegressionTests(unittest.TestCase):
                       GALLERY_CSS.split(".lightbox-top{")[1].split("}")[0])
 
     def test_open_lightbox_loading_order(self):
-        open_body = GALLERY_JS.split("function openLightbox(idx){")[1].split("function closeLightbox")[0]
-        add_at = open_body.index("lb.classList.add('lb-loading');")
-        src_at = open_body.index("lbImg.src=mediaUrl(item.url)")
-        self.assertLess(add_at, src_at, "必须先挂加载态再赋 src")
-        self.assertIn("if(lbImg.complete&&lbImg.naturalWidth>0)lb.classList.remove('lb-loading');", open_body)
-        # 复审补丁勘误：加载态只允许挂一次（残留的第二次会把已就绪的缓存图重新盖灰）
-        self.assertEqual(1, open_body.count("lb.classList.add('lb-loading');"))
-        self.assertIn("lbImg.onerror=function(){lb.classList.remove('lb-loading');", GALLERY_JS)
+        """加载态只挂一次，且在 src 变化之前——Vue 里两者都由 open 驱动。"""
+        self.assertIn(":class=\"{ 'lb-loading': loading }\"", LIGHTBOX)
+        self.assertEqual(1, LIGHTBOX.count("loading.value = true"),
+                         "加载态只允许挂一次（残留的第二次会把已就绪的缓存图重新盖灰）")
+        self.assertIn("function onImgLoad(): void {\n  loading.value = false", LIGHTBOX)
+        self.assertIn("function onImgError(): void {\n  loading.value = false", LIGHTBOX)
+        self.assertIn("if (img && img.complete && img.naturalWidth > 0) loading.value = false",
+                      LIGHTBOX, "缓存命中的图不会触发 load，必须在打开后补一次收尾")
 
     def test_positioning_anchors(self):
         self.assertIn(".album-card{position:relative;", GALLERY_CSS)
-        auth_css = (STATIC / "auth.css").read_text(encoding="utf-8")
+        auth_css = (FRONTEND / "styles" / "auth.css").read_text(encoding="utf-8")
         self.assertIn(".tg-auth .panel{position:relative;", auth_css)
         self.assertNotIn(".tg-auth .nav-links", auth_css, "死规则未清除")
 
@@ -248,25 +248,22 @@ class ReviewPatchRegressionTests(unittest.TestCase):
         self.assertNotIn("@media(max-width:760px){.sel-bar{", GALLERY_CSS)
 
     def test_polling_updates_metric_meters(self):
-        self.assertIn("memoryBar.style.setProperty('--pct'", self.ADMIN_JS)
-        self.assertIn("diskBar.style.setProperty('--pct'", self.ADMIN_JS)
-        self.assertIn("clampPct(memoryPercent ?? 0)", self.ADMIN_JS)
-        self.assertIn("100 - diskPercent", self.ADMIN_JS)
+        # 批次 2：计量条改由 Vue 绑定 --pct（memoryPct / diskUsedPct computed）
+        self.assertIn("memoryPct.toFixed(1)", self.ADMIN_SRC)
+        self.assertIn("diskUsedPct.toFixed(1)", self.ADMIN_SRC)
+        self.assertIn("memory_percent", self.ADMIN_SRC)
+        self.assertIn("100 - Number(v)", self.ADMIN_SRC)
 
     def test_categories_switch_lives_in_row_head(self):
-        from app.admin import render_categories_page
-        page = render_categories_page(channels=[], csrf_token="token", status={}, error="")
-        self.assertIn('class="row-head-tools"', page)
-        tools = re.search(r'<div class="row-head-tools">[\s\S]*?</div>', page)
+        self.assertIn('class="row-head-tools"', CATEGORIES_PAGE)
+        tools = re.search(r'<div class="row-head-tools">[\s\S]*?</div>', CATEGORIES_PAGE)
         self.assertIsNotNone(tools, "row-head-tools 区块缺失")
         self.assertIn("switch-field", tools.group(0), "启用开关不在卡头右侧动作区")
-        self.assertIn("remove-row", tools.group(0), "删除钮不在卡头右侧动作区")
-        src = (ROOT / "app" / "views" / "categories.py").read_text(encoding="utf-8")
-        self.assertNotIn('<label class="switch-field wide">', src, "正文旧开关行未移除")
+        self.assertIn("removeRow", tools.group(0), "删除钮不在卡头右侧动作区")
+        self.assertNotIn('<label class="switch-field wide">', CATEGORIES_PAGE, "正文旧开关行未移除")
 
     def test_ai_master_class_landed(self):
-        src = (ROOT / "app" / "views" / "ai.py").read_text(encoding="utf-8")
-        self.assertIn("ai-review-card ai-review-master", src)
+        self.assertIn("ai-review-card ai-review-master", AI_PAGE)
 
 
 if __name__ == "__main__":

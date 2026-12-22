@@ -1,94 +1,79 @@
-"""页签与主导航的「当前页」语义（frontend.md M28 / M27）。
+# -*- coding: utf-8 -*-
+"""页签与主导航的「当前页」语义（frontend.md M28 / M27，Vue 版）。
 
-规则：`aria-current="page"` 只描述「你在这页」，相似审核/回收站两个静态页的顶栏已承担
-该语义，侧栏里的同组链接改用 `.is-context` 弱高亮；控制台壳层（render_shell）仍按
-active 精确标记。
+批次 2 控制台 Vue 化后，导航的单一来源与「当前页」语义落在：
 
-M27 之后主导航不再逐页手写：静态页源码里只有 `<!--UI_NAV-->` 占位，
-所以本文件的静态页断言一律跑在「注入之后」的产物上——那才是用户拿到的 HTML。
+- 主导航 `frontend/src/shared/nav.ts`（与 app/ui_nav.py::NAV_ITEMS 逐项一致，
+  tests/test_frontend_source_guards.py::NavParityTests 钉住）+ `UiNav.vue`；
+- 控制台分组侧边栏 `frontend/src/shared/adminNav.ts`（4 组 9 页）+ `UiSidebar.vue`，
+  「顶栏唯一 aria-current」约定：侧栏用 `.is-context` 弱高亮，不给 aria-current
+  （markCurrent=false）；
+- 控制台壳层 `AdminLayout.vue` 用 `adminCurrent()` 判定顶栏当前页。
+
+旧的 `render_navigation` / `render_shell` / `<!--UI_NAV-->` 占位注入已随服务端模板下线。
 """
-
 import re
 import unittest
 from pathlib import Path
 
-from app.admin import render_navigation
-from app.ui_nav import NAV_ITEMS, NAV_PLACEHOLDER, current_nav, inject_static_nav, render_nav
-
-STATIC_DIR = Path(__file__).resolve().parent.parent / "app" / "static"
-
-
-def _static_page(name, active, csrf=""):
-    """注入主导航 + 分组侧边栏——与 admin_web 路由的真实产出一致。"""
-    from app.ui_nav import inject_admin_subnav
-    return inject_admin_subnav(
-        inject_static_nav((STATIC_DIR / name).read_text(encoding="utf-8"), active),
-        active, csrf,
-    )
-
-
-def _subtabs_block(html_text):
-    """靛夜 2.0 R1：控制台次级导航改为分组侧边栏（测试口径跟随新结构）。"""
-    m = re.search(r'<nav class="ui-sidebar"[\s\S]*?</nav>', html_text)
-    assert m, "找不到控制台分组侧边栏区块"
-    return m.group(0)
+ROOT = Path(__file__).resolve().parent.parent
+SRC = ROOT / "frontend" / "src"
+NAV_TS = (SRC / "shared" / "nav.ts").read_text(encoding="utf-8")
+ADMIN_NAV_TS = (SRC / "shared" / "adminNav.ts").read_text(encoding="utf-8")
+UI_NAV = (SRC / "components" / "shell" / "UiNav.vue").read_text(encoding="utf-8")
+UI_SIDEBAR = (SRC / "components" / "shell" / "UiSidebar.vue").read_text(encoding="utf-8")
+ADMIN_LAYOUT = (SRC / "layouts" / "AdminLayout.vue").read_text(encoding="utf-8")
+ADMIN_CSS = (SRC / "styles" / "admin.css").read_text(encoding="utf-8")
 
 
 class StaticPageCurrentSemanticsTests(unittest.TestCase):
-    def test_similar_page_marks_only_topbar_as_current(self):
-        page = _static_page("similar.html", "/admin/similar")
-        self.assertEqual(page.count('aria-current="page"'), 1)
-        self.assertIn('href="/admin" aria-current="page"', page)
-        self.assertNotIn('aria-current', _subtabs_block(page))
-
-    def test_trash_page_marks_only_topbar_as_current(self):
-        page = _static_page("trash.html", "/admin/trash")
-        self.assertEqual(page.count('aria-current="page"'), 1)
-        self.assertIn('href="/admin" aria-current="page"', page)
-        self.assertNotIn('aria-current', _subtabs_block(page))
-
-    def test_context_links_use_weak_highlight_instead_of_active(self):
-        # 靛夜 2.0 R1：静态页侧栏高亮自己的位置（.is-context），aria-current 归顶栏
-        for name, path in (("similar.html", "/admin/similar"), ("trash.html", "/admin/trash")):
-            page = _static_page(name, path)
-            self.assertIn(f'class="nav-link is-context" href="{path}"', _subtabs_block(page))
-            self.assertNotIn(f'class="nav-link active" href="{path}"', page)
+    """「顶栏唯一 aria-current」：侧栏当前页用 .is-context 弱高亮。"""
 
     def test_is_context_style_is_defined_once(self):
-        css = (STATIC_DIR / "admin.css").read_text(encoding="utf-8")
-        self.assertEqual(css.count(".nav-link.is-context"), 1)
-        self.assertIn("var(--accent-soft)", css.split(".nav-link.is-context")[1].split("}")[0])
+        self.assertEqual(ADMIN_CSS.count(".nav-link.is-context"), 1)
+        self.assertIn("var(--accent-soft)", ADMIN_CSS.split(".nav-link.is-context")[1].split("}")[0])
+
+    def test_sidebar_uses_is_context_when_mark_current_is_false(self):
+        self.assertIn("'nav-link is-context'", UI_SIDEBAR)
+        self.assertIn("markCurrent: false", UI_SIDEBAR)
+        self.assertIn("linkAria", UI_SIDEBAR)
+        self.assertIn("props.markCurrent && adminCurrent(href, props.active) ? 'page' : undefined", UI_SIDEBAR)
+
+    def test_layout_does_not_mark_sidebar_current(self):
+        self.assertIn(':mark-current="false"', ADMIN_LAYOUT,
+                      "控制台壳层不得让侧栏再标 aria-current（顶栏唯一）")
 
 
 class ShellNavigationCurrentSemanticsTests(unittest.TestCase):
-    def test_only_the_active_link_is_current(self):
-        nav = render_navigation("/admin/stats", "csrf")
-        self.assertEqual(nav.count('aria-current="page"'), 1)
-        self.assertIn('class="nav-link active" href="/admin/stats" aria-current="page"', nav)
+    def test_topbar_nav_marks_only_the_active_link(self):
+        self.assertIn("import { NAV_ITEMS, currentNav } from '../../shared/nav'", UI_NAV)
+        self.assertIn("v-for=\"item in NAV_ITEMS\"", UI_NAV)
+        self.assertIn(":aria-current=\"item.href === current ? 'page' : undefined\"", UI_NAV)
 
-    def test_console_root_marks_only_overview(self):
-        nav = render_navigation("/admin", "csrf")
-        self.assertEqual(nav.count('aria-current="page"'), 1)
-        self.assertIn('href="/admin" aria-current="page"', nav)
+    def test_admin_current_owns_every_admin_page(self):
+        from app.ui_nav import current_nav
+
+        self.assertEqual(current_nav("/admin/similar"), "/admin")
+        self.assertEqual(current_nav("/admin/stats"), "/admin")
+        self.assertEqual(current_nav("/"), "/")
+
+    def test_all_pages_render_the_same_order(self):
+        from app.ui_nav import NAV_ITEMS
+
+        order = [href for href, _label in NAV_ITEMS]
+        found = re.findall(r"href:\s*'([^']+)'", NAV_TS)
+        self.assertEqual(order, found, "nav.ts 的主导航顺序漂移")
+        labels = re.findall(r"label:\s*'([^']+)'", NAV_TS)
+        self.assertEqual([label for _, label in NAV_ITEMS], labels)
+        self.assertIn("href === '/' ? key === href : key.startsWith(href)", NAV_TS)
 
 
 class NavSingleSourceTests(unittest.TestCase):
-    """M27：主导航只有一处定义，四页顺序一致，静态页只剩占位。"""
-
-    ORDER = [href for href, _label in NAV_ITEMS]
-
-    def test_static_pages_keep_only_the_placeholder(self):
-        from app.ui_nav import ADMIN_SIDEBAR_PLACEHOLDER
-        for name in ("similar.html", "trash.html"):
-            raw = (STATIC_DIR / name).read_text(encoding="utf-8")
-            self.assertEqual(raw.count(NAV_PLACEHOLDER), 1, f"{name} 缺主导航占位")
-            self.assertEqual(raw.count(ADMIN_SIDEBAR_PLACEHOLDER), 1, f"{name} 缺侧边栏占位")
-            self.assertNotIn('class="ui-nav"', raw, f"{name} 仍手写了主导航")
-            self.assertNotIn('class="ui-subtabs"', raw, f"{name} 仍手写了次级页签")
+    """M27：主导航与侧栏都是单一来源，页面不手写第二份。"""
 
     def test_sidebar_groups_are_the_single_source(self):
-        """靛夜 2.0 R1：4 组 9 页 1:1，无「图库画廊 / 返回门户」重复入口。"""
         from app.ui_nav import ADMIN_NAV_GROUPS
+
         pages = [href for _, items in ADMIN_NAV_GROUPS for href, _label in items]
         self.assertEqual(len(pages), 9)
         self.assertEqual(len(set(pages)), 9)
@@ -96,42 +81,25 @@ class NavSingleSourceTests(unittest.TestCase):
         self.assertNotIn("/", pages)
         self.assertIn("/admin/similar", pages)
         self.assertIn("/admin/trash", pages)
+        # 前端侧栏同源：9 个 href 一个不少
+        for href in pages:
+            self.assertIn(f"'{href}'", ADMIN_NAV_TS, f"前端侧栏缺 {href}")
 
-    def test_static_sidebar_carries_csrf_logout_form(self):
-        """靛夜 2.0 R1：注入后的侧栏登出表单带 CSRF（修复静态页依赖 JS 补丁的历史问题）。"""
-        from app.admin_web import build_admin_router  # noqa: F401  确认可导入
-        from app.ui_nav import inject_admin_subnav
-        page = inject_admin_subnav(
-            (STATIC_DIR / "similar.html").read_text(encoding="utf-8"),
-            "/admin/similar", "csrf-token-xyz",
-        )
-        self.assertIn('name="csrf" value="csrf-token-xyz"', page)
+    def test_sidebar_carries_csrf_logout_form(self):
+        self.assertIn('action="/admin/logout"', UI_SIDEBAR)
+        self.assertIn('name="csrf"', UI_SIDEBAR)
 
-    def test_all_pages_render_the_same_order(self):
-        from app.admin import render_shell
-        from app.gallery_html import GALLERY_HTML
-        from app.index_html import INDEX_HTML
-
-        pages = {
-            "门户": INDEX_HTML,
-            "图库": GALLERY_HTML,
-            "相似审核": _static_page("similar.html", "/admin/similar"),
-            "回收站": _static_page("trash.html", "/admin/trash"),
-            "控制台": render_shell(title="t", active="/admin/stats",
-                                   body="", csrf_token="c"),
-        }
-        for name, page in pages.items():
-            block = re.search(r'<nav class="ui-nav"[\s\S]*?</nav>', page).group(0)
-            self.assertEqual(re.findall(r'href="([^"]+)"', block), self.ORDER, f"{name} 主导航顺序漂移")
-            self.assertEqual(block.count('aria-current="page"'), 1, f"{name} 顶栏当前页数量不对")
+    def test_public_pages_render_the_same_nav_from_the_shared_source(self):
+        self.assertIn("import { NAV_ITEMS, currentNav } from '../../shared/nav'", UI_NAV)
+        self.assertIn('v-for="item in NAV_ITEMS"', UI_NAV)
+        self.assertIn(':aria-current="item.href === current ? \'page\' : undefined"', UI_NAV)
 
     def test_console_item_owns_every_admin_page(self):
-        # 顶栏只剩「控制台」承接全部 /admin 子页，侧栏负责页内定位
+        from app.ui_nav import current_nav
+
         self.assertEqual(current_nav("/admin/similar"), "/admin")
         self.assertEqual(current_nav("/admin/stats"), "/admin")
         self.assertEqual(current_nav("/"), "/")
-        self.assertEqual(current_nav("/gallery"), "/gallery")
-        self.assertEqual(render_nav("").count('aria-current="page"'), 0, "登录页不该有当前页")
 
 
 if __name__ == "__main__":

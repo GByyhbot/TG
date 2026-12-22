@@ -68,17 +68,37 @@
 
   // head 里同步执行时按钮尚未解析：DOM 就绪后补一次图标/aria-pressed，
   // 否则存档主题下的首屏图标仍是 HTML 里写死的 🌙。
-  function wire() {
-    var btn = button();
+  // 用事件委托而非给按钮挂 listener：控制台是 SPA，顶栏按钮在路由切换后才渲染出来，
+  // 登录页的按钮被卸载、新按钮是新 DOM 节点；委托在 document 上，任何时刻出现的
+  // #theme-toggle / #themeToggle 都生效，且只挂一次、不会重复绑定。
+  var wired = false;
+  function onDocClick(event) {
+    var target = event.target;
+    var btn = target && target.closest ? target.closest('#theme-toggle, #themeToggle') : null;
     if (!btn) return;
-    btn.addEventListener('click', toggle);
-    paintButton(btn, root.dataset.theme);
+    toggle();
+  }
+  function wire() {
+    if (wired) return;
+    wired = true;
+    document.addEventListener('click', onDocClick);
+    paintButton(button(), root.dataset.theme);
   }
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', wire);
   } else {
     wire();
+  }
+  // 按钮晚于 DCL 出现（SPA 挂载）时，图标/aria-pressed 等它出现再补一次。
+  if (typeof MutationObserver === 'function' && !button()) {
+    var observer = new MutationObserver(function () {
+      if (button()) {
+        observer.disconnect();
+        paintButton(button(), root.dataset.theme);
+      }
+    });
+    observer.observe(document.documentElement || document, { childList: true, subtree: true });
   }
 
   // 未显式选择过主题时才跟随系统变化

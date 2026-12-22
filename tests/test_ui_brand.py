@@ -27,22 +27,20 @@ class _PageText:
     def read_text(self, *args, **kwargs):
         return self._text
 
-_ADMIN_VIEWS = [ROOT / 'app' / 'admin.py', *sorted(p for p in (ROOT / 'app' / 'views').glob('*.py') if p.name != '__init__.py')]
+# 批次 2：控制台 9 页 + 登录页已 Vue 化，所有页面的 <head> 契约都落在 Vite 入口 HTML 上
+# （产物逐字继承）。旧 admin.py/views/login_html.py/similar.html/trash.html 均已下线。
 PAGES = [
-    _PageText('admin.py+views', _ADMIN_VIEWS),
-    ROOT / 'app' / 'admin_web.py',
-    ROOT / 'app' / 'gallery_html.py',
-    ROOT / 'app' / 'index_html.py',
-    ROOT / 'app' / 'login_html.py',
-    ROOT / 'app' / 'static' / 'similar.html',
-    ROOT / 'app' / 'static' / 'trash.html',
+    ROOT / 'frontend' / 'admin.html',
+    ROOT / 'frontend' / 'gallery.html',
+    ROOT / 'frontend' / 'portal.html',
+    ROOT / 'frontend' / 'tg-login.html',
 ]
 
 LEGACY_BRAND_COLORS = ('#0b0d12', '#f1c453', '#FFD966')
 
 
 def _tokens():
-    return (ROOT / 'app' / 'static' / 'tokens.css').read_text(encoding='utf-8')
+    return (ROOT / "frontend" / "src" / "styles" / "tokens.css").read_text(encoding='utf-8')
 
 
 def _token_value(pattern):

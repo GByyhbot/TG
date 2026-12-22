@@ -14,11 +14,15 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-STATIC_DIR = ROOT / "app" / "static"
-ADMIN_CSS = (STATIC_DIR / "admin.css").read_text(encoding="utf-8")
-ADMIN_JS = (STATIC_DIR / "admin.js").read_text(encoding="utf-8")
-GALLERY_PY = (ROOT / "app" / "gallery_html.py").read_text(encoding="utf-8")
-SIMILAR_HTML = (STATIC_DIR / "similar.html").read_text(encoding="utf-8")
+STYLES = ROOT / "frontend" / "src" / "styles"
+ADMIN_CSS = (STYLES / "admin.css").read_text(encoding="utf-8")
+# 批次 2：admin.js 已随控制台 Vue 化下线，旧类名由组件源码承接扫描
+SRC_ALL = chr(10).join(
+    p.read_text(encoding="utf-8")
+    for p in sorted((ROOT / "frontend" / "src").rglob("*"))
+    if p.suffix in (".vue", ".ts"))
+GALLERY_CSS = (STYLES / "gallery.css").read_text(encoding="utf-8")
+SIMILAR_PAGE = (ROOT / "frontend" / "src" / "pages" / "admin" / "SimilarPage.vue").read_text(encoding="utf-8")
 ADMIN_PY = (ROOT / "app" / "admin.py").read_text(encoding="utf-8")
 
 COMMENT_RE = re.compile(r"/\*.*?\*/", re.S)
@@ -36,19 +40,19 @@ class DeadCssRemovedTests(unittest.TestCase):
                        ".hero-actions", ".hero-inner"):
             self.assertNotIn(needle, sheet, f"admin.css 里 {needle} 已确认无元素命中，不得回归")
 
-    def test_admin_js_no_longer_toggles_stale(self):
-        self.assertNotIn("classList.remove('stale')", ADMIN_JS)
+    def test_admin_sources_have_no_stale_class(self):
         # test_admin.py 钉死了「不得 add('stale')」，两边一起消失才算真清干净
-        self.assertNotIn("stale", ADMIN_JS, "admin.js 里不该再出现 stale 类名")
+        self.assertNotIn("classList.remove('stale')", SRC_ALL)
+        self.assertNotIn("'stale'", SRC_ALL, "控制台源码不该再出现 stale 类名")
 
     def test_gallery_drops_unused_selectors(self):
-        sheet = css(GALLERY_PY)
+        sheet = css(GALLERY_CSS)
         self.assertNotIn(".grid-sentinel", sheet, "图库续页用的是 .grid-footer，哨兵节点从未创建")
         self.assertNotIn(".home-link", sheet)
 
     def test_similar_page_drops_unused_selectors(self):
         # similar.js 的 figcaption 走 textContent，pHash 那行 <p> 从未挂 sim-score 类
-        sheet = css(SIMILAR_HTML)
+        sheet = css(SIMILAR_PAGE)
         self.assertNotIn("figcaption b", sheet)
         self.assertNotIn(".sim-score", sheet)
 

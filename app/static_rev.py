@@ -21,26 +21,12 @@ _STATIC_DIR = (
 )
 
 # 参与 URL 版本化的静态资产（与 webapi.py 的静态路由一一对应）
+# 门户 / 图库的 CSS 与脚本已随批次 1 迁到 frontend/ 的 Vite 产物（文件名自带内容
+# hash，走 /assets/* 路由），不再由这里版本化。
 _ASSETS = (
-    "tokens.css",
-    "ui.css",
-    "admin.css",
-    "gallery.css",
-    "portal.css",
-    "auth.css",
-    "review.css",
-    "admin.js",
-    "admin-tabs.js",
-    "admin-stats.js",
-    "admin-junk.js",
-    "admin-ai.js",
-    "gallery.js",
-    "portal.js",
-    "tg-login.js",
-    "ui-dialog.js",
-    "ui-http.js",
+    # 批次 2：控制台 / 登录页已 Vue 化（Vite 产物 /assets/* 自带内容 hash）；
+    # static 侧只剩共享的一枚主题脚本（首帧防闪色，由 public 入口页面引用）。
     "ui-theme.js",
-    "trash.js",
 )
 
 _REV_MAP = {}

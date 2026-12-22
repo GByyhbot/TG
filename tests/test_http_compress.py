@@ -373,9 +373,17 @@ class CompressedHTTPTests(unittest.TestCase):
     def asset(self, name):
         return (Path(webapi.ADMIN_STATIC_DIR) / name).read_bytes()
 
+    def _dist_asset(self, suffix):
+        """找一个带指定后缀的 Vite 产物（批次 2：CSS/JS 全在 /assets/* 下）。"""
+        assets = Path(webapi.FRONTEND_DIST_DIR) / "assets"
+        for name in sorted(os.listdir(assets)):
+            if name.endswith(suffix):
+                return "/assets/" + name, (assets / name).read_bytes()
+        raise AssertionError("no dist asset with suffix %s" % suffix)
+
     def test_css_is_gzipped_and_round_trips(self):
-        raw = self.asset('admin.css')
-        status, headers, body = self.fetch('/admin.css')
+        path, raw = self._dist_asset(".css")
+        status, headers, body = self.fetch(path)
         self.assertEqual(200, status)
         self.assertEqual('gzip', headers.get('Content-Encoding'))
         self.assertEqual(str(len(body)), headers.get('Content-Length'))
@@ -385,27 +393,36 @@ class CompressedHTTPTests(unittest.TestCase):
         self.assertLess(len(body), len(raw) * 0.5, 'CSS 压缩后没减一半，白名单或等级被改坏了')
 
     def test_css_is_plain_without_accept_encoding(self):
-        raw = self.asset('admin.css')
-        status, headers, body = self.fetch('/admin.css', accept=None)
+        path, raw = self._dist_asset(".css")
+        status, headers, body = self.fetch(path, accept=None)
         self.assertEqual(200, status)
         self.assertIsNone(headers.get('Content-Encoding'))
         self.assertEqual(raw, body)
 
     def test_page_script_and_json_are_compressed(self):
-        status, headers, body = self.fetch('/admin.js')
+        path, raw = self._dist_asset(".js")
+        status, headers, body = self.fetch(path)
         self.assertEqual(200, status)
         self.assertEqual('gzip', headers.get('Content-Encoding'))
-        self.assertEqual(self.asset('admin.js'), gzip.decompress(body))
-        self.assertLess(len(body), len(self.asset('admin.js')), 'JS 没有被压小')
-
-    def test_gallery_page_html_is_compressed_and_byte_identical(self):
-        raw = webapi.GALLERY_HTML.encode('utf-8')
-        status, headers, body = self.fetch('/gallery')
-        self.assertEqual(200, status)
-        self.assertEqual('gzip', headers.get('Content-Encoding'), '首屏 HTML 没走压缩')
-        self.assertEqual(str(len(body)), headers.get('Content-Length'))
         self.assertEqual(raw, gzip.decompress(body))
-        self.assertLess(len(body), len(raw) * 0.5)
+        self.assertLess(len(body), len(raw), 'JS 没有被压小')
+
+    def test_public_page_html_is_compressed_and_byte_identical(self):
+        """门户 / 图库的首屏 HTML 由 Vite 产物提供（app/webapi.py::_serve_dist_html）。
+
+        产物只有 ~1KB（骨架 + 入口脚本），刚好在 http_compress.MINIMUM_SIZE(1024) 之上；
+        掉到阈值以下就不会再压，那时这条会红——红得对，因为首屏压缩是明确的口径。
+        """
+        for path, name in (('/gallery', 'gallery.html'), ('/', 'portal.html')):
+            with open(os.path.join(webapi.FRONTEND_DIST_DIR, name), 'rb') as fh:
+                raw = fh.read()
+            status, headers, body = self.fetch(path)
+            self.assertEqual(200, status, path)
+            self.assertEqual('gzip', headers.get('Content-Encoding'),
+                             '%s 首屏 HTML 没走压缩' % path)
+            self.assertEqual(str(len(body)), headers.get('Content-Length'))
+            self.assertEqual(raw, gzip.decompress(body), '%s 压缩后字节与产物不一致' % path)
+            self.assertLess(len(body), len(raw), '%s 没有被压小' % path)
 
     def test_small_json_error_stays_plain_but_parses(self):
         # 403 的 detail 只有一行，低于 MINIMUM_SIZE：必须原样发，而不是压完更大再让客户端解。
@@ -434,13 +451,20 @@ class CompressedHTTPTests(unittest.TestCase):
         no-store——M2 的内容 hash 永久缓存全部失效。反向也要钉住：没声明缓存头的路径
         仍然兜底 no-store，别把这条修成「随便缓存」。
         """
-        for name in ('admin.css', 'admin.js'):
-            status, headers, _ = self.fetch('/%s' % name, accept=None)
+        # 批次 2：旧 /admin.css、/admin.js 已下线；immutable 缓存口径现在由 Vite 产物
+        # （/assets/*）与 /ui-theme.js 承接。
+        paths = [self._dist_asset(".css")[0], self._dist_asset(".js")[0]]
+        for name in paths:
+            status, headers, _ = self.fetch(name, accept=None)
             self.assertEqual(200, status, name)
             self.assertEqual('public, max-age=31536000, immutable',
-                             headers.get('Cache-Control'), '/%s 的 immutable 又被盖掉了' % name)
+                             headers.get('Cache-Control'), '%s 的 immutable 又被盖掉了' % name)
             self.assertEqual('same-origin', headers.get('Referrer-Policy'),
-                             '/%s 丢了 Referrer-Policy：豁免分支只该跳过 Cache-Control' % name)
+                             '%s 丢了 Referrer-Policy：豁免分支只该跳过 Cache-Control' % name)
+        # /ui-theme.js 仍是 static 资产，只钉 immutable（不在 /admin 前缀保护分支内）
+        status, headers, _ = self.fetch('/ui-theme.js', accept=None)
+        self.assertEqual(200, status)
+        self.assertEqual('public, max-age=31536000, immutable', headers.get('Cache-Control'))
         status, headers, _ = self.fetch('/api/tags?key=wrong', accept=None)
         self.assertEqual(403, status)
         self.assertEqual('private, no-store', headers.get('Cache-Control'),

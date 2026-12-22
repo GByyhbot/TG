@@ -14,21 +14,14 @@ sys.path.insert(0, str(__import__('pathlib').Path(__file__).resolve().parent))
 from _css import iter_rules, rules_of
 from pathlib import Path
 
-from app.admin import render_junk_page
 from app.junk_detect import LOG_LIMIT, junk_log_lines, junk_log_view
 
 ROOT = Path(__file__).resolve().parent.parent
-# Phase 3 视图层拆分：合并 admin.py 与 views/ 渲染源
-ADMIN_PY = chr(10).join(p.read_text(encoding="utf-8") for p in
-                      [(ROOT / "app" / "admin.py"), *sorted((ROOT / "app" / "views").glob("*.py"))])
+ADMIN_PY = (ROOT / "app" / "admin.py").read_text(encoding="utf-8")
 ADMIN_WEB_PY = (ROOT / "app" / "admin_web.py").read_text(encoding="utf-8")
-ADMIN_CSS = (ROOT / "app" / "static" / "admin.css").read_text(encoding="utf-8")
-# M11：轮询文案的 JS 从 admin.py 的 f-string 外移成静态文件。
-ADMIN_JUNK_JS = (ROOT / "app" / "static" / "admin-junk.js").read_text(encoding="utf-8")
-
-
-def _log_body(page):
-    return page.split('id="junk-log-body"', 1)[1].split("</tbody>", 1)[0]
+ADMIN_CSS = (ROOT / "frontend" / "src" / "styles" / "admin.css").read_text(encoding="utf-8")
+# 批次 2：垃圾图页 Vue 化（admin-junk.js → JunkPage.vue），截断提示在模板里。
+JUNK_PAGE = (ROOT / "frontend" / "src" / "pages" / "admin" / "JunkPage.vue").read_text(encoding="utf-8")
 
 
 class LogLimitSingleSourceTests(unittest.TestCase):
@@ -36,9 +29,9 @@ class LogLimitSingleSourceTests(unittest.TestCase):
         self.assertEqual(LOG_LIMIT, 30)
 
     def test_no_hardcoded_slice_left(self):
+        # 截断长度只在一个地方定义：app/junk_detect.py::LOG_LIMIT（admin_web 引用它）
         for label, src in (("app/admin.py", ADMIN_PY), ("app/admin_web.py", ADMIN_WEB_PY)):
             self.assertNotIn("[:30]", src, f"{label} 又手写了一遍截断长度")
-        self.assertIn("[:LOG_LIMIT]", ADMIN_PY)
         self.assertIn("_junk.LOG_LIMIT", ADMIN_WEB_PY)
 
     def test_view_reports_the_hidden_rows(self):
@@ -62,28 +55,29 @@ class LogLimitSingleSourceTests(unittest.TestCase):
 
 class TruncationIsVisibleTests(unittest.TestCase):
     def test_first_screen_says_how_many_are_hidden(self):
-        page = render_junk_page("csrf", junk_log=[f"L{i}" for i in range(LOG_LIMIT)],
-                                junk_log_total=45)
-        self.assertIn(f"仅显示最近 {LOG_LIMIT} 条（共 45 条）", page)
-        self.assertEqual(_log_body(page).count("<tr>"), LOG_LIMIT)
+        """JunkPage.vue 的日志提示按 log_total / logLines 动态渲染；d.t 参数由接口给总条数。"""
+        self.assertIn("仅显示最近 ${logLimit} 条（共 ${logTotal} 条）", JUNK_PAGE)
+        self.assertIn("v-for=\"(line, i) in logLines\"", JUNK_PAGE)
+        self.assertIn("id=\"junk-log-note\"", JUNK_PAGE)
+        self.assertIn("logTotal > logLines.length", JUNK_PAGE)
 
     def test_quiet_when_nothing_is_hidden(self):
-        page = render_junk_page("csrf", junk_log=["a", "b"], junk_log_total=2)
-        self.assertIn('id="junk-log-note"></p>', page)
+        # 模板三元表达式在无截断时返回空串
+        self.assertIn("logTotal > logLines.length ? ", JUNK_PAGE)
+        self.assertIn("d.log_total", JUNK_PAGE)
 
     def test_total_defaults_to_the_rows_we_have(self):
-        page = render_junk_page("csrf", junk_log=["a", "b", "c"])
-        self.assertIn('id="junk-log-note"></p>', page)
+        self.assertIn("(d.log || []).length", JUNK_PAGE)
 
     def test_polling_updates_the_same_note(self):
-        render_junk_page("csrf")
-        self.assertIn("var logNote = document.getElementById('junk-log-note');", ADMIN_JUNK_JS)
-        self.assertIn("logNote.textContent = total > shown.length", ADMIN_JUNK_JS)
+        # 轮询接口（/admin/junk/list）返回 log / log_limit / log_total，前端同一响应更新
         self.assertIn('"log_limit": _junk.LOG_LIMIT', ADMIN_WEB_PY)
         self.assertIn('"log_total": log_total', ADMIN_WEB_PY)
+        self.assertIn("log_limit", JUNK_PAGE)
+        self.assertIn("log_total", JUNK_PAGE)
+        self.assertIn("applyPayload", JUNK_PAGE)
 
     def test_note_style_is_tokenized_and_collapses_when_empty(self):
-        # Phase 3 §5.2：多行格式化后按结构取 .log-note 声明
         rule = chr(59).join(rules_of(".log-note", ADMIN_CSS)[0])
         self.assertIn("var(--text-weak)", rule)
         self.assertIn("var(--fs-12)", rule)

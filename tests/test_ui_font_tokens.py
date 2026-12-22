@@ -16,19 +16,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 SOURCES = [
-    ROOT / 'app' / 'static' / 'ui.css',
-    ROOT / 'app' / 'static' / 'admin.css',
-    ROOT / 'app' / 'static' / 'similar.html',
-    ROOT / 'app' / 'static' / 'trash.html',
-    ROOT / 'app' / 'static' / 'gallery.css',
-    ROOT / 'app' / 'static' / 'portal.css',
-    ROOT / 'app' / 'static' / 'auth.css',
-    ROOT / 'app' / 'static' / 'review.css',
-    ROOT / 'app' / 'static' / 'gallery.js',
-    ROOT / 'app' / 'static' / 'portal.js',
-    ROOT / 'app' / 'static' / 'tg-login.js',
+    ROOT / "frontend" / "src" / "styles" / "ui.css",
+    ROOT / "frontend" / "src" / "styles" / "admin.css",
+    ROOT / "frontend" / "src" / "styles" / "auth.css",
+    ROOT / "frontend" / "src" / "styles" / "review.css",
     ROOT / 'app' / 'admin.py',
     ROOT / 'app' / 'admin_web.py',
+    # 门户 / 图库已 Vue 化（批次 1）：样式表与组件源码（组件里若出现内联 font-size 同样受管）
+    ROOT / 'frontend' / 'src' / 'styles' / 'gallery.css',
+    ROOT / 'frontend' / 'src' / 'styles' / 'portal.css',
+    *sorted(p for p in (ROOT / 'frontend' / 'src').rglob('*') if p.suffix in ('.ts', '.vue')),
 ]
 
 FONT_SIZE_RE = re.compile(r'(?<!-)\bfont-size\s*:\s*([^;{}]+)')
@@ -62,7 +59,7 @@ class UiFontTokenTests(unittest.TestCase):
         self.assertEqual(hits, [])
 
     def test_referenced_tokens_are_defined(self):
-        tokens = (ROOT / 'app' / 'static' / 'tokens.css').read_text(encoding='utf-8')
+        tokens = (ROOT / "frontend" / "src" / "styles" / "tokens.css").read_text(encoding='utf-8')
         defined = set(TOKEN_DEF_RE.findall(tokens))
         self.assertTrue(defined)
         missing = []
@@ -76,7 +73,7 @@ class UiFontTokenTests(unittest.TestCase):
 
     def test_sub_readable_sizes_gone(self):
         """9/10px 与 .66/.68rem 档已并入 --fs-11，不得回流。"""
-        tokens = (ROOT / 'app' / 'static' / 'tokens.css').read_text(encoding='utf-8')
+        tokens = (ROOT / "frontend" / "src" / "styles" / "tokens.css").read_text(encoding='utf-8')
         for name in ('--fs-11', '--fs-18', '--fs-28'):
             self.assertIn(f'{name}:', tokens)
         for path in SOURCES:
@@ -87,14 +84,14 @@ class UiFontTokenTests(unittest.TestCase):
     def test_page_titles_share_one_size(self):
         """三个「页标题」历史上 23/24/27 并存，现统一 --fs-24。"""
         pairs = [
-            ('app/static/admin.css', r'h2 \{[^}]*font-size:\s*var\(--fs-24\)'),
-            ('app/static/review.css', r'\.sim-title\s*\{[^}]*font-size:\s*var\(--fs-24\)'),
-            ('app/static/review.css', r'\.trash-title\s*\{[^}]*font-size:\s*var\(--fs-24\)'),
+            ('frontend/src/styles/admin.css', r'h2 \{[^}]*font-size:\s*var\(--fs-24\)'),
+            ('frontend/src/styles/review.css', r'\.sim-title\s*\{[^}]*font-size:\s*var\(--fs-24\)'),
+            ('frontend/src/styles/review.css', r'\.trash-title\s*\{[^}]*font-size:\s*var\(--fs-24\)'),
         ]
         for rel, pattern in pairs:
             text = (ROOT / rel).read_text(encoding='utf-8')
             self.assertRegex(text, pattern, f'{rel} 页标题未走 --fs-24')
-        self.assertNotIn('font-size:27px', (ROOT / 'app' / 'static' / 'admin.css').read_text(encoding='utf-8'))
+        self.assertNotIn('font-size:27px', (ROOT / "frontend" / "src" / "styles" / "admin.css").read_text(encoding='utf-8'))
 
 
 if __name__ == '__main__':

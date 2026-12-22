@@ -16,25 +16,28 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ADMIN_PY = ROOT / 'app' / 'admin.py'
-ADMIN_CSS = ROOT / 'app' / 'static' / 'admin.css'
-UI_CSS = ROOT / 'app' / 'static' / 'ui.css'
-ADMIN_JUNK_JS = ROOT / 'app' / 'static' / 'admin-junk.js'
+ADMIN_CSS = ROOT / "frontend" / "src" / "styles" / "admin.css"
+UI_CSS = ROOT / "frontend" / "src" / "styles" / "ui.css"
+FRONTEND_SRC = ROOT / 'frontend' / 'src'
+FORMAT_TS = FRONTEND_SRC / 'admin' / 'format.ts'
+JUNK_PAGE = FRONTEND_SRC / 'pages' / 'admin' / 'JunkPage.vue'
+AI_PAGE = FRONTEND_SRC / 'pages' / 'admin' / 'AiClassifyPage.vue'
+DASHBOARD_PAGE = FRONTEND_SRC / 'pages' / 'admin' / 'DashboardPage.vue'
 
-# 参与术语扫描的页面/接口源（含后端返回给用户的文案）
+# 参与术语扫描的页面/接口源（含后端返回给用户的文案）。
+# 批次 2：控制台 Vue 化后，旧 views/login_html/static 脚本全部下线，扫描口径改到
+# 后端仍输出用户文案的模块 + 全部前端源码（.ts / .vue）。
 COPY_SOURCES = [
-    *sorted(p for p in (ROOT / 'app' / 'views').glob('*.py') if p.name != '__init__.py'),
     ROOT / 'app' / 'admin.py',
     ROOT / 'app' / 'admin_web.py',
-    ROOT / 'app' / 'gallery_html.py',
-    ROOT / 'app' / 'index_html.py',
-    ROOT / 'app' / 'login_html.py',
-    ROOT / 'app' / 'static' / 'similar.html',
-    ROOT / 'app' / 'static' / 'trash.html',
-    # M11：三页的内联脚本外移成静态文件，面向用户的动态文案也跟着搬，扫描口径必须覆盖。
-    ROOT / 'app' / 'static' / 'admin.js',
-    ROOT / 'app' / 'static' / 'admin-stats.js',
-    ROOT / 'app' / 'static' / 'admin-junk.js',
-    ROOT / 'app' / 'static' / 'admin-ai.js',
+    ROOT / 'app' / 'webapi.py',
+    ROOT / 'app' / 'admin_json.py',
+    ROOT / 'frontend' / 'portal.html',
+    ROOT / 'frontend' / 'gallery.html',
+    ROOT / 'frontend' / 'admin.html',
+    ROOT / 'frontend' / 'tg-login.html',
+    *sorted(p for p in FRONTEND_SRC.rglob('*')
+            if p.suffix in ('.ts', '.vue')),
 ]
 
 
@@ -66,31 +69,31 @@ class CopyConsistencyTests(unittest.TestCase):
         self.assertEqual(hits, [])
 
     def test_junk_delete_wording_matches_actual_behavior(self):
-        # M11 之后「移入回收站（N）」的拼接在 admin-junk.js，按钮初值仍在 admin.py：
-        # 两段合起来才是这套文案的完整口径。
-        text = chr(10).join(p.read_text(encoding='utf-8') for p in [ADMIN_PY, *sorted(p for p in (ROOT / 'app' / 'views').glob('*.py') if p.name != '__init__.py')]) + ADMIN_JUNK_JS.read_text(encoding='utf-8')
-        self.assertIn('移入回收站（0）', text)
-        self.assertIn("'移入回收站（' + n + '）'", text)
+        # 批次 2：文案在 JunkPage.vue 模板里，插值写的是 {{ selectedCount }}。
+        text = JUNK_PAGE.read_text(encoding='utf-8')
+        self.assertIn('移入回收站（{{ selectedCount }}）', text)
         self.assertIn('将勾选的图片移入回收站，7 天内可在回收站恢复。确定继续？', text)
         self.assertIn('勾选后可移入回收站（7 天内可恢复）', text)
         self.assertNotIn('此操作不可恢复', text)
         self.assertNotIn('删除选中（', text)
 
     def test_inference_backend_label_has_one_mapping(self):
-        """M30：概览与 AI 页共用 backend_text()，页面里不再出现硬编码设备名。"""
-        text = chr(10).join(p.read_text(encoding='utf-8') for p in [ADMIN_PY, *sorted(p for p in (ROOT / 'app' / 'views').glob('*.py') if p.name != '__init__.py')])
-        self.assertEqual(text.count('BACKEND_TEXT_MAP = {'), 1)
-        self.assertGreaterEqual(len(re.findall(r'(?<!def )backend_text\(', text)), 2)
+        """M30：概览与 AI 页共用 backendText()，页面里不再出现硬编码设备名。"""
+        text = chr(10).join(p.read_text(encoding='utf-8') for p in COPY_SOURCES)
+        self.assertIn('BACKEND_TEXT_MAP', FORMAT_TS.read_text(encoding='utf-8'))
+        self.assertEqual(text.count('export const BACKEND_TEXT_MAP'), 1)
+        self.assertGreaterEqual(
+            len(re.findall(r'backendText\(', AI_PAGE.read_text(encoding='utf-8') + DASHBOARD_PAGE.read_text(encoding='utf-8'))), 2)
         self.assertNotIn('Chinese-CLIP · CPU', text)
 
     def test_ai_page_renders_backend_from_status(self):
-        from app.admin import render_ai_classify_page
-        gpu = render_ai_classify_page('csrf', {}, inference_backend='ov-gpu')
-        self.assertIn('Chinese-CLIP · 核显 GPU（OpenVINO）', gpu)
-        cpu = render_ai_classify_page('csrf', {}, inference_backend='ort-cpu')
-        self.assertIn('Chinese-CLIP · CPU（onnxruntime）', cpu)
-        none = render_ai_classify_page('csrf', {})
-        self.assertIn('Chinese-CLIP · 尚未加载模型', none)
+        """映射表在 frontend/src/admin/format.ts；AI 页用 `Chinese-CLIP · {{ backendText(...) }}` 渲染。"""
+        fmt = FORMAT_TS.read_text(encoding='utf-8')
+        self.assertIn("'ov-gpu': '核显 GPU（OpenVINO）'", fmt)
+        self.assertIn("'ort-cpu': 'CPU（onnxruntime）'", fmt)
+        self.assertIn('尚未加载模型', fmt)
+        page = AI_PAGE.read_text(encoding='utf-8')
+        self.assertIn('Chinese-CLIP · {{ backendText(', page)
 
     def test_dashboard_card_value_can_wrap_two_lines(self):
         """M4：卡片主值改两行截断，长设备名不再被省略号吃掉。"""

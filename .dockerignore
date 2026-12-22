@@ -41,3 +41,8 @@ docs/
 
 # vendor/ 故意不排除：Dockerfile 要 `COPY vendor/gpu/*.deb`，整目录排除会让 GPU 驱动层
 # 在构建时报 no files matched pattern（deb 本身不入库，见 .gitignore 的 vendor/）。
+
+# 前端工程：源码要进构建上下文（Dockerfile 的 fe 阶段），node_modules 与本地产物不进。
+# 镜像内用 `npm ci` + `vite build` 重建，宿主机的 node_modules 既不该进上下文也不该进层。
+frontend/node_modules/
+frontend/dist/

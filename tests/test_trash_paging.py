@@ -175,39 +175,37 @@ class TrashRoutePagingTests(unittest.IsolatedAsyncioTestCase):
 
 
 class TrashPageContractTests(unittest.TestCase):
-    """页面侧的增量渲染契约：续页入口 + 屏外卡片不再参与绘制。"""
+    """页面侧的增量渲染契约（Vue 版）：续页入口 + 屏外卡片不再参与绘制。"""
 
     def setUp(self):
-        static = Path(review.__file__).resolve().parent / "static"
-        # Phase 2：页内 <style> 外移 review.css，CSS 契约随合并源检查
-        self.html = (static / "trash.html").read_text(encoding="utf-8") + (static / "review.css").read_text(encoding="utf-8")
-        static = Path(review.__file__).resolve().parent / "static"
-        self.js = (static / "trash.js").read_text(encoding="utf-8")
+        src = Path(review.__file__).resolve().parent.parent / "frontend" / "src"
+        self.page = (src / "pages" / "admin" / "TrashPage.vue").read_text(encoding="utf-8")
+        # 页内 <style> 外移 review.css（现为 frontend/src/styles/review.css），CSS 契约随合并源检查
+        self.html = self.page + (src / "styles" / "review.css").read_text(encoding="utf-8")
 
     def test_sentinel_and_button_exist(self):
         self.assertIn('id="trash-sentinel"', self.html)
-        self.assertIn('class="ui-load-more" id="trash-more-box"', self.html)
-        self.assertIn('class="ui-load-more-btn" id="trash-more"', self.html)
+        self.assertIn('id="trash-more-box"', self.html)
+        self.assertIn('id="trash-more"', self.html)
         self.assertIn('id="trash-more-meta"', self.html)
 
     def test_observer_with_button_fallback(self):
-        self.assertIn("'IntersectionObserver' in window", self.js)
-        self.assertIn("observer.observe(el('trash-sentinel'))", self.js)
-        self.assertIn("el('trash-more').onclick = loadMore", self.js)
-        self.assertIn('<script src="/trash.js', self.html)
-        self.assertNotIn('<script>', self.html)
+        self.assertIn("'IntersectionObserver' in window", self.page)
+        self.assertIn('observer.observe(sentinel.value)', self.page)
+        self.assertIn('@click="loadMore"', self.page)
+        self.assertNotIn("<script>", self.page)
 
     def test_pages_append_instead_of_rebuilding(self):
-        self.assertIn("function appendItems(items)", self.js)
-        self.assertIn("const data = await tgFetch(pageQuery(loaded, pageSize)", self.js)
-        self.assertIn("if (busy || !hasMore) return;", self.js)
-        self.assertIn("pageQuery(0, Math.max(pageSize, loaded))", self.js)
+        self.assertIn("async function loadMore", self.page)
+        self.assertIn("fetchTrashList(loaded.value, pageSize.value)", self.page)
+        self.assertIn("items.value = [...items.value, ...fresh]", self.page)
+        self.assertIn("fetchTrashList(0, Math.max(pageSize.value, loaded.value))", self.page)
 
     def test_offscreen_cards_skip_rendering(self):
-        self.assertRegex(
-            self.html,
-            r"article\.trash-item\s*\{[^}]*content-visibility:\s*auto;\s*contain-intrinsic-size:\s*auto 300px;",
-        )
+        self.assertIn("article.trash-item { content-visibility:auto; contain-intrinsic-size:auto 300px; }",
+                      self.html)
+        self.assertRegex(self.html,
+                         r"article\.trash-item \{[^}]*content-visibility:auto; contain-intrinsic-size:auto 300px;")
 
 
 if __name__ == "__main__":

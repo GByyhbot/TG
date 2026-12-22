@@ -76,20 +76,18 @@ flowchart LR
 ### 4.4 展示与运维
 
 - `webapi.py`：API 和页面路由，以及资源访问控制。
-- `gallery_html.py`、`index_html.py`、`login_html.py`：页面模板。
-- `admin_web.py`：管理路由与页面渲染。
+- `frontend/`：Vue 3 + Vite + TypeScript 前端工程（4 个入口：`portal.html` 门户 / `gallery.html` 图库 / `admin.html` 控制台 SPA / `tg-login.html` TG 登录）。产物 `dist/` 由 `app/webapi.py::_serve_dist_html` 与 `_serve_dist_asset` 经 `/`、`/gallery`、`/tg/login`、`/assets/*` 提供，文件名带内容 hash → immutable 缓存。控制台 9 页 + 2 登录页由 `admin_web.py` 统一回 `admin.html` 壳（`data-auth="anonymous"|"session"`），业务数据走 JSON API（契约见 [docs/frontend-admin-contract.md](frontend-admin-contract.md)）。批次 1/2 起旧 `gallery_html.py` / `index_html.py` / `login_html.py` 与 `app/views/*` 渲染层已下线，仅 `app/views/tools.py` 保留 `_read_public_api_key` 供管理台展示公开图 API 密钥。
+- `admin_web.py`：管理路由 + 认证门禁 + 双模 JSON API（读接口 GET JSON；写接口 urlencoded + `csrf` 字段，带 `X-Requested-With: fetch` 返回 JSON，否则 303）。
 - `ui_nav.py`：主导航与控制台分组侧边栏唯一来源（`ADMIN_NAV_GROUPS` / `render_admin_sidebar` / `inject_admin_subnav`，靛夜 2.0 R1）；管理台外壳为 `.ui-admin-layout` 双栏（桌面侧边栏 / ≤1100 胶囊横栏 / ≤760 静态）。
-- `admin.py`：管理台业务层（AdminServer、表单解析、配置读写）；HTML 渲染函数自 2026-11-28 拆至 `views/` 包（`shell` 外壳与转义助手 / `dashboard` 概览与页面分发 / `categories` 分类配置 / `ai` AI 分类评估 / `tools` 统计·API·导出·图库检测），并从 admin.py re-export 保持既有 import 面貌。
-- `views/shell.py` 的 `esc()`：视图层插值转义唯一入口（html.escape(value, quote=True) 直通包装）。
+- `admin.py`：管理台业务层（AdminServer、`parse_channel_form`、配置读写与备份、AI/清洗配置、动作分发）。
 - `model_runtime.py`：会话工厂之外含 GPU 诊断接口 `probe_gpu_status` / `reset_gpu_cooldown`（按模型隔离冷却 + 设备级冷却两级），`POST /admin/gpu/retry` 为管理台重探入口。
 - `notify.py`：启动、恢复、错误和日报通知。
 - `healthcheck.py`：Docker 健康检查入口。
 - `preflight.py`：发布前数据库副本迁移检查。
 - `version.py`：运行版本；`build_info.json` 是发布时由 `release.py` 生成的源码清单产物，不是仓库源码（`release.py:38-45`、`:228-229`）。
-- `static/tokens.css`：全站设计令牌唯一来源（深色 `--bg-base:#0e1024` + 浅色双主题，品牌渐变 `--grad` 靛→紫→青），所有页面经 `/tokens.css` 引用；admin.css 与各页样式只保留结构与组件规则。图库卡片为瀑布流（按原始宽高比，grid row-span 保序布局，宽高缺失回退 4/5 并在加载后校正）。
-- `static/ui.css`：共享组件层（`.ui-card`/`.ui-toast`/`.ui-progress`/`.ui-skeleton`/`.ui-dialog-*` 等），采用与有意保留的清单见 [INVENTORY.md](../INVENTORY.md)；`static/admin.js` 为单 IIFE、只出口 `window.TGAdmin`，控制台各页脚本另见 `admin-ai.js`/`admin-junk.js`/`admin-stats.js`/`admin-tabs.js`（页内不再有 `<script>` 体）。
+- `frontend/src/styles/tokens.css`：全站设计令牌唯一来源（深色 `--bg-base:#0e1024` + 浅色双主题，品牌渐变 `--grad` 靛→紫→青）；`ui.css` 为共享组件层（`.ui-card`/`.ui-toast`/`.ui-progress`/`.ui-skeleton`/`.ui-dialog-*` 等）；其余 `admin/gallery/portal/review/auth.css` 为页面专属样式（原样搬运自旧 `app/static`，视觉冻结；新增动效规则追加在 `admin.css`/`gallery.css` 末尾，只用 tokens 令牌）。图库卡片为瀑布流（按原始宽高比，grid row-span 保序布局，宽高缺失回退 4/5 并在加载后校正）。`app/static/` 只剩 `sw.js` 与 `ui-theme.js`（首帧防闪色，唯一来源，`static_rev` 版本化）。
 - 静态资源经 `static_rev` 按内容 hash 加 `?v=` 并以 `immutable` 缓存；`/sw.js` 例外——Service Worker 注册 URL 固定、不能用内容 hash 做版本，故用 `no-cache` 每次导航重新校验。传输压缩（L14）由 `app/http_compress.py` 承担：**自写 content-type 白名单**（`text/*`、`application/javascript`、`application/json`、`image/svg+xml` 等，另排除 `text/event-stream`）的纯 ASGI 中间件，判定只依赖本模块的名单，不引用 starlette 的 `DEFAULT_EXCLUDED_CONTENT_TYPES`——批次 4 撤回时实测的旧 pin `fastapi==0.115.12` → starlette 0.46.x 的排除表只有 `text/event-stream`，挂 `GZipMiddleware` 会让 1 核容器压缩图片流（批次 4 撤回原因，见 IMPROVEMENT_PLAN §16，重做记录见 §27）。图片走 passthrough 分支，一次拷贝都不做；缓冲上限 256 KiB。护栏 `tests/test_http_compress.py`（真实 HTTP 打 `image/jpeg` 无 `content-encoding`）+ `tests/test_release_readiness.py::GZipDeferralTests`。
-- `protect_media` 中间件对 `/admin*`、`/api/*`、`/images/*` 兜底 `Cache-Control: private, no-store`，但**不覆盖路由自己声明过的缓存头**：`/admin.css`、`/admin.js`、`admin-ai/junk/stats/tabs.js` 的 `immutable` 曾因前缀一刀切被盖成 no-store（M2 永久缓存形同虚设），现只对「带 `.css`/`.js` 扩展名的 `/admin*` 静态资源」放行，页面与 API 语义不变。
+- `protect_media` 中间件对 `/admin*`、`/api/*`、`/images/*`、`/assets/*` 兜底 `Cache-Control: private, no-store`，但**不覆盖路由自己声明过的缓存头**：`/assets/*`（Vite 产物，文件名自带 hash）与 `/admin` 下带 `.css`/`.js` 扩展名的静态资源放行 `immutable`，页面与 API 语义不变。
 
 ## 5. 核心数据流
 

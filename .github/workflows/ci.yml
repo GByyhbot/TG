@@ -47,7 +47,7 @@ jobs:
       - run: ruff check --output-format=github .
 
   tests:
-    name: 全量 unittest（996+ 项，含 posix-only 的发布流脚本）
+    name: 全量 unittest（含 posix-only 的发布流脚本）
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -72,25 +72,49 @@ jobs:
           cache-dependency-path: requirements.txt
       - name: 安装 requirements.txt（与镜像同一份 pin）
         run: python -m pip install --disable-pip-version-check -r requirements.txt
+      # 门户 / 图库的 HTML 与资源现在来自 frontend/dist：tests/test_frontend_dist.py 与
+      # tests/test_http_compress.py 直接读产物，缺产物必须红（不静默跳过），所以这里先构建。
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: 构建前端产物（公开页守卫依赖 dist）
+        run: npm --prefix frontend ci --no-audit --no-fund && npm --prefix frontend run build
       # 独立进程收集：套件内的同名断言会随 discover 一起消失，这一步不会。
       - name: 断言用例收集数（防 Ran 0 tests 静默通过）
         run: python tests/test_ci_collection_floor.py
       - name: 全量 unittest
         run: python -m unittest discover -s tests -q
 
-  ui:
-    name: 画廊前端脚本（node）
+  frontend:
+    name: 前端构建 + Vitest（node 22，与 Dockerfile 的 fe 阶段同口径）
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "24"
-      # tests/gallery_race.cjs 直接从 app/gallery_html.py 里抠出那段 JS 在 vm 里跑，
-      # 不需要起服务；它守的是「切分类后旧请求的响应把列表覆盖回去」。
-      - name: 陈旧响应竞态
-        run: node tests/gallery_race.cjs
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: 类型检查（vue-tsc）
+        run: npm run typecheck
+      - name: ESLint
+        run: npm run lint
+      - name: Stylelint（CSS 令牌/语法）
+        run: npm run lint:css
+      # 迁移前钉在 tests/gallery_*.cjs 上的意图（陈旧响应竞态 / 瀑布流 / 签名图片恢复）
+      # 现在由 frontend/tests/*.spec.ts 承接，接口全部 stub，不碰真实数据。
+      - name: Vitest 组件与状态单测
+        run: npm run test
+      # 末尾会跑 scripts/check-dist.mjs：产物里不许有内联脚本 / on*= / <style> / data:。
+      - name: 构建 + 产物 CSP 扫描
+        run: npm run build
 
   audit:
     name: 依赖 CVE（pip-audit）

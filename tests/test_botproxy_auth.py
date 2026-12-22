@@ -247,23 +247,29 @@ class SourceRatchetTests(unittest.TestCase):
 
 
 class FrontendKeyTransportTests(unittest.TestCase):
+    """图库前端（批次 1 Vue 化后）的密钥传输口径。"""
+
+    def source(self):
+        return (ROOT / "frontend" / "src" / "api" / "gallery.ts").read_bytes().decode("utf-8")
+
     def leaks(self, source):
         """把密钥拼进 URL 的行：查询串会进 uvicorn/反代访问日志与浏览器历史。"""
         return [lineno for lineno, line in enumerate(source.splitlines(), 1)
                 if "?key=" in line or "key='+encodeURIComponent" in line]
 
     def test_gallery_never_puts_the_key_in_a_url(self):
-        source = (ROOT / "app" / "static" / "gallery.js").read_bytes().decode("utf-8")
-        self.assertEqual([], self.leaks(source))
+        self.assertEqual([], self.leaks(self.source()))
 
     def test_gallery_sends_the_key_as_a_header(self):
-        source = (ROOT / "app" / "static" / "gallery.js").read_bytes().decode("utf-8")
-        self.assertIn("'X-API-Key'", source)
+        self.assertIn("'X-API-Key'", self.source())
 
     def test_delete_relies_on_the_session_cookie(self):
         """写操作只认管理会话（_check_write_auth），额外挂 key 纯属泄漏。"""
-        source = (ROOT / "app" / "static" / "gallery.js").read_bytes().decode("utf-8")
-        self.assertIn("fetch('/api/gallery/delete',{", source)
+        source = self.source()
+        self.assertIn("galleryWrite('/api/gallery/delete', { ids })", source)
+        write = source.split("export function galleryWrite", 1)[1].split("}", 1)[0]
+        self.assertNotIn("apiKeyHeaders()", write,
+                         "写接口不得再挂 API Key（_check_write_auth 只认会话 Cookie + 同源 Origin）")
 
     def test_scanner_is_not_vacuous(self):
         legacy = "if(sk)q.push('key='+encodeURIComponent(sk));\n"

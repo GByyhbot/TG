@@ -22,7 +22,7 @@ from _css import iter_rules, rules_of
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-ADMIN_CSS = (ROOT / "app" / "static" / "admin.css").read_text(encoding="utf-8")
+ADMIN_CSS = (ROOT / "frontend" / "src" / "styles" / "admin.css").read_text(encoding="utf-8")
 ADMIN_PY = (ROOT / "app" / "admin.py").read_text(encoding="utf-8")
 
 COMMENT_RE = re.compile(r"/\*.*?\*/", re.S)

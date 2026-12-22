@@ -14,17 +14,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 SOURCES = [
-    ROOT / 'app' / 'static' / 'ui.css',
-    ROOT / 'app' / 'static' / 'admin.css',
-    ROOT / 'app' / 'static' / 'similar.html',
-    ROOT / 'app' / 'static' / 'trash.html',
-    ROOT / 'app' / 'static' / 'gallery.css',
-    ROOT / 'app' / 'static' / 'portal.css',
-    ROOT / 'app' / 'static' / 'auth.css',
-    ROOT / 'app' / 'static' / 'review.css',
-    ROOT / 'app' / 'static' / 'gallery.js',
-    ROOT / 'app' / 'static' / 'portal.js',
-    ROOT / 'app' / 'static' / 'tg-login.js',
+    ROOT / "frontend" / "src" / "styles" / "ui.css",
+    ROOT / "frontend" / "src" / "styles" / "admin.css",
+    ROOT / "frontend" / "src" / "styles" / "auth.css",
+    ROOT / "frontend" / "src" / "styles" / "review.css",
+    # 门户 / 图库已 Vue 化（批次 1）：样式与组件源码（组件里若写内联 z-index 同样受管）
+    ROOT / 'frontend' / 'src' / 'styles' / 'gallery.css',
+    ROOT / 'frontend' / 'src' / 'styles' / 'portal.css',
+    *sorted(p for p in (ROOT / 'frontend' / 'src').rglob('*') if p.suffix in ('.ts', '.vue')),
     ROOT / 'app' / 'admin.py',
     ROOT / 'app' / 'admin_web.py',
 ]
@@ -48,11 +45,11 @@ class UiZIndexTests(unittest.TestCase):
         self.assertEqual(violations, [])
 
     def test_referenced_tokens_are_defined(self):
-        tokens = (ROOT / 'app' / 'static' / 'tokens.css').read_text(encoding='utf-8')
+        tokens = (ROOT / "frontend" / "src" / "styles" / "tokens.css").read_text(encoding='utf-8')
         defined = set(TOKEN_DEF_RE.findall(tokens))
         self.assertTrue(defined, 'tokens.css 未定义任何 --z-* 令牌')
         missing = []
-        for path in SOURCES + [ROOT / 'app' / 'static' / 'tokens.css']:
+        for path in SOURCES + [ROOT / "frontend" / "src" / "styles" / "tokens.css"]:
             text = path.read_text(encoding='utf-8-sig')
             for name in TOKEN_NAME_RE.findall(text):
                 if name not in defined:
@@ -61,10 +58,10 @@ class UiZIndexTests(unittest.TestCase):
 
     def test_known_inversion_fixed(self):
         """标签弹窗必须高于选择栏（历史 80 < 90）。"""
-        gallery = (ROOT / 'app' / 'static' / 'gallery.css').read_text(encoding='utf-8')
+        gallery = (ROOT / 'frontend' / 'src' / 'styles' / 'gallery.css').read_text(encoding='utf-8')
         modal = Z_DECL_RE.search(gallery[gallery.index('.tag-modal{'):]).group(1).strip()
         dock = Z_DECL_RE.search(gallery[gallery.index('.sel-bar{'):]).group(1).strip()
-        tokens = (ROOT / 'app' / 'static' / 'tokens.css').read_text(encoding='utf-8')
+        tokens = (ROOT / "frontend" / "src" / "styles" / "tokens.css").read_text(encoding='utf-8')
 
         def value_of(expr):
             name = TOKEN_NAME_RE.search(expr).group(1)
@@ -74,9 +71,9 @@ class UiZIndexTests(unittest.TestCase):
                            '.tag-modal 仍低于 .sel-bar，短屏弹窗会被操作栏盖住')
 
     def test_layer_table_documented(self):
-        tokens = (ROOT / 'app' / 'static' / 'tokens.css').read_text(encoding='utf-8')
+        tokens = (ROOT / "frontend" / "src" / "styles" / "tokens.css").read_text(encoding='utf-8')
         self.assertIn('test_ui_zindex.py', tokens)
-        ui = (ROOT / 'app' / 'static' / 'ui.css').read_text(encoding='utf-8')
+        ui = (ROOT / "frontend" / "src" / "styles" / "ui.css").read_text(encoding='utf-8')
         self.assertIn('z-index 基准', ui)
 
 
