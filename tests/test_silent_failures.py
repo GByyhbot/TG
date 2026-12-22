@@ -387,8 +387,6 @@ class AiSaveWarningRouteTests(unittest.IsolatedAsyncioTestCase):
         """批次 2：保存警告改走 JSON 响应（saved/warn），前端用 Vue 文本插值渲染——
         `{{ }}` 自动转义 `<script>`，不再由服务端拼 HTML。这里钉两点：服务端 JSON 模式
         返回 warn 字段（原文保留），前端模板用文本插值渲染 warn。"""
-        import json
-        from urllib.parse import quote
         endpoint = _endpoint(self.router, '/admin/ai-classify/save', 'POST')
         body = ('csrf=valid-token&label_name=cos&label_threshold=<script>').encode()
         response = await _invoke(endpoint, _request(

@@ -164,7 +164,6 @@ def render_admin_pages():
     扫描目标是「最终 DOM 结构」的控件锚定：文本插值 {{ }} 不影响标签解析，
     所以直接喂模板原文即可。
     """
-    from pathlib import Path
     pages = {}
     base = ROOT / "frontend" / "src" / "pages"
     for name, path in (

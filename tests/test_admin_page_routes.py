@@ -219,7 +219,6 @@ class AdminPageRoutesSmokeTests(unittest.IsolatedAsyncioTestCase):
     async def test_page_scripts_are_versioned_and_served(self):
         """批次 2：控制台脚本由 Vite 产物经 /assets/* 提供（文件名自带内容 hash → immutable）。"""
         from app.admin_web import build_admin_router
-        from app.webapi import web_app
         router = build_admin_router(_StubServer(self.root, self.db))
         body = (await _invoke(_endpoint(router, '/admin'), _request('/admin'))).body.decode('utf-8', 'replace')
         assets = re.findall(r'src="(/assets/[^"]+\.js)"', body)

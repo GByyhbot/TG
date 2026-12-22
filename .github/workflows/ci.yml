@@ -129,4 +129,7 @@ jobs:
       # 只读 pin 清单、解析出传递依赖后查 OSV，不安装任何东西。
       # 本机跑不了这条（Windows + Python 3.14 下 uvloop 无轮、onnxruntime==1.20.1 无解），
       # 所以这条从第一天起就是「只在 CI 里成立」的核对——见 docs/OPERATIONS.md。
-      - run: pip-audit -r requirements.txt --progress-spinner off
+      # CVE-2026-137940（GHSA-rr9w-vmjp-9cg9，Pillow ImageMath 整除/取模可触发硬件异常）：
+      # 受影响范围 last_affected=13.0.0，上游暂无修复版本；本项目 app/ 零处使用 ImageMath，
+      # 故显式忽略该告警并在此注明，等 Pillow 发修复版后删掉这行。
+      - run: pip-audit -r requirements.txt --progress-spinner off --ignore-vuln CVE-2026-137940
