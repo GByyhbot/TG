@@ -35,6 +35,14 @@ const newIds = ref<Set<number>>(new Set())
 const sentinel = ref<HTMLElement | null>(null)
 let observer: IntersectionObserver | null = null
 let loadSeq = 0
+let messageTimer: number | null = null
+
+/** 操作反馈只保留几秒，后续静默刷新不再把它清掉。 */
+function setMessage(text: string, autoClearMs = 6000): void {
+  message.value = text
+  if (messageTimer !== null) window.clearTimeout(messageTimer)
+  messageTimer = text ? window.setTimeout(() => { message.value = ''; messageTimer = null }, autoClearMs) : null
+}
 
 const statsText = computed(() => {
   const space = fmtBytes(totalBytes.value)
@@ -78,8 +86,7 @@ function applyStats(data: { total?: number; total_bytes?: number; retain_days?: 
 async function load(force = false): Promise<void> {
   if (busy.value && !force) return
   const seq = ++loadSeq
-  loading.value = true
-  message.value = ''
+  if (!force) loading.value = true
   try {
     const data = await fetchTrashList(0, Math.max(pageSize.value, loaded.value))
     if (seq !== loadSeq) return
@@ -143,20 +150,20 @@ async function submit(action: 'restore' | 'purge', id: number): Promise<void> {
     const result = await decideSimilar(action, [id])
     if (action === 'purge' && result.purged === 1) {
       removeCards([id])
-      message.value = `已彻底删除 1 张${result.freed_bytes ? '，释放 ' + fmtBytes(result.freed_bytes) : ''}${result.skipped ? '，跳过 ' + result.skipped + ' 张' : ''}`
+      setMessage(`已彻底删除 1 张${result.freed_bytes ? '，释放 ' + fmtBytes(result.freed_bytes) : ''}${result.skipped ? '，跳过 ' + result.skipped + ' 张' : ''}`)
     } else if (result.done && result.done.length) {
       removeCards(result.done)
-      message.value = action === 'restore' ? `已恢复 ${result.done.length} 张` : '操作已保存'
+      setMessage(action === 'restore' ? `已恢复 ${result.done.length} 张` : '操作已保存')
     } else if (result.skipped) {
-      message.value = result.error || `已跳过 ${result.skipped} 张（任务进行中）`
+      setMessage(result.error || `已跳过 ${result.skipped} 张（任务进行中）`)
     } else {
-      message.value = result.error || '操作失败'
+      setMessage(result.error || '操作失败')
     }
     if (!result.ok) notify.error(message.value)
-    // 刷新统计（已加载窗口保持）
+    // 静默刷新统计（不闪骨架、不清提示；已加载窗口保持，便于补位）
     window.setTimeout(() => void load(true), 500)
   } catch (error) {
-    message.value = error instanceof Error ? error.message : '操作失败'
+    setMessage(error instanceof Error ? error.message : '操作失败')
     notify.error(message.value)
   } finally {
     busy.value = false
@@ -184,13 +191,13 @@ async function purgeAll(): Promise<void> {
     const parts = [`彻底删除 ${result.purged || 0} 张`]
     if (result.freed_bytes) parts.push(`释放 ${fmtBytes(result.freed_bytes)}`)
     parts.push(`跳过 ${result.skipped || 0} 张`)
-    message.value = parts.join('，')
+    setMessage(parts.join('，'))
     notify.ok(message.value)
     items.value = []
     loaded.value = 0
     await load(true)
   } catch (error) {
-    message.value = error instanceof Error ? error.message : '清空失败'
+    setMessage(error instanceof Error ? error.message : '清空失败')
     notify.error(message.value)
   } finally {
     busy.value = false
@@ -212,6 +219,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   observer?.disconnect()
+  if (messageTimer !== null) window.clearTimeout(messageTimer)
 })
 </script>
 

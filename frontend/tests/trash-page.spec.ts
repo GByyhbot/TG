@@ -47,34 +47,42 @@ async function mountPage() {
 }
 
 describe('TrashPage 彻底删除', () => {
-  it('确认后调用 purge，成功后移除卡片并给出反馈', async () => {
+  it('确认后调用 purge，成功后移除卡片并给出反馈（静默刷新是后台补位）', async () => {
     setActivePinia(createPinia())
-    fetchTrashList.mockResolvedValue({
-      items: [
-        {
-          image_id: 42,
-          created: Math.floor(Date.now() / 1000),
-          image_id_info: { file_path: 'cat/a.jpg', category: 'cat', channel_title: '测试频道', size_bytes: 1024 },
-        },
-      ],
-      total: 1,
-      total_bytes: 1024,
-      limit: 60,
-      offset: 0,
-      has_more: false,
-      retain_days: 7,
-    })
-    decideSimilar.mockResolvedValue({ ok: true, done: [42], purged: 1, freed_bytes: 1024, skipped: 0 })
-    const wrapper = await mountPage()
-    expect(wrapper.find('.trash-item').exists()).toBe(true)
+    vi.useFakeTimers()
+    const item42 = {
+      image_id: 42,
+      created: Math.floor(Date.now() / 1000),
+      image_id_info: { file_path: 'cat/a.jpg', category: 'cat', channel_title: '测试频道', size_bytes: 1024 },
+    }
+    const item43 = { image_id: 43, created: 1, image_id_info: { file_path: 'cat/b.jpg' } }
+    try {
+      fetchTrashList.mockResolvedValue({ items: [item42, item43], total: 2, total_bytes: 1024, limit: 60, offset: 0, has_more: false, retain_days: 7 })
+      decideSimilar.mockResolvedValue({ ok: true, done: [42], purged: 1, freed_bytes: 1024, skipped: 0 })
+      const wrapper = await mountPage()
+      expect(wrapper.findAll('.trash-item').length).toBe(2)
 
-    await wrapper.find('.trash-item-actions .danger-btn').trigger('click')
-    await flushPromises()
-    settleConfirm(true)
-    await flushPromises()
+      await wrapper.find('.trash-item-actions .danger-btn').trigger('click')
+      await flushPromises()
+      settleConfirm(true)
+      await flushPromises()
+      expect(decideSimilar).toHaveBeenCalledWith('purge', [42])
+      expect(wrapper.find('#message').text()).toContain('已彻底删除 1 张')
 
-    expect(decideSimilar).toHaveBeenCalledWith('purge', [42])
-    expect(wrapper.find('#message').text()).toContain('已彻底删除 1 张')
+      // 收起动画（460ms）结束后卡片移除；后台刷新返回的是「已删除后的列表」
+      fetchTrashList.mockResolvedValue({ items: [item43], total: 1, total_bytes: 0, limit: 60, offset: 0, has_more: false, retain_days: 7 })
+      await vi.advanceTimersByTimeAsync(500)
+      expect(wrapper.findAll('.trash-item').length).toBe(1)
+      // 500ms 后的静默刷新既不清提示也不闪骨架
+      await vi.advanceTimersByTimeAsync(600)
+      await flushPromises()
+      expect(fetchTrashList.mock.calls.length).toBeGreaterThan(1)
+      expect(wrapper.find('#message').text()).toContain('已彻底删除 1 张')
+      expect(wrapper.find('.trash-skel').exists()).toBe(false)
+      expect(wrapper.findAll('.trash-item').every((el) => !el.classes().includes('trash-enter'))).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('取消确认不发请求', async () => {
