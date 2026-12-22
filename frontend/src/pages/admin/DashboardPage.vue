@@ -249,7 +249,7 @@ async function doAction(action: string): Promise<void> {
   if (busyAction.value) return
   busyAction.value = action
   try {
-    await adminPost('/admin/action', { csrf: session.csrf, action })
+    await adminPost('/admin/action', { action })
     notify.ok(ACTION_MESSAGES[action] || '操作已提交。')
     await loadStatus(true)
   } catch (error) {
@@ -357,8 +357,8 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="action-title">
-      <div class="actions">
-        <span v-for="group in ACTIONS" :key="group.group" class="action-group">
+      <div class="actions" role="group" aria-label="快捷操作">
+        <template v-for="group in ACTIONS" :key="group.group">
           <span class="action-group-label" aria-hidden="true">{{ group.group }}</span>
           <button
             v-for="item in group.items"
@@ -368,7 +368,7 @@ onBeforeUnmount(() => {
             :disabled="busyAction !== ''"
             @click="doAction(item.action)"
           >{{ item.label }}</button>
-        </span>
+        </template>
       </div>
     </div>
 

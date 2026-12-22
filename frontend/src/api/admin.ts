@@ -1,4 +1,4 @@
-import { httpRequest } from './http'
+import { HttpError, httpRequest } from './http'
 import type { AdminChannelsPayload, AdminApiPayload, DashboardStatus, JunkListPayload, SimilarListPayload } from '../types/api'
 
 /**
@@ -24,6 +24,33 @@ export function defaultUnauthorized(): void {
   location.assign(`/admin/login?expired=1&next=${next}`)
 }
 
+/**
+ * CSRF 令牌缓存（会话绑定：后端由 cookie 派生，换登录即换、进程重启即失效）。
+ *
+ * 历史实现把 `csrf: ''` 写死在每个调用点，写请求全部被后端 400「页面已过期」拒绝；
+ * 这里统一从 /admin/session 现取并缓存，遇到 400/403 说明令牌已过期则失效重取重试一次。
+ */
+let csrfCache: { token: string; at: number } | null = null
+const CSRF_TTL_MS = 5 * 60 * 1000
+
+/** 丢弃缓存的 CSRF（登出 / 换会话时调用）。 */
+export function invalidateCsrf(): void {
+  csrfCache = null
+}
+
+export async function ensureCsrf(force = false): Promise<string> {
+  if (!force && csrfCache && Date.now() - csrfCache.at < CSRF_TTL_MS) return csrfCache.token
+  const data = await adminGet<{ csrf?: string }>('/admin/session', { onUnauthorized: () => {} })
+  const token = String(data.csrf || '')
+  if (!token) throw new HttpError('会话已过期，请重新登录', 401)
+  csrfCache = { token, at: Date.now() }
+  return token
+}
+
+function isCsrfRejection(error: unknown): boolean {
+  return error instanceof HttpError && (error.status === 400 || error.status === 403)
+}
+
 export async function adminGet<T>(url: string, opts: AdminRequestOptions = {}): Promise<T> {
   return httpRequest<T>(url, {
     headers: { Accept: 'application/json' },
@@ -32,36 +59,8 @@ export async function adminGet<T>(url: string, opts: AdminRequestOptions = {}): 
   })
 }
 
-/** 表单 POST（urlencoded + csrf 字段）→ JSON 响应。 */
-export async function adminPost<T = { ok: boolean; message?: string; error?: string }>(
-  url: string,
-  body: Record<string, string | number | boolean | null | undefined>,
-  opts: AdminRequestOptions = {},
-): Promise<T> {
-  const params = new URLSearchParams()
-  for (const [key, value] of Object.entries(body)) {
-    if (value === undefined || value === null) continue
-    params.append(key, String(value))
-  }
-  return httpRequest<T>(url, {
-    method: 'POST',
-    headers: {
-      Accept: 'application/json',
-      'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
-      'X-Requested-With': 'fetch',
-    },
-    body: params.toString(),
-    onUnauthorized: opts.onUnauthorized ?? defaultUnauthorized,
-    timeout: 30000,
-  })
-}
-
-/** 表单 POST，支持同名多值（ids / label_name 等数组字段）。 */
-export async function adminPostForm<T = { ok: boolean; message?: string; error?: string }>(
-  url: string,
-  pairs: [string, string][],
-  opts: AdminRequestOptions = {},
-): Promise<T> {
+/** 内部：发一次带 csrf 的 urlencoded 写请求；csrf 由调用方注入。 */
+function postFormOnce<T>(url: string, pairs: [string, string][], timeout: number, onUnauthorized?: () => void): Promise<T> {
   const params = new URLSearchParams()
   for (const [key, value] of pairs) params.append(key, value)
   return httpRequest<T>(url, {
@@ -72,9 +71,56 @@ export async function adminPostForm<T = { ok: boolean; message?: string; error?:
       'X-Requested-With': 'fetch',
     },
     body: params.toString(),
-    onUnauthorized: opts.onUnauthorized ?? defaultUnauthorized,
-    timeout: 30000,
+    onUnauthorized: onUnauthorized ?? defaultUnauthorized,
+    timeout,
   })
+}
+
+/**
+ * 写请求统一入口：自动注入当前会话 CSRF；被后端以 400/403（令牌过期）拒绝时
+ * 失效缓存、重取令牌并重试一次。成功后刷新缓存时间。
+ */
+async function writeForm<T>(url: string, build: (csrf: string) => [string, string][], timeout: number, onUnauthorized?: () => void): Promise<T> {
+  const csrf = await ensureCsrf()
+  try {
+    const result = await postFormOnce<T>(url, build(csrf), timeout, onUnauthorized)
+    csrfCache = { token: csrf, at: Date.now() }
+    return result
+  } catch (error) {
+    if (!isCsrfRejection(error)) throw error
+    invalidateCsrf()
+    const fresh = await ensureCsrf(true)
+    const result = await postFormOnce<T>(url, build(fresh), timeout, onUnauthorized)
+    csrfCache = { token: fresh, at: Date.now() }
+    return result
+  }
+}
+
+/** 表单 POST（urlencoded + csrf 字段）→ JSON 响应。 */
+export async function adminPost<T = { ok: boolean; message?: string; error?: string }>(
+  url: string,
+  body: Record<string, string | number | boolean | null | undefined>,
+  opts: AdminRequestOptions = {},
+): Promise<T> {
+  return writeForm<T>(url, (csrf) => {
+    const pairs: [string, string][] = []
+    for (const [key, value] of Object.entries(body)) {
+      if (key === 'csrf') continue
+      if (value === undefined || value === null) continue
+      pairs.push([key, String(value)])
+    }
+    // csrf 放最前，与后端字段解析顺序无关但便于抓包核对
+    return [['csrf', csrf], ...pairs]
+  }, 30000, opts.onUnauthorized)
+}
+
+/** 表单 POST，支持同名多值（ids / label_name 等数组字段）。 */
+export function adminPostForm<T = { ok: boolean; message?: string; error?: string }>(
+  url: string,
+  pairs: [string, string][],
+  opts: AdminRequestOptions = {},
+): Promise<T> {
+  return writeForm<T>(url, (csrf) => [['csrf', csrf], ...pairs.filter(([key]) => key !== 'csrf')], 30000, opts.onUnauthorized)
 }
 
 /* ── 会话 ─────────────────────────────────────── */
@@ -89,7 +135,10 @@ export async function fetchAdminSession(): Promise<AdminSession> {
   // 会话探针是「问一下登录没有」，401 是正常答案（未登录），不是要跳转的失败：
   // 不挂 defaultUnauthorized，否则未登录启动时 load() → 401 → assign 整页跳 → 再 load → 再 401，
   // next 参数逐级嵌套直至 431。跳转由 router 守卫 / 登录页负责。
-  return adminGet<AdminSession>('/admin/session', { onUnauthorized: () => {} })
+  const data = await adminGet<AdminSession>('/admin/session', { onUnauthorized: () => {} })
+  if (data.authenticated && data.csrf) csrfCache = { token: data.csrf, at: Date.now() }
+  else if (!data.authenticated) csrfCache = null
+  return data
 }
 
 /* ── 概览 ─────────────────────────────────────── */
@@ -109,19 +158,19 @@ export function fetchStatusSnapshot(): Promise<DashboardStatus> {
 }
 
 export function runAction(action: string, extra: Record<string, string> = {}) {
-  return adminPost('/admin/action', { csrf: '', action, ...extra })
+  return adminPost('/admin/action', { action, ...extra })
 }
 
 export function cancelTask(label: string) {
-  return adminPost('/admin/tasks/cancel', { csrf: '', label })
+  return adminPost('/admin/tasks/cancel', { label })
 }
 
 export function restoreBackup(backup: string) {
-  return adminPost('/admin/restore', { csrf: '', backup })
+  return adminPost('/admin/restore', { backup })
 }
 
 export function retryGpu() {
-  return adminPost<{ ok: boolean; gpu: Record<string, unknown> }>('/admin/gpu/retry', { csrf: '' })
+  return adminPost<{ ok: boolean; gpu: Record<string, unknown> }>('/admin/gpu/retry', {})
 }
 
 /* ── 分类配置 ─────────────────────────────────── */
@@ -146,7 +195,7 @@ export function fetchPublicKey(): Promise<PublicKeyPayload> {
 }
 
 export function savePublicKey(api_key: string) {
-  return adminPost<{ ok: boolean; message?: string; error?: string }>('/admin/api-key', { csrf: '', api_key })
+  return adminPost<{ ok: boolean; message?: string; error?: string }>('/admin/api-key', { api_key })
 }
 
 export interface ExportSummary {
@@ -197,29 +246,27 @@ export function fetchJunkOverview(): Promise<JunkPayload> {
 }
 
 export function junkAction(action: 'scan' | 'stop' | 'complete') {
-  return adminPost<{ ok: boolean; error?: string }>(`/admin/junk/${action}`, { csrf: '' })
+  return adminPost<{ ok: boolean; error?: string }>(`/admin/junk/${action}`, {})
 }
 
 export function deleteJunk(ids: number[]) {
   return adminPost<{ ok: boolean; deleted?: number[]; error?: string }>('/admin/junk/delete', {
-    csrf: '',
     ids: ids.join(','),
   })
 }
 
 export function libraryAction(action: 'scan_similar' | 'rebuild_dhash') {
-  return adminPost<{ ok: boolean; error?: string }>('/admin/library/action', { csrf: '', action })
+  return adminPost<{ ok: boolean; error?: string }>('/admin/library/action', { action })
 }
 
 export function saveCleanup(values: Record<string, string | number | boolean>) {
   return adminPost<{ ok: boolean; cleanup?: CleanupConfig; message?: string; error?: string }>('/admin/cleanup', {
-    csrf: '',
     ...values,
   })
 }
 
 export function runCleanup() {
-  return adminPost<{ ok: boolean; message?: string; error?: string }>('/admin/cleanup/run', { csrf: '' })
+  return adminPost<{ ok: boolean; message?: string; error?: string }>('/admin/cleanup/run', {})
 }
 
 /* ── 相似审核 / 回收站 ─────────────────────────── */
@@ -238,7 +285,7 @@ export interface DecideResult {
 }
 
 export function decideSimilar(action: string, ids: number[]) {
-  const pairs: [string, string][] = [['csrf', ''], ['action', action], ...ids.map((id): [string, string] => ['ids', String(id)])]
+  const pairs: [string, string][] = [['action', action], ...ids.map((id): [string, string] => ['ids', String(id)])]
   return adminPostForm<DecideResult>('/admin/similar/decide', pairs)
 }
 
@@ -357,13 +404,12 @@ export function fetchAiValidationSection(label = '', after = 0) {
 export function saveAiClassify(pairs: [string, string][]) {
   return adminPostForm<{ ok: boolean; message?: string; warns?: string[]; error?: string }>(
     '/admin/ai-classify/save',
-    [['csrf', ''], ...pairs],
+    pairs,
   )
 }
 
 export function deleteAiLabel(label: string) {
   return adminPost<{ ok: boolean; message?: string; error?: string }>('/admin/ai-label/delete', {
-    csrf: '',
     label,
   })
 }
@@ -377,7 +423,6 @@ export function reviewAiSample(payload: { label: string; filter_label: string; i
     item?: AiValidationItem | null
     label?: string
   }>('/admin/ai-classify/review', {
-    csrf: '',
     ...payload,
   })
 }
@@ -390,34 +435,34 @@ export function generateAiValidation(label: string) {
     validation?: AiValidationPayload
     item?: AiValidationItem | null
     label?: string
-  }>('/admin/ai-classify/validation/generate', { csrf: '', label })
+  }>('/admin/ai-classify/validation/generate', { label })
 }
 
 export function resetAiValidation() {
   return adminPost<{ ok: boolean; error?: string; message?: string; validation?: AiValidationPayload }>(
     '/admin/ai-classify/validation/reset',
-    { csrf: '' },
+    {},
   )
 }
 
 export function evaluateAi(force: boolean) {
   return adminPost<{ ok: boolean; error?: string; evaluation?: Record<string, unknown> }>(
     '/admin/ai-classify/validation/evaluate',
-    { csrf: '', force: force ? '1' : '' },
+    { force: force ? '1' : '' },
   )
 }
 
 export function applyAiThresholds() {
   return adminPost<{ ok: boolean; error?: string; message?: string; applied?: number }>(
     '/admin/ai-classify/validation/apply-thresholds',
-    { csrf: '' },
+    {},
   )
 }
 
 export function testAiImage(image_id: number) {
   return adminPost<{ ok: boolean; error?: string; result?: Record<string, unknown> }>(
     '/admin/ai-classify/test',
-    { csrf: '', image_id },
+    { image_id },
   )
 }
 
@@ -437,18 +482,10 @@ export function fetchAccountChannels(refresh = false): Promise<PickerChannel[]> 
 }
 
 /** 登出：表单 POST（保留 303 / cookie 清理语义），fetch 跟随重定向即可。 */
-export async function logout(): Promise<void> {
-  const session = await fetchAdminSession().catch(() => null)
-  const csrf = session?.csrf ?? ''
-  const params = new URLSearchParams({ csrf })
-  await httpRequest('/admin/logout', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
-      'X-Requested-With': 'fetch',
-      Accept: 'application/json',
-    },
-    body: params.toString(),
+export function logout(): Promise<void> {
+  return writeForm('/admin/logout', (csrf) => [['csrf', csrf]], 15000).then(() => {
+    invalidateCsrf()
+    return undefined
   })
 }
 

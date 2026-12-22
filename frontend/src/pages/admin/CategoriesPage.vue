@@ -6,7 +6,6 @@ import SubmitButton from '../../components/admin/SubmitButton.vue'
 import { confirmDanger } from '../../composables/useConfirm'
 import { trapFocus } from '../../composables/useFocusTrap'
 import { useNotifyStore } from '../../stores/notify'
-import { useSessionStore } from '../../stores/session'
 
 /**
  * 分类配置（/admin/categories）。
@@ -21,7 +20,6 @@ import { useSessionStore } from '../../stores/session'
  * parse_channel_form 解析一一对应（见 app/admin.py）。
  */
 const notify = useNotifyStore()
-const session = useSessionStore()
 
 interface RuleState {
   min_width: string
@@ -219,7 +217,7 @@ function toggleHideDisabled(): void {
 
 /* ── 提交 ── */
 async function doSave(): Promise<void> {
-  const pairs: [string, string][] = [['csrf', session.csrf], ['count', String(rows.value.length)]]
+  const pairs: [string, string][] = [['count', String(rows.value.length)]]
   rows.value.forEach((row, i) => {
     pairs.push([`name_${i}`, row.name])
     pairs.push([`category_${i}`, row.category])
@@ -249,7 +247,6 @@ async function doRestore(): Promise<void> {
   restoring.value = true
   try {
     const res = await adminPost<{ ok: boolean; message?: string }>('/admin/restore', {
-      csrf: session.csrf,
       backup: restoreName.value,
     })
     notify.ok(res.message || '配置备份已恢复并应用。')

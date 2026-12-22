@@ -20,6 +20,7 @@ const notify = useNotifyStore()
 
 const loading = ref(true)
 const busy = ref(false)
+const busyId = ref<number | null>(null)
 const items = ref<TrashItem[]>([])
 const total = ref(0)
 const totalBytes = ref(0)
@@ -62,9 +63,7 @@ function markFailed(id: number): void {
   const next = new Set(failedImages.value)
   next.add(String(id))
   failedImages.value = next
-}
-
-function isFailed(id: number): boolean {
+}function isFailed(id: number): boolean {
   return failedImages.value.has(String(id))
 }
 
@@ -139,6 +138,7 @@ function removeCards(ids: number[]): void {
 async function submit(action: 'restore' | 'purge', id: number): Promise<void> {
   if (busy.value) return
   busy.value = true
+  busyId.value = id
   try {
     const result = await decideSimilar(action, [id])
     if (action === 'purge' && result.purged === 1) {
@@ -160,6 +160,7 @@ async function submit(action: 'restore' | 'purge', id: number): Promise<void> {
     notify.error(message.value)
   } finally {
     busy.value = false
+    busyId.value = null
   }
 }
 
@@ -261,8 +262,8 @@ onBeforeUnmount(() => {
             </div>
             <span class="trash-remain" :class="{ expired: (item.created || 0) * 1000 <= Date.now() - retainDays * 86400000 }">{{ remainLabel(item.created || 0) }}</span>
             <div class="trash-item-actions">
-              <button type="button" :disabled="busy" @click="restoreOne(item)">恢复</button>
-              <button type="button" class="danger-btn" :disabled="busy" @click="purgeOne(item)">彻底删除</button>
+              <button type="button" :disabled="busy" @click="restoreOne(item)">{{ busyId === item.image_id ? '处理中…' : '恢复' }}</button>
+              <button type="button" class="danger-btn" :disabled="busy" @click="purgeOne(item)">{{ busyId === item.image_id ? '处理中…' : '彻底删除' }}</button>
             </div>
           </article>
         </template>

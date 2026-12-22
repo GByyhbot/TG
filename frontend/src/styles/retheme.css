@@ -985,3 +985,81 @@ body.admin-login .theme-toggle:active {
 .stats-card h2 {
   letter-spacing: -.01em;
 }
+
+
+/* ═══════════ 22. 窄屏 / 手机端收敛（430px 实机截图反馈） ═══════════
+   1. 概览快捷操作：旧结构 .action-group 是「带虚线框的横排胶囊 + 内部 grid」，
+     `.actions` 的 4 列网格把每个 action-group 当一列，格内按钮按 4 列再分 → 文字
+     互相压扁溢出（截图里「解析频道 / 重试失败」叠在一起）。现结构扁平：标签与
+     按钮直接成为 .actions 网格项，不足 1000px 自动换列。
+   2. 控制台窄屏侧栏在 1100px 以下变横条，旧 max-height/height 规则与 sticky
+     位置需要自洽，避免顶栏遮挡。 */
+.action-title {
+  min-width: 0;
+}
+.action-title .actions {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  align-items: stretch;
+}
+.action-title .action-group-label {
+  grid-column: 1 / -1;
+  align-self: end;
+  padding: 6px 2px 0;
+  font-size: var(--fs-11);
+  font-weight: 750;
+  letter-spacing: .08em;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.action-title .action-group-label:first-child {
+  padding-top: 0;
+}
+.action-title .actions button {
+  width: 100%;
+  min-width: 0;
+  height: 38px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--fs-13);
+  font-weight: 600;
+  border-radius: var(--radius-sm);
+  line-height: 1.2;
+}
+@media (max-width: 900px) {
+  .action-title .actions {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 640px) {
+  .action-title .actions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .action-title {
+    padding: 12px;
+  }
+}
+@media (max-width: 400px) {
+  .action-title .actions button {
+    height: 40px;
+    padding: 0 8px;
+    font-size: var(--fs-12);
+  }
+}
+
+/* 控制台窄屏：侧栏横条不遮挡内容；主区左右留白统一收紧 */
+@media (max-width: 1100px) {
+  .ui-sidebar {
+    max-height: none;
+    height: auto;
+    top: var(--shell-topbar-h);
+    box-shadow: 0 1px 0 color-mix(in srgb, var(--border) 60%, transparent);
+  }
+}

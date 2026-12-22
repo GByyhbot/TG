@@ -22,7 +22,6 @@ import SubmitButton from '../../components/admin/SubmitButton.vue'
 import CountUp from '../../components/admin/CountUp.vue'
 import { confirmDanger } from '../../composables/useConfirm'
 import { useNotifyStore } from '../../stores/notify'
-import { useSessionStore } from '../../stores/session'
 
 /**
  * AI 分类（/admin/ai-classify）：概览 / 标签配置 / 验证评估 三个页签。
@@ -37,7 +36,6 @@ import { useSessionStore } from '../../stores/session'
  * 快捷键 1=符合 2=不符合 s=跳过，仅在「验证评估」页签激活时响应（与旧 admin-ai.js 同）。
  */
 const notify = useNotifyStore()
-const session = useSessionStore()
 
 type Pane = 'overview' | 'labels' | 'validation'
 const TABS: { key: Pane; label: string }[] = [
@@ -467,7 +465,7 @@ async function doApplyThresholds(): Promise<void> {
 
 /* ── 配置保存 / 标签删除 ── */
 async function doSaveConfig(): Promise<void> {
-  const pairs: [string, string][] = [['csrf', session.csrf], ['keywords', form.keywords], ['model_max_tags', String(form.modelMaxTags)]]
+  const pairs: [string, string][] = [['keywords', form.keywords], ['model_max_tags', String(form.modelMaxTags)]]
   if (form.enabled) pairs.push(['enabled', '1'])
   if (form.modelEnabled) pairs.push(['model_enabled', '1'])
   for (const row of form.labels) {
@@ -494,7 +492,7 @@ async function doDeleteLabel(label: string): Promise<void> {
   const ok = await confirmDanger(`确定删除标签「${label}」？已打该标签的图片不受影响，但后续不再识别该标签。`, '删除')
   if (!ok) return
   try {
-    const res = await adminPost<{ ok: boolean; message?: string }>('/admin/ai-label/delete', { csrf: session.csrf, label })
+    const res = await adminPost<{ ok: boolean; message?: string }>('/admin/ai-label/delete', { label })
     notify.ok(res.message || '标签已删除。')
     await reload()
   } catch (error) {
@@ -505,7 +503,7 @@ async function doDeleteLabel(label: string): Promise<void> {
 async function doAction(action: string, confirmText?: string): Promise<void> {
   if (confirmText && !(await confirmDanger(confirmText))) return
   try {
-    await adminPost('/admin/action', { csrf: session.csrf, action, from: 'aiclassify' })
+    await adminPost('/admin/action', { action, from: 'aiclassify' })
     notify.ok('已提交，后台任务执行中。')
     await reload()
   } catch (error) {
