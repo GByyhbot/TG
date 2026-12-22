@@ -52,7 +52,9 @@ onMounted(() => {
     <UiSidebar :active="active" :csrf="session.csrf" :mark-current="false" />
     <main id="main-content" :class="mainClass">
       <RouterView v-slot="{ Component }">
-        <component :is="Component" :key="route.path" class="page-enter" />
+        <Transition name="rv-page" mode="out-in">
+          <component :is="Component" :key="route.path" class="page-enter" />
+        </Transition>
       </RouterView>
     </main>
   </div>

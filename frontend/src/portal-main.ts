@@ -4,6 +4,7 @@ import { createApp } from 'vue'
 import './styles/tokens.css'
 import './styles/ui.css'
 import './styles/portal.css'
+import './styles/retheme.css'
 import PortalPage from './pages/PortalPage.vue'
 
 // portal.css 用 `body{display:flex;flex-direction:column}` + `main.ui-portal{flex:1}`

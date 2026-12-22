@@ -3,6 +3,7 @@ import { createApp } from 'vue'
 import './styles/tokens.css'
 import './styles/ui.css'
 import './styles/gallery.css'
+import './styles/retheme.css'
 import GalleryPage from './pages/GalleryPage.vue'
 
 // Service Worker 保持原路径 /sw.js（app/webapi.py:969-985 的专用路由：no-cache +

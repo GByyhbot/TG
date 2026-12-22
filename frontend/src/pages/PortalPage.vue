@@ -174,20 +174,20 @@ onMounted(() => {
       </div>
     </section>
 
-    <div id="overview" class="overview" :hidden="!loggedIn">
-      <div id="ov-total" class="ov-item" :class="overview.total.tone">
+    <div id="overview" class="overview rv-stagger" :hidden="!loggedIn">
+      <div id="ov-total" class="ov-item" :class="overview.total.tone" style="--i:0">
         <span class="ov-dot"></span>
         <div class="ov-meta"><span>{{ overview.total.label }}</span><strong>{{ overview.total.value }}</strong></div>
       </div>
-      <div id="ov-today" class="ov-item" :class="overview.today.tone">
+      <div id="ov-today" class="ov-item" :class="overview.today.tone" style="--i:1">
         <span class="ov-dot"></span>
         <div class="ov-meta"><span>{{ overview.today.label }}</span><strong>{{ overview.today.value }}</strong></div>
       </div>
-      <div id="ov-ch" class="ov-item" :class="overview.ch.tone">
+      <div id="ov-ch" class="ov-item" :class="overview.ch.tone" style="--i:2">
         <span class="ov-dot"></span>
         <div class="ov-meta"><span>{{ overview.ch.label }}</span><strong>{{ overview.ch.value }}</strong></div>
       </div>
-      <div id="ov-tg" class="ov-item" :class="overview.tg.tone">
+      <div id="ov-tg" class="ov-item" :class="overview.tg.tone" style="--i:3">
         <span class="ov-dot"></span>
         <div class="ov-meta"><span>{{ overview.tg.label }}</span><strong>{{ overview.tg.value }}</strong></div>
       </div>
@@ -200,8 +200,8 @@ onMounted(() => {
       </div>
     </div>
 
-    <div class="cards">
-      <a class="ui-card card hover-lift" href="/gallery">
+    <div class="cards rv-stagger">
+      <a class="ui-card card hover-lift" href="/gallery" style="--i:4">
         <div class="card-icon gallery">&#x1F5BC;</div>
         <div class="card-body">
           <h2>图库画廊</h2>
@@ -210,7 +210,7 @@ onMounted(() => {
         </div>
         <span class="card-arrow">→</span>
       </a>
-      <a class="ui-card card hover-lift" href="/tg/login">
+      <a class="ui-card card hover-lift" href="/tg/login" style="--i:5">
         <div class="card-icon login">&#x2708;</div>
         <div class="card-body">
           <h2>TG 账号登录</h2>
@@ -219,7 +219,7 @@ onMounted(() => {
         </div>
         <span class="card-arrow">→</span>
       </a>
-      <a class="ui-card card hover-lift" href="/admin">
+      <a class="ui-card card hover-lift" href="/admin" style="--i:6">
         <div class="card-icon admin">&#x2699;</div>
         <div class="card-body">
           <h2>管理控制台</h2>
@@ -230,13 +230,13 @@ onMounted(() => {
       </a>
     </div>
 
-    <nav class="portal-links" aria-label="更多入口">
-      <a href="/gallery?fav=1"><i aria-hidden="true">★</i><b>我的收藏</b><span>只看标星图片</span></a>
-      <a href="/gallery?untagged=1"><i aria-hidden="true">🏷</i><b>未标注</b><span>待补 AI 标签</span></a>
-      <a href="/admin/stats"><i aria-hidden="true">📊</i><b>图库统计</b><span>分类与趋势</span></a>
-      <a href="/admin/ai-classify"><i aria-hidden="true">🤖</i><b>AI 分类</b><span>队列与人工复核</span></a>
-      <a href="/admin/export"><i aria-hidden="true">📦</i><b>数据导出</b><span>JSON / CSV 备份</span></a>
-      <a href="/admin/similar"><i aria-hidden="true">🔍</i><b>相似审核</b><span>重复图治理</span></a>
+    <nav class="portal-links rv-stagger" aria-label="更多入口">
+      <a href="/gallery?fav=1" style="--i:7"><i aria-hidden="true">★</i><b>我的收藏</b><span>只看标星图片</span></a>
+      <a href="/gallery?untagged=1" style="--i:8"><i aria-hidden="true">🏷</i><b>未标注</b><span>待补 AI 标签</span></a>
+      <a href="/admin/stats" style="--i:9"><i aria-hidden="true">📊</i><b>图库统计</b><span>分类与趋势</span></a>
+      <a href="/admin/ai-classify" style="--i:10"><i aria-hidden="true">🤖</i><b>AI 分类</b><span>队列与人工复核</span></a>
+      <a href="/admin/export" style="--i:11"><i aria-hidden="true">📦</i><b>数据导出</b><span>JSON / CSV 备份</span></a>
+      <a href="/admin/similar" style="--i:12"><i aria-hidden="true">🔍</i><b>相似审核</b><span>重复图治理</span></a>
     </nav>
   </main>
 

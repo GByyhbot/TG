@@ -26,7 +26,12 @@ withDefaults(
   <header class="ui-topbar">
     <div class="ui-topbar-inner">
       <div class="ui-brand">
-        <span class="ui-brand-mark" aria-hidden="true">TG</span>
+        <span class="ui-brand-mark" aria-hidden="true">
+          <!-- 品牌标：三色渐变上的几何折光，比文字 TG 更有识别度；纯装饰 aria-hidden -->
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
+            <path d="M4 8.2 9.2 19h5.6L20 8.2 16.4 6l-4.4 6.6L7.6 6 4 8.2Z" fill="currentColor" fill-opacity=".95"/>
+          </svg>
+        </span>
         <span class="ui-brand-name">{{ brandName }}</span>
       </div>
       <UiNav :active="active" />

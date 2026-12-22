@@ -127,6 +127,23 @@
   /* ── 品牌渐变（靛蓝→紫→青） ── */
   --grad: linear-gradient(120deg, #818cf8, #c084fc 55%, #22d3ee);
 
+  /* ── 2.1 视觉层次令牌（2026-12 重构：环/内高光/玻璃/氛围） ──
+     只做层次与质感，不改上面的色值/对比度；全部是光与边，不承载文字颜色。 */
+  --ring: color-mix(in srgb, var(--accent) 42%, transparent);
+  --ring-soft: color-mix(in srgb, var(--accent) 22%, transparent);
+  --glow-accent: 0 0 0 1px var(--border-strong), 0 12px 32px color-mix(in srgb, var(--accent) 16%, transparent);
+  --inner-highlight: inset 0 1px 0 rgba(255, 255, 255, .07);
+  --glass: color-mix(in srgb, var(--bg-base) 82%, transparent);
+  --panel-grad: linear-gradient(180deg, rgba(255, 255, 255, .055), rgba(255, 255, 255, .018));
+  --edge-grad: linear-gradient(90deg, transparent, var(--accent), transparent);
+  --focus-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 40%, transparent);
+  --surface-2: color-mix(in srgb, var(--bg-raised) 78%, transparent);
+  /* 动效档位扩展：跟随层/大层级用（面板 300–450ms，转场 450–600ms，均不超 700ms） */
+  --dur-panel: 380ms;
+  --dur-page: 480ms;
+  --ease-spring: cubic-bezier(.34, 1.36, .64, 1);
+  --stagger: 45ms;
+
   /* ── 图表分类色板（靛夜协调色） ── */
   --chart-1: #818cf8;
   --chart-2: #22d3ee;
