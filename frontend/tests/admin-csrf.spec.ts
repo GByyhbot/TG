@@ -23,7 +23,7 @@ vi.mock('../src/api/http', () => ({
 }))
 
 import { httpRequest, HttpError } from '../src/api/http'
-import { adminPost, adminPostForm, decideSimilar, invalidateCsrf } from '../src/api/admin'
+import { adminPost, decideSimilar, invalidateCsrf } from '../src/api/admin'
 
 const req = vi.mocked(httpRequest)
 const HttpErrorCtor = HttpError as unknown as new (message: string, status: number) => Error
