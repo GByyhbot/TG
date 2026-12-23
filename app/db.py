@@ -298,20 +298,21 @@ class Database:
         message_id: int,
     ) -> bool:
 
-        row = self.conn.execute(
-            """
-            SELECT 1
-            FROM processed
-            WHERE channel_key=?
-            AND message_id=?
-            AND status IN ('saved', 'duplicate', 'skipped')
-            LIMIT 1
-            """,
-            (
-                channel_key,
-                message_id,
-            ),
-        ).fetchone()
+        with self._lock:
+            row = self.conn.execute(
+                """
+                SELECT 1
+                FROM processed
+                WHERE channel_key=?
+                AND message_id=?
+                AND status IN ('saved', 'duplicate', 'skipped')
+                LIMIT 1
+                """,
+                (
+                    channel_key,
+                    message_id,
+                ),
+            ).fetchone()
 
         return row is not None
 
@@ -369,30 +370,31 @@ class Database:
         """SHA256 是否已存在（含已删除图片的哈希，实现'删除后不再下载'）。"""
         if not sha256:
             return False
-        row = self.conn.execute(
-            """
-            SELECT 1
-            FROM images
-            WHERE sha256=?
-            LIMIT 1
-            """,
-            (
-                sha256,
-            ),
-        ).fetchone()
-        if row is not None:
-            return True
-        row = self.conn.execute(
-            """
-            SELECT 1
-            FROM deleted_hashes
-            WHERE sha256=?
-            LIMIT 1
-            """,
-            (
-                sha256,
-            ),
-        ).fetchone()
+        with self._lock:
+            row = self.conn.execute(
+                """
+                SELECT 1
+                FROM images
+                WHERE sha256=?
+                LIMIT 1
+                """,
+                (
+                    sha256,
+                ),
+            ).fetchone()
+            if row is not None:
+                return True
+            row = self.conn.execute(
+                """
+                SELECT 1
+                FROM deleted_hashes
+                WHERE sha256=?
+                LIMIT 1
+                """,
+                (
+                    sha256,
+                ),
+            ).fetchone()
         return row is not None
 
 
@@ -449,16 +451,18 @@ class Database:
                 'SELECT phash, dhash FROM deleted_hashes '
                 'WHERE dhash IS NOT NULL AND dhash != \'\' AND (' + clauses + ')'
             )
-            cursor = self.conn.execute(sql, bands + bands)
+            with self._lock:
+                cursor = self.conn.execute(sql, bands + bands)
             try:
                 return _hit(cursor)
             finally:
                 cursor.close()
 
-        cursor = self.conn.execute(
-            "SELECT phash,dhash FROM images UNION ALL "
-            "SELECT phash,dhash FROM deleted_hashes"
-        )
+        with self._lock:
+            cursor = self.conn.execute(
+                "SELECT phash,dhash FROM images UNION ALL "
+                "SELECT phash,dhash FROM deleted_hashes"
+            )
         try:
             return _hit(cursor)
         finally:
@@ -552,14 +556,15 @@ class Database:
 
 
     def history_cursor(self, channel_key):
-        row = self.conn.execute(
-            """
-            SELECT last_message_id
-            FROM channel_cursors
-            WHERE channel_key=?
-            """,
-            (str(channel_key),),
-        ).fetchone()
+        with self._lock:
+            row = self.conn.execute(
+                """
+                SELECT last_message_id
+                FROM channel_cursors
+                WHERE channel_key=?
+                """,
+                (str(channel_key),),
+            ).fetchone()
         return int(row["last_message_id"]) if row else 0
 
 
@@ -595,11 +600,12 @@ class Database:
         cursor_id = 0
         size = max(1, int(batch))
         while True:
-            rows = self.conn.execute(
-                "SELECT id, phash, dhash FROM images "
-                "WHERE id>? AND status='active' ORDER BY id LIMIT ?",
-                (cursor_id, size),
-            ).fetchall()
+            with self._lock:
+                rows = self.conn.execute(
+                    "SELECT id, phash, dhash FROM images "
+                    "WHERE id>? AND status='active' ORDER BY id LIMIT ?",
+                    (cursor_id, size),
+                ).fetchall()
             if not rows:
                 return
             yield from (dict(row) for row in rows)
@@ -629,52 +635,56 @@ class Database:
         cursor_id = 0
         size = max(1, int(batch))
         while True:
-            rows = self.conn.execute(
-                "SELECT id, file_path, tags FROM images "
-                "WHERE id>? AND status='active' ORDER BY id LIMIT ?",
-                (cursor_id, size),
-            ).fetchall()
+            with self._lock:
+                rows = self.conn.execute(
+                    "SELECT id, file_path, tags FROM images "
+                    "WHERE id>? AND status='active' ORDER BY id LIMIT ?",
+                    (cursor_id, size),
+                ).fetchall()
             if not rows:
                 return
             yield from (dict(row) for row in rows)
             cursor_id = rows[-1]['id']
 
     def image_records_after(self, image_id=0, limit=256):
-        return self.conn.execute(
-            """
-            SELECT id, file_path, channel_key, message_id,
-                   category, width, height, size_bytes, message_date, tags, dhash, phash,
-                   status
-            FROM images
-            WHERE id>?
-            ORDER BY id
-            LIMIT ?
-            """,
-            (int(image_id), max(1, int(limit))),
-        ).fetchall()
+        with self._lock:
+            return self.conn.execute(
+                """
+                SELECT id, file_path, channel_key, message_id,
+                       category, width, height, size_bytes, message_date, tags, dhash, phash,
+                       status
+                FROM images
+                WHERE id>?
+                ORDER BY id
+                LIMIT ?
+                """,
+                (int(image_id), max(1, int(limit))),
+            ).fetchall()
 
 
     def image_records_unscanned(self, after_id=0, limit=256):
         """查询尚未垃圾图扫描的图片（junk_scanned=0，status=active），按 id 升序分页。"""
-        return self.conn.execute(
-            """
-            SELECT id, file_path, channel_key, message_id,
-                   category, width, height, size_bytes, message_date, tags, dhash, phash,
-                   status
-            FROM images
-            WHERE status='active' AND junk_scanned=0 AND id>?
-            ORDER BY id
-            LIMIT ?
-            """,
-            (int(after_id), max(1, int(limit))),
-        ).fetchall()
+        with self._lock:
+            return self.conn.execute(
+                """
+                SELECT id, file_path, channel_key, message_id,
+                       category, width, height, size_bytes, message_date, tags, dhash, phash,
+                       status
+                FROM images
+                WHERE status='active' AND junk_scanned=0 AND id>?
+                ORDER BY id
+                LIMIT ?
+                """,
+                (int(after_id), max(1, int(limit))),
+            ).fetchall()
 
 
     def unscanned_count(self):
         """统计尚未垃圾图扫描的图片数量。"""
-        row = self.conn.execute(
-            "SELECT COUNT(*) AS c FROM images WHERE status='active' AND junk_scanned=0"
-        ).fetchone()
+        with self._lock:
+            row = self.conn.execute(
+                "SELECT COUNT(*) AS c FROM images WHERE status='active' AND junk_scanned=0"
+            ).fetchone()
         return int(row["c"]) if row else 0
 
 
@@ -773,9 +783,10 @@ class Database:
     def junk_review_counts(self):
         """各状态计数（主库权威）。"""
         try:
-            rows = self.conn.execute(
-                "SELECT status, COUNT(*) AS c FROM junk_review GROUP BY status"
-            ).fetchall()
+            with self._lock:
+                rows = self.conn.execute(
+                    "SELECT status, COUNT(*) AS c FROM junk_review GROUP BY status"
+                ).fetchall()
         except Exception:
             self.ensure_junk_review()
             rows = []
@@ -787,9 +798,10 @@ class Database:
     def junk_review_pending(self):
         """待确认疑似垃圾图列表。"""
         try:
-            return self.conn.execute(
-                "SELECT * FROM junk_review WHERE status='pending' ORDER BY id"
-            ).fetchall()
+            with self._lock:
+                return self.conn.execute(
+                    "SELECT * FROM junk_review WHERE status='pending' ORDER BY id"
+                ).fetchall()
         except Exception:
             self.ensure_junk_review()
             return []
@@ -823,19 +835,21 @@ class Database:
 
     def all_file_paths(self):
         """返回全部入库图片的 file_path 集合（相对 LIBRARY_DIR）。"""
-        return {
-            row["file_path"]
-            for row in self.conn.execute(
-                "SELECT file_path FROM images"
-            ).fetchall()
-        }
+        with self._lock:
+            return {
+                row["file_path"]
+                for row in self.conn.execute(
+                    "SELECT file_path FROM images"
+                ).fetchall()
+            }
 
 
     def all_sha256s(self):
         """返回全部入库图片的 sha256 列表。"""
-        return self.conn.execute(
-            "SELECT sha256 FROM images"
-        ).fetchall()
+        with self._lock:
+            return self.conn.execute(
+                "SELECT sha256 FROM images"
+            ).fetchall()
 
     def insert_orphan(
         self,
@@ -948,13 +962,14 @@ class Database:
             where.append("width > 0 AND width <= ?")
             args.append(int(max_width))
         args.append(int(limit))
-        return self.conn.execute(
-            "SELECT id, file_path, channel_key, message_id, category, size_bytes, created_at "
-            "FROM images WHERE "
-            + " AND ".join(where)
-            + " ORDER BY id ASC LIMIT ?",
-            args,
-        ).fetchall()
+        with self._lock:
+            return self.conn.execute(
+                "SELECT id, file_path, channel_key, message_id, category, size_bytes, created_at "
+                "FROM images WHERE "
+                + " AND ".join(where)
+                + " ORDER BY id ASC LIMIT ?",
+                args,
+            ).fetchall()
 
     def delete_image_record(self, image_id):
         """物理删除一张图：保留指纹到 deleted_hashes，并级联清理依赖行，
@@ -1018,9 +1033,10 @@ class Database:
             )
 
     def cleanup_pending_rows(self):
-        return self.conn.execute(
-            "SELECT id,file_path FROM images WHERE status='cleanup_pending' ORDER BY id"
-        ).fetchall()
+        with self._lock:
+            return self.conn.execute(
+                "SELECT id,file_path FROM images WHERE status='cleanup_pending' ORDER BY id"
+            ).fetchall()
 
     # =====================================================
     # M-19：processed 记账行的周期裁剪
@@ -1088,18 +1104,21 @@ class Database:
 
     def count_active_images(self):
         """统计状态为 active 的图片数量。"""
-        row = self.conn.execute(
-            "SELECT COUNT(*) AS c FROM images WHERE status='active'"
-        ).fetchone()
+        with self._lock:
+            row = self.conn.execute(
+                "SELECT COUNT(*) AS c FROM images WHERE status='active'"
+            ).fetchone()
         return int(row["c"]) if row else 0
 
     def health_check(self):
-        row = self.conn.execute("SELECT 1").fetchone()
+        with self._lock:
+            row = self.conn.execute("SELECT 1").fetchone()
         return bool(row) and row[0] == 1
 
 
     def integrity_check(self):
-        row = self.conn.execute("PRAGMA quick_check").fetchone()
+        with self._lock:
+            row = self.conn.execute("PRAGMA quick_check").fetchone()
         return bool(row) and row[0] == "ok"
 
 
@@ -1152,21 +1171,22 @@ class Database:
 
     def categories(self):
 
-        return self.conn.execute(
-            """
-            SELECT
-                category,
-                COUNT(*) AS count,
-                COALESCE(
-                    SUM(size_bytes),
-                    0
-                ) AS bytes
-            FROM images
-            WHERE status = 'active'
-            GROUP BY category
-            ORDER BY count DESC
-            """
-        ).fetchall()
+        with self._lock:
+            return self.conn.execute(
+                """
+                SELECT
+                    category,
+                    COUNT(*) AS count,
+                    COALESCE(
+                        SUM(size_bytes),
+                        0
+                    ) AS bytes
+                FROM images
+                WHERE status = 'active'
+                GROUP BY category
+                ORDER BY count DESC
+                """
+            ).fetchall()
 
 
     def export_rows(self, limit=None):
@@ -1182,22 +1202,24 @@ class Database:
             args = (int(limit),)
         else:
             args = ()
-        return self.conn.execute(sql, args).fetchall()
+        with self._lock:
+            return self.conn.execute(sql, args).fetchall()
 
     def last_image(self):
-        return self.conn.execute(
-            """
-            SELECT
-                category,
-                channel_title,
-                file_path,
-                created_at
-            FROM images
-            WHERE status = 'active'
-            ORDER BY id DESC
-            LIMIT 1
-            """
-        ).fetchone()
+        with self._lock:
+            return self.conn.execute(
+                """
+                SELECT
+                    category,
+                    channel_title,
+                    file_path,
+                    created_at
+                FROM images
+                WHERE status = 'active'
+                ORDER BY id DESC
+                LIMIT 1
+                """
+            ).fetchone()
 
 
     # =====================================================
@@ -1206,23 +1228,24 @@ class Database:
 
     def stats(self):
         """全库概览统计：两趟聚合查询完成（图片 + 处理状态分布）。"""
-        image_row = self.conn.execute(
-            """
-            SELECT COUNT(*) AS images, COALESCE(SUM(size_bytes), 0) AS bytes
-            FROM images
-            WHERE status = 'active'
-            """
-        ).fetchone()
+        with self._lock:
+            image_row = self.conn.execute(
+                """
+                SELECT COUNT(*) AS images, COALESCE(SUM(size_bytes), 0) AS bytes
+                FROM images
+                WHERE status = 'active'
+                """
+            ).fetchone()
 
-        processed_row = self.conn.execute(
-            """
-            SELECT COUNT(*) AS processed,
-                   SUM(CASE WHEN status='duplicate' THEN 1 ELSE 0 END) AS duplicate,
-                   SUM(CASE WHEN status='error' THEN 1 ELSE 0 END) AS errors,
-                   SUM(CASE WHEN status='skipped' THEN 1 ELSE 0 END) AS skipped
-            FROM processed
-            """
-        ).fetchone()
+            processed_row = self.conn.execute(
+                """
+                SELECT COUNT(*) AS processed,
+                       SUM(CASE WHEN status='duplicate' THEN 1 ELSE 0 END) AS duplicate,
+                       SUM(CASE WHEN status='error' THEN 1 ELSE 0 END) AS errors,
+                       SUM(CASE WHEN status='skipped' THEN 1 ELSE 0 END) AS skipped
+                FROM processed
+                """
+            ).fetchone()
 
         return {
             "images": image_row["images"],
@@ -1236,29 +1259,31 @@ class Database:
 
     def gallery_meta_channels(self, category=""):
         """画廊元数据：可用来源频道列表（按计数降序）。主库唯一权威。"""
-        rows = self.conn.execute(
-            """
-            SELECT channel_key, channel_title, COUNT(*) AS cnt
-            FROM images
-            WHERE (?='' OR category=?) AND status='active'
-            GROUP BY channel_key, channel_title
-            ORDER BY cnt DESC
-            """,
-            (str(category), str(category)),
-        ).fetchall()
+        with self._lock:
+            rows = self.conn.execute(
+                """
+                SELECT channel_key, channel_title, COUNT(*) AS cnt
+                FROM images
+                WHERE (?='' OR category=?) AND status='active'
+                GROUP BY channel_key, channel_title
+                ORDER BY cnt DESC
+                """,
+                (str(category), str(category)),
+            ).fetchall()
         return [{"key": r["channel_key"], "title": r["channel_title"], "count": r["cnt"]} for r in rows]
 
     def gallery_meta_date_range(self, category=""):
         """画廊筛选可选日期区间（最早/最晚），仅统计现存 active 图片。"""
-        return self.conn.execute(
-            """
-            SELECT MIN(COALESCE(message_date, created_at)) AS dmin,
-                   MAX(COALESCE(message_date, created_at)) AS dmax
-            FROM images
-            WHERE (?='' OR category=?) AND status='active'
-            """,
-            (str(category), str(category)),
-        ).fetchone()
+        with self._lock:
+            return self.conn.execute(
+                """
+                SELECT MIN(COALESCE(message_date, created_at)) AS dmin,
+                       MAX(COALESCE(message_date, created_at)) AS dmax
+                FROM images
+                WHERE (?='' OR category=?) AND status='active'
+                """,
+                (str(category), str(category)),
+            ).fetchone()
 
     # =====================================================
     # 今日统计（北京时间自然日）
@@ -1288,20 +1313,21 @@ class Database:
     def today_summary(self):
         """两趟聚合返回今日汇总，供日报与运行快照共用（今日各指标只此一个入口）。"""
         bounds = self._today_args()
-        images = self.conn.execute(
-            "SELECT COUNT(*) AS count, COALESCE(SUM(size_bytes), 0) AS bytes FROM images "
-            f"WHERE status='active' AND {self._today_where()}",
-            bounds,
-        ).fetchone()
-        processed = self.conn.execute(
-            "SELECT "
-            "SUM(CASE WHEN status='duplicate' THEN 1 ELSE 0 END) AS duplicate, "
-            "SUM(CASE WHEN status='error' AND channel_key NOT LIKE 'orphan-%' THEN 1 ELSE 0 END) AS failed, "
-            "SUM(CASE WHEN status='skipped' THEN 1 ELSE 0 END) AS skipped "
-            "FROM processed "
-            f"WHERE {self._today_where()}",
-            bounds,
-        ).fetchone()
+        with self._lock:
+            images = self.conn.execute(
+                "SELECT COUNT(*) AS count, COALESCE(SUM(size_bytes), 0) AS bytes FROM images "
+                f"WHERE status='active' AND {self._today_where()}",
+                bounds,
+            ).fetchone()
+            processed = self.conn.execute(
+                "SELECT "
+                "SUM(CASE WHEN status='duplicate' THEN 1 ELSE 0 END) AS duplicate, "
+                "SUM(CASE WHEN status='error' AND channel_key NOT LIKE 'orphan-%' THEN 1 ELSE 0 END) AS failed, "
+                "SUM(CASE WHEN status='skipped' THEN 1 ELSE 0 END) AS skipped "
+                "FROM processed "
+                f"WHERE {self._today_where()}",
+                bounds,
+            ).fetchone()
         return {
             "saved_count": int(images["count"] or 0) if images else 0,
             "saved_bytes": int(images["bytes"] or 0) if images else 0,
@@ -1312,30 +1338,33 @@ class Database:
 
     def count_since(self, cutoff_utc):
         """指定时间点之后的新增数量（created_at 为 UTC，直接比较）。"""
-        row = self.conn.execute(
-            "SELECT COUNT(*) AS count FROM images WHERE created_at >= ?",
-            (cutoff_utc,),
-        ).fetchone()
+        with self._lock:
+            row = self.conn.execute(
+                "SELECT COUNT(*) AS count FROM images WHERE created_at >= ?",
+                (cutoff_utc,),
+            ).fetchone()
         return int(row["count"] or 0) if row else 0
 
     def today_category_stats(self):
-        return self.conn.execute(
-            "SELECT category, COUNT(*) AS count, COALESCE(SUM(size_bytes), 0) AS bytes "
-            "FROM images "
-            f"WHERE status='active' AND {self._today_where()} "
-            "GROUP BY category ORDER BY count DESC",
-            self._today_args(),
-        ).fetchall()
+        with self._lock:
+            return self.conn.execute(
+                "SELECT category, COUNT(*) AS count, COALESCE(SUM(size_bytes), 0) AS bytes "
+                "FROM images "
+                f"WHERE status='active' AND {self._today_where()} "
+                "GROUP BY category ORDER BY count DESC",
+                self._today_args(),
+            ).fetchall()
 
     def today_channel_stats(self):
-        return self.conn.execute(
-            "SELECT channel_title, channel_key, COUNT(*) AS count, "
-            "COALESCE(SUM(size_bytes), 0) AS bytes "
-            "FROM images "
-            f"WHERE status='active' AND {self._today_where()} "
-            "GROUP BY channel_key, channel_title ORDER BY count DESC",
-            self._today_args(),
-        ).fetchall()
+        with self._lock:
+            return self.conn.execute(
+                "SELECT channel_title, channel_key, COUNT(*) AS count, "
+                "COALESCE(SUM(size_bytes), 0) AS bytes "
+                "FROM images "
+                f"WHERE status='active' AND {self._today_where()} "
+                "GROUP BY channel_key, channel_title ORDER BY count DESC",
+                self._today_args(),
+            ).fetchall()
 
 
     # =====================================================
@@ -1358,27 +1387,28 @@ class Database:
             params.extend(normalized_keys)
 
         params.append(max(1, int(limit)))
-        return self.conn.execute(
-            f"""
-            SELECT
-                channel_key,
-                message_id,
-                status,
-                reason,
-                created_at
+        with self._lock:
+            return self.conn.execute(
+                f"""
+                SELECT
+                    channel_key,
+                    message_id,
+                    status,
+                    reason,
+                    created_at
 
-            FROM processed
+                FROM processed
 
-            WHERE status='error'
-              AND channel_key NOT LIKE 'orphan-%'
-              {channel_filter}
+                WHERE status='error'
+                  AND channel_key NOT LIKE 'orphan-%'
+                  {channel_filter}
 
-            ORDER BY created_at DESC
+                ORDER BY created_at DESC
 
-            LIMIT ?
-            """,
-            params,
-        ).fetchall()
+                LIMIT ?
+                """,
+                params,
+            ).fetchall()
 
 
     # =====================================================
@@ -1470,26 +1500,26 @@ class Database:
 
         where_sql = (" WHERE " + " AND ".join(where)) if where else ""
 
-        total_row = self.conn.execute(
-            "SELECT COUNT(*) AS c FROM images" + where_sql,
-            args,
-        ).fetchone()
-        total = int(total_row["c"] or 0)
-
         page = max(1, int(page))
         page_size = max(1, min(100, int(page_size)))
-        rows = self.conn.execute(
-            """
-            SELECT id, category, channel_key, channel_title, message_id,
-                   message_date, file_path, width, height, size_bytes, created_at,
-                   favorite, tags
-            FROM images
-            """ + where_sql + """
-            ORDER BY id DESC
-            LIMIT ? OFFSET ?
-            """,
-            args + [page_size, (page - 1) * page_size],
-        ).fetchall()
+        with self._lock:
+            total_row = self.conn.execute(
+                "SELECT COUNT(*) AS c FROM images" + where_sql,
+                args,
+            ).fetchone()
+            total = int(total_row["c"] or 0)
+            rows = self.conn.execute(
+                """
+                SELECT id, category, channel_key, channel_title, message_id,
+                       message_date, file_path, width, height, size_bytes, created_at,
+                       favorite, tags
+                FROM images
+                """ + where_sql + """
+                ORDER BY id DESC
+                LIMIT ? OFFSET ?
+                """,
+                args + [page_size, (page - 1) * page_size],
+            ).fetchall()
 
         items = []
         for row in rows:
@@ -1546,34 +1576,35 @@ class Database:
             select_name = "COALESCE(NULLIF(channel_title, ''), channel_key)"
             order = "cnt DESC"
 
-        rows = self.conn.execute(
-            """
-            SELECT {key} AS group_key, {name} AS group_name,
-                   COUNT(*) AS cnt,
-                   MAX(id) AS last_id
-            FROM images
-            {where}
-            GROUP BY {key}
-            ORDER BY {order}
-            """.format(
-                key=select_key,
-                name=select_name,
-                where=where_sql,
-                order=order,
-            ),
-            args,
-        ).fetchall()
-
-        # 封面路径用一趟 IN 查询取回，替代每组一次的 N+1 查询
         covers = {}
-        last_ids = [int(r["last_id"]) for r in rows if r["last_id"]]
-        if last_ids:
-            placeholders = ",".join("?" for _ in last_ids)
-            for crow in self.conn.execute(
-                f"SELECT id, file_path FROM images WHERE id IN ({placeholders})",
-                last_ids,
-            ):
-                covers[crow["id"]] = crow["file_path"]
+        with self._lock:
+            rows = self.conn.execute(
+                """
+                SELECT {key} AS group_key, {name} AS group_name,
+                       COUNT(*) AS cnt,
+                       MAX(id) AS last_id
+                FROM images
+                {where}
+                GROUP BY {key}
+                ORDER BY {order}
+                """.format(
+                    key=select_key,
+                    name=select_name,
+                    where=where_sql,
+                    order=order,
+                ),
+                args,
+            ).fetchall()
+
+            # 封面路径用一趟 IN 查询取回，替代每组一次的 N+1 查询
+            last_ids = [int(r["last_id"]) for r in rows if r["last_id"]]
+            if last_ids:
+                placeholders = ",".join("?" for _ in last_ids)
+                for crow in self.conn.execute(
+                    f"SELECT id, file_path FROM images WHERE id IN ({placeholders})",
+                    last_ids,
+                ):
+                    covers[crow["id"]] = crow["file_path"]
 
         groups = [
             {
@@ -1589,23 +1620,24 @@ class Database:
     def channel_health(self, limit=200):
         """返回每个频道的最后入库时间、今日新增、总数（用于健康监控）。"""
         start, end = self._today_bounds()
-        rows = self.conn.execute(
-            """
-            SELECT channel_key, channel_title,
-                   COUNT(*) AS total,
-                   MAX(created_at) AS last_at,
-                   SUM(CASE WHEN created_at >= ? AND created_at < ?
-                            THEN 1 ELSE 0 END) AS today_count,
-                   (SELECT updated_at FROM channel_cursors cc
-                    WHERE cc.channel_key = images.channel_key) AS last_scan
-            FROM images
-            WHERE status='active'
-            GROUP BY channel_key, channel_title
-            ORDER BY last_at DESC
-            LIMIT ?
-            """,
-            (start, end, int(limit)),
-        ).fetchall()
+        with self._lock:
+            rows = self.conn.execute(
+                """
+                SELECT channel_key, channel_title,
+                       COUNT(*) AS total,
+                       MAX(created_at) AS last_at,
+                       SUM(CASE WHEN created_at >= ? AND created_at < ?
+                                THEN 1 ELSE 0 END) AS today_count,
+                       (SELECT updated_at FROM channel_cursors cc
+                        WHERE cc.channel_key = images.channel_key) AS last_scan
+                FROM images
+                WHERE status='active'
+                GROUP BY channel_key, channel_title
+                ORDER BY last_at DESC
+                LIMIT ?
+                """,
+                (start, end, int(limit)),
+            ).fetchall()
         result = []
         for row in rows:
             result.append({
@@ -1622,16 +1654,17 @@ class Database:
         """最近处理记录（错误/跳过/重复等），用于管理台错误面板。"""
         statuses = statuses or ["error"]
         placeholders = ",".join("?" for _ in statuses)
-        rows = self.conn.execute(
-            """
-            SELECT channel_key, message_id, status, reason, created_at
-            FROM processed
-            WHERE status IN ({})
-            ORDER BY created_at DESC
-            LIMIT ?
-            """.format(placeholders),
-            list(statuses) + [int(limit)],
-        ).fetchall()
+        with self._lock:
+            rows = self.conn.execute(
+                """
+                SELECT channel_key, message_id, status, reason, created_at
+                FROM processed
+                WHERE status IN ({})
+                ORDER BY created_at DESC
+                LIMIT ?
+                """.format(placeholders),
+                list(statuses) + [int(limit)],
+            ).fetchall()
         result = []
         for row in rows:
             result.append({
@@ -1680,12 +1713,15 @@ class Database:
                 conn.close()
 
     def get_image_full(self, image_id):
-        row = self.conn.execute(
-            "SELECT id, category, channel_key, channel_title, message_id, message_date, "
-            "file_path, sha256, phash, dhash, width, height, size_bytes, created_at, "
-            "favorite, tags, status FROM images WHERE id=?",
-            (int(image_id),),
-        ).fetchone()
+        # 主连接由采集线程与 HTTP 同步端点（线程池）共用，必须持 _lock 串行化，
+        # 否则并发 execute 会触发 sqlite3.InterfaceError: bad parameter or other API misuse。
+        with self._lock:
+            row = self.conn.execute(
+                "SELECT id, category, channel_key, channel_title, message_id, message_date, "
+                "file_path, sha256, phash, dhash, width, height, size_bytes, created_at, "
+                "favorite, tags, status FROM images WHERE id=?",
+                (int(image_id),),
+            ).fetchone()
         return dict(row) if row else None
 
     # SQLite 的绑定变量上限：默认编译为 999，老镜像/自建 SQLite 可能更低。
@@ -1705,14 +1741,15 @@ class Database:
                    "file_path, sha256, phash, dhash, width, height, size_bytes, created_at, "
                    "favorite, tags, status")
         result = {}
-        for start in range(0, len(ids), self.IN_CHUNK):
-            chunk = ids[start:start + self.IN_CHUNK]
-            placeholders = ",".join("?" * len(chunk))
-            rows = self.conn.execute(
-                f"SELECT {columns} FROM images WHERE id IN ({placeholders})",
-                chunk,
-            ).fetchall()
-            result.update({row['id']: dict(row) for row in rows})
+        with self._lock:
+            for start in range(0, len(ids), self.IN_CHUNK):
+                chunk = ids[start:start + self.IN_CHUNK]
+                placeholders = ",".join("?" * len(chunk))
+                rows = self.conn.execute(
+                    f"SELECT {columns} FROM images WHERE id IN ({placeholders})",
+                    chunk,
+                ).fetchall()
+                result.update({row['id']: dict(row) for row in rows})
         return result
 
     def set_favorite(self, image_id, favorite):
@@ -1821,11 +1858,12 @@ class Database:
             return len(updates)
 
     def get_image(self, image_id):
-        row = self.conn.execute(
-            "SELECT id, category, channel_key, channel_title, message_id, message_date, "
-            "file_path, width, height, size_bytes, created_at, favorite, tags FROM images WHERE id=?",
-            (int(image_id),),
-        ).fetchone()
+        with self._lock:
+            row = self.conn.execute(
+                "SELECT id, category, channel_key, channel_title, message_id, message_date, "
+                "file_path, width, height, size_bytes, created_at, favorite, tags FROM images WHERE id=?",
+                (int(image_id),),
+            ).fetchone()
         if not row:
             return None
         return {
@@ -1849,49 +1887,50 @@ class Database:
 
     def analytics(self, trend_days=14):
         """图库统计分析：分类占比、每日入库趋势、频道热度排行。"""
-        cat_rows = self.conn.execute(
-            """
-            SELECT category AS name,
-                   COUNT(*) AS count,
-                   COALESCE(SUM(size_bytes), 0) AS size_bytes
-            FROM images
-            WHERE status = 'active'
-            GROUP BY category
-            ORDER BY count DESC
-            """
-        ).fetchall()
+        with self._lock:
+            cat_rows = self.conn.execute(
+                """
+                SELECT category AS name,
+                       COUNT(*) AS count,
+                       COALESCE(SUM(size_bytes), 0) AS size_bytes
+                FROM images
+                WHERE status = 'active'
+                GROUP BY category
+                ORDER BY count DESC
+                """
+            ).fetchall()
 
-        trend_rows = self.conn.execute(
-            """
-            SELECT substr(created_at, 1, 10) AS day,
-                   COUNT(*) AS count
-            FROM images
-            WHERE status = 'active'
-            GROUP BY day
-            ORDER BY day DESC
-            LIMIT ?
-            """,
-            (int(trend_days),),
-        ).fetchall()
+            trend_rows = self.conn.execute(
+                """
+                SELECT substr(created_at, 1, 10) AS day,
+                       COUNT(*) AS count
+                FROM images
+                WHERE status = 'active'
+                GROUP BY day
+                ORDER BY day DESC
+                LIMIT ?
+                """,
+                (int(trend_days),),
+            ).fetchall()
 
-        channel_rows = self.conn.execute(
-            """
-            SELECT COALESCE(NULLIF(channel_title, ''), channel_key) AS name,
-                   COUNT(*) AS count
-            FROM images
-            WHERE status = 'active'
-            GROUP BY channel_key
-            ORDER BY count DESC
-            LIMIT 20
-            """
-        ).fetchall()
+            channel_rows = self.conn.execute(
+                """
+                SELECT COALESCE(NULLIF(channel_title, ''), channel_key) AS name,
+                       COUNT(*) AS count
+                FROM images
+                WHERE status = 'active'
+                GROUP BY channel_key
+                ORDER BY count DESC
+                LIMIT 20
+                """
+            ).fetchall()
 
-        tag_rows = self.conn.execute(
-            """
-            SELECT tags FROM images
-            WHERE status = 'active' AND tags IS NOT NULL AND tags != ''
-            """
-        ).fetchall()
+            tag_rows = self.conn.execute(
+                """
+                SELECT tags FROM images
+                WHERE status = 'active' AND tags IS NOT NULL AND tags != ''
+                """
+            ).fetchall()
         tag_count = {}
         for (tags,) in tag_rows:
             for t in (tags or "").split(","):

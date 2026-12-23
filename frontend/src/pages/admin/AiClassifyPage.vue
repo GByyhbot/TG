@@ -570,6 +570,8 @@ onMounted(async () => {
     loading.value = false
     await Promise.resolve()
     requestAnimationFrame(measureIndicator)
+    // 入场动画（page-enter / rv-rise 位移）结束后再量一次，否则指示条会停在动画位移后的位置
+    requestAnimationFrame(() => requestAnimationFrame(measureIndicator))
   }
 })
 
