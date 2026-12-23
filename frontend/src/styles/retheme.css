@@ -1063,3 +1063,41 @@ body.admin-login .theme-toggle:active {
     box-shadow: 0 1px 0 color-mix(in srgb, var(--border) 60%, transparent);
   }
 }
+
+
+/* ═══════════ 23. 控制台窄屏修补（AI 诊断表单 / 复选框 / 图库灯箱） ═══════════
+   1. AI「单图识别诊断」表单：input(type=number) 默认 min-width 约 280px，
+      加上 `.rule-actions .btn{flex:1}` 把按钮挤到 ~32px，「开始测试」被裁成单字。
+   2. AI 标签配置页的两个复选框仍是 13px 浏览器原生样式（其他页 .choices 已是 19px
+      紫色），手机端太难点。
+   3. 图库灯箱底部信息胶囊与页面统计条重叠：灯箱 z-index 应该压过统计条。 */
+.ai-tools-grid .rule-actions input[type=number],
+.ai-tools-grid .rule-actions input[type=text] {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+.ai-tools-grid .rule-actions .btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  padding-inline: 18px;
+}
+@media (max-width: 640px) {
+  .ai-tools-grid .rule-actions {
+    flex-wrap: wrap;
+  }
+  .ai-tools-grid .rule-actions input[type=number],
+  .ai-tools-grid .rule-actions input[type=text] {
+    flex: 1 1 100%;
+  }
+  .ai-tools-grid .rule-actions .btn {
+    flex: 1 1 auto;
+    min-height: 42px;
+  }
+}
+.check-label input[type=checkbox] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--primary);
+  cursor: pointer;
+  vertical-align: -2px;
+}
